@@ -304,3 +304,25 @@ def test_high_dpi_scale_two(tmp_path, monkeypatch):
     assert y + h <= client_h + 1, data
     assert w >= client_w * 0.7, data
     assert h >= client_h * 0.7, data
+
+
+def test_stale_client_read_converges(tmp_path, monkeypatch):
+    """Simulate the wxMSW mid-transition maximize: a layout pass that
+    saw a stale client leaves extra_geometry and last_client
+    inconsistent; the next sync must repair the layout anyway."""
+    interp = build_editor(tmp_path, monkeypatch)
+    window = interp.gui.windows["mainWindow"]
+    frame = window.widget
+    before_client = usable(interp)
+    names = ("boxOutline", "lbOutline", "edCode")
+    base = [geometry(interp, n) for n in names]
+    frame.SetClientSize(interp.gui.S(1400), interp.gui.S(800))
+    interp.gui.process_events(0.2)
+    after = usable(interp)
+    if after[0] <= before_client[0]:
+        pytest.skip("resize not applied")
+    window.extra_geometry = [*before_client, 0, 0]
+    window.last_client = [*before_client]
+    interp.gui._sync_window_size(window)
+    check_proportional(interp, names, base, before_client)
+    assert window.last_client == list(after), (window.last_client, after)

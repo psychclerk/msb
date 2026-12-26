@@ -227,6 +227,10 @@ class GuiManager:
                        lambda _e: self._mouse.__setitem__("right", True))
         self.root.Bind(wx.EVT_RIGHT_UP,
                        lambda _e: self._mouse.__setitem__("right", False))
+        self._reconcile_timer = wx.Timer()
+        self._reconcile_timer.Bind(
+            wx.EVT_TIMER, lambda _e: self._reconcile())
+        self._reconcile_timer.Start(80, wx.TIMER_CONTINUOUS)
 
     def S(self, value: float) -> int:
         """Scale a logical (96-dpi) length to physical pixels."""
@@ -327,10 +331,18 @@ class GuiManager:
     def _sync_window_size(self, window):
         """Size-change processing deferred from EVT_SIZE via CallAfter.
 
-        Re-reads the final client size, fires RESIZE/MOVE, reallocates
-        docks, anchors and auto-resize, and keeps the status bar width
-        in sync. Also detects the minimize/restore transition, which
-        wxMSW does not report through EVT_ICONIZE on restore.
+        Re-reads the final client size once, fires RESIZE/MOVE,
+        reallocates docks, anchors and auto-resize from that single
+        read, and keeps the status bar width in sync. Also detects the
+        minimize/restore transition, which wxMSW does not report
+        through EVT_ICONIZE on restore.
+
+        The relayout is gated on the recorded client size rather than
+        only on the extra_geometry compare: wxMSW can report a
+        mid-transition client inside the size processing, leaving the
+        two inconsistent; the reconcile timer re-runs this sync, and a
+        client differing from the last laid-out one always triggers a
+        fresh, idempotent layout pass.
         """
         import wx
         frame = window.widget
@@ -351,22 +363,43 @@ class GuiManager:
         width, height = frame.GetClientSize()
         position = frame.GetPosition()
         previous = window.extra_geometry
-        if [width, height] != previous[:2]:
+        size_changed = [width, height] != previous[:2]
+        position_changed = [position.x, position.y] != previous[2:]
+        layout_needed = [width, height] != window.last_client
+        if size_changed or position_changed:
             window.extra_geometry = [width, height, position.x, position.y]
+        if size_changed:
             window.width = int(round(width / self.scale))
             window.height = int(round(height / self.scale))
             frame.Layout()
             self.fire(window.name, "RESIZE", x=width, y=height)
-            self._apply_window_layout(window)
-            self._apply_window_anchors(window)
-            self._apply_autoresize(window)
-        elif [position.x, position.y] != previous[2:]:
-            window.extra_geometry = [width, height, position.x, position.y]
+        elif position_changed:
             self.fire(window.name, "MOVE", x=position.x, y=position.y)
+        if size_changed or position_changed or layout_needed:
+            self._apply_window_layout(window, (width, height))
+            self._apply_window_anchors(window)
+            self._apply_autoresize(window, (width, height))
         if window.statusbar is not None and \
                 window.statusbar.widget is not None:
             bar = window.statusbar.widget
             bar.SetSize(wx.Size(width, bar.GetSize().height))
+
+    def _reconcile(self):
+        """Periodic layout reconciliation.
+
+        wxMSW delivers size processing for maximize/restore at points
+        where the client rectangle is still mid-transition, so event
+        handlers alone cannot be trusted to leave the layout correct.
+        The sync is idempotent and cheap when nothing changed, so a
+        periodic pass guarantees convergence.
+        """
+        if self.root is None:
+            return
+        for window in list(self.windows.values()):
+            try:
+                self._sync_window_size(window)
+            except Exception:
+                continue
 
     def _bind_window_events(self, window):
         import wx
@@ -1549,7 +1582,7 @@ class GuiManager:
         """
         return window.widget.GetClientSize()
 
-    def _apply_window_layout(self, window):
+    def _apply_window_layout(self, window, client=None):
         """Allocate docked controls around the window's client rectangle.
 
         Docks are consumed in creation order: LEFT/RIGHT take a
@@ -1558,7 +1591,9 @@ class GuiManager:
         its height), and FILL takes whatever remains. Runs on every
         window resize and once before the event loop starts.
         """
-        rx, ry, rw, rh = 0, 0, *self._usable_client(window)
+        cw, ch = client if client is not None \
+            else self._usable_client(window)
+        rx, ry, rw, rh = 0, 0, cw, ch
         for control in list(self.controls.values()):
             if control.window_name != window.name or \
                     not control.dock_side or control.widget is None:
@@ -1602,14 +1637,15 @@ class GuiManager:
         window chrome.
         """
         for window in self.windows.values():
-            self._apply_autoresize(window)
-            self._apply_window_layout(window)
+            client = self._usable_client(window)
+            self._apply_autoresize(window, client)
+            self._apply_window_layout(window, client)
             for control in self.controls.values():
                 if control.window_name == window.name and control.anchor:
                     control.anchor_base = None
             self._apply_window_anchors(window)
 
-    def _apply_autoresize(self, window):
+    def _apply_autoresize(self, window, client=None):
         """Auto-resize: scale plain controls proportionally.
 
         With the default PROPORTIONAL mode, every control of the window
@@ -1624,12 +1660,13 @@ class GuiManager:
         compresses controls sized before it existed, so nothing ends
         over the bar.
         """
-        if window.autoresize != "PROPORTIONAL":
-            return
-        cw, ch = self._usable_client(window)
+        cw, ch = client if client is not None \
+            else self._usable_client(window)
         if cw <= 0 or ch <= 0:
             return
         window.last_client = [cw, ch]
+        if window.autoresize != "PROPORTIONAL":
+            return
         for control in list(self.controls.values()):
             if control.window_name != window.name:
                 continue
@@ -2787,6 +2824,12 @@ class GuiManager:
                 self._exit_requested = False
 
     def shutdown(self):
+        timer = getattr(self, "_reconcile_timer", None)
+        if timer is not None:
+            try:
+                timer.Stop()
+            except Exception:
+                pass
         for control in list(self.controls.values()):
             if control.ctype == "wTimer":
                 control.extra["running"] = False
