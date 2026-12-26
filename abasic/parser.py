@@ -51,7 +51,8 @@ class Parser:
 
     def error(self, message: str, tok: Token | None = None) -> ParseError:
         tok = tok or self.peek()
-        return ParseError(message, tok.line)
+        span = len(str(tok.value)) if tok.value is not None else 1
+        return ParseError(message, tok.line, tok.col, span)
 
     def expect(self, ttype: str, what: str | None = None) -> Token:
         tok = self.peek()

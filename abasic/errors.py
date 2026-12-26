@@ -9,12 +9,20 @@ from __future__ import annotations
 
 
 class AbasicError(Exception):
-    """Base class for every error raised by the ABasic implementation."""
+    """Base class for every error raised by the ABasic implementation.
 
-    def __init__(self, message: str, line: int | None = None):
+    ``col`` (1-based) and ``span`` describe the source position when
+    known; ``stack`` is filled by the interpreter with the call stack.
+    """
+
+    def __init__(self, message: str, line: int | None = None,
+                 col: int | None = None, span: int | None = None):
         super().__init__(message)
         self.message = message
         self.line = line
+        self.col = col
+        self.span = span
+        self.stack: list[str] | None = None
 
     def __str__(self) -> str:
         if self.line is not None:
@@ -39,10 +47,13 @@ class RuntimeAbasicError(AbasicError):
 
     ``kind`` names the ABasic exception type visible to CATCH clauses,
     for example ``FileNotFoundException`` or ``DivisionByZeroException``.
+    ``message`` stays the bare message so ``str()`` renders
+    ``Kind: message (line N)`` exactly once.
     """
 
-    def __init__(self, kind: str, message: str, line: int | None = None):
-        super().__init__(f"{kind}: {message}", line)
+    def __init__(self, kind: str, message: str, line: int | None = None,
+                 col: int | None = None, span: int | None = None):
+        super().__init__(message, line, col, span)
         self.kind = kind
 
     def __str__(self) -> str:

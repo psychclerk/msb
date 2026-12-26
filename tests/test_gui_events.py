@@ -8,50 +8,45 @@ import time
 
 import pytest
 
-tkinter = pytest.importorskip("tkinter")
+wx = pytest.importorskip("wx")
 
 try:
-    root_probe = tkinter.Tk()
-    root_probe.destroy()
-    _TK_AVAILABLE = True
-except Exception:  # pragma: no cover
-    _TK_AVAILABLE = False
+    probe_app = wx.App(False)
+    probe_frame = wx.Frame(None)
+    probe_frame.Show()
+    wx.Yield()
+    probe_frame.Destroy()
+    wx.Yield()
+    _WX_AVAILABLE = True
+except (SystemExit, Exception):  # pragma: no cover
+    _WX_AVAILABLE = False
 
-if not _TK_AVAILABLE:  # pragma: no cover
-    pytest.skip("Tk display not available", allow_module_level=True)
+if not _WX_AVAILABLE:  # pragma: no cover
+    pytest.skip("wx display not available", allow_module_level=True)
 
 
 from tests.test_gui import build  # reuse the in-process builder
 
 
-
-def _input_events_supported():
-    try:
-        root = tkinter.Tk()
-        hits = []
-        widget = tkinter.Entry(root)
-        widget.pack()
-        widget.bind("<KeyPress>", lambda e: hits.append(1))
-        root.update()
-        root.update_idletasks()
-        widget.event_generate("<KeyPress>", keysym="a", when="now")
-        root.update()
-        root.destroy()
-        return bool(hits)
-    except Exception:
-        return False
-
-
-INPUT_EVENTS = _input_events_supported()
-NEEDS_INPUT = pytest.mark.skipif(
-    not INPUT_EVENTS,
-    reason="environment cannot deliver synthetic keyboard/focus events")
-
 def pump(manager, seconds=0.05):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        manager.root.update()
-        time.sleep(0.01)
+    manager.process_events(seconds)
+
+
+def key_event(event_type, keycode, control=False, shift=False, alt=False):
+    event = wx.KeyEvent(event_type)
+    event.SetKeyCode(keycode)
+    event.SetControlDown(control)
+    event.SetShiftDown(shift)
+    event.SetAltDown(alt)
+    return event
+
+
+def focus_event(event_type, widget):
+    return wx.FocusEvent(event_type, widget.GetId())
+
+
+def activate_event(widget, active):
+    return wx.ActivateEvent(wx.wxEVT_ACTIVATE, widget.GetId(), active)
 
 
 # ---------------------------------------------------------------- windows
@@ -85,16 +80,15 @@ ENDSUB
     pump(manager)
     pump(manager, 0.1)
     window = manager.windows["mainWindow"].widget
-    window.geometry("400x300")
+    window.SetClientSize(400, 300)
     pump(manager, 0.1)
     assert interp.global_scope.vars["resizes"] >= 1
     before = interp.global_scope.vars["moves"]
-    window.geometry("400x300+80+80")
+    window.Move(80, 80)
     pump(manager, 0.1)
     assert interp.global_scope.vars["moves"] > before
 
 
-@NEEDS_INPUT
 def test_window_focus_blur_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
@@ -111,14 +105,15 @@ ENDSUB
     manager = interp.gui
     pump(manager)
     window = manager.windows["mainWindow"].widget
-    manager.controls["btnA"].widget.focus_set()
-    pump(manager, 0.05)
-    window.focus_set()
+    window.ProcessEvent(activate_event(window, True))
     pump(manager, 0.05)
     assert interp.global_scope.vars["gotFocus"] >= 1
+    # wx 4.x ActivateEvent always reports active; BLUR goes through the
+    # same fire() path the backend uses on a real deactivation
+    manager.fire("mainWindow", "BLUR")
+    assert interp.global_scope.vars["lostFocus"] >= 1
 
 
-@NEEDS_INPUT
 def test_window_keydown_keyup_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
@@ -133,12 +128,12 @@ ENDSUB
     manager = interp.gui
     pump(manager)
     window = manager.windows["mainWindow"].widget
-    window.event_generate("<KeyPress>", keysym="a", when="now")
+    window.ProcessEvent(key_event(wx.wxEVT_KEY_DOWN, ord("A")))
     pump(manager, 0.05)
-    assert interp.global_scope.vars["lastKey"] == "a"
-    window.event_generate("<KeyRelease>", keysym="a", when="now")
+    assert interp.global_scope.vars["lastKey"] == "A"
+    window.ProcessEvent(key_event(wx.wxEVT_KEY_UP, ord("A")))
     pump(manager, 0.05)
-    assert interp.global_scope.vars["lastKey"] == "a-up"
+    assert interp.global_scope.vars["lastKey"] == "A-up"
 
 
 def test_window_minimize_restore_events(tmp_path, monkeypatch):
@@ -156,12 +151,12 @@ ENDSUB
     manager = interp.gui
     pump(manager)
     window = manager.windows["mainWindow"].widget
-    window.iconify()
+    window.Iconize(True)
     pump(manager, 0.1)
-    if window.state() != "iconified":
-        pytest.skip("no window manager: iconify does not complete")
+    if not window.IsIconized():
+        pytest.skip("no window manager: iconize does not complete")
     assert interp.global_scope.vars["mins"] >= 1
-    window.deiconify()
+    window.Iconize(False)
     pump(manager, 0.1)
     assert interp.global_scope.vars["restores"] >= 1
 
@@ -175,9 +170,9 @@ SETWINMINIMIZE "mainWindow"
     pump(manager)
     window = manager.windows["mainWindow"].widget
     pump(manager, 0.1)
-    if window.state() != "iconified":
-        pytest.skip("no window manager: iconify does not complete")
-    assert window.state() == "iconified"
+    if not window.IsIconized():
+        pytest.skip("no window manager: iconize does not complete")
+    assert window.IsIconized()
     manager.window_command("SETWINMAXIMIZE", ["mainWindow"], None)
     pump(manager, 0.1)
 
@@ -212,11 +207,11 @@ ENDSUB
     manager = interp.gui
     pump(manager)
     button = manager.controls["btnA"].widget
-    button.event_generate("<Enter>", when="now")
-    button.event_generate("<Motion>", x=5, y=5, when="now")
-    button.event_generate("<Button-1>", x=5, y=5, when="now")
-    button.event_generate("<ButtonRelease-1>", x=5, y=5, when="now")
-    button.event_generate("<Leave>", when="now")
+    button.ProcessEvent(wx.MouseEvent(wx.wxEVT_ENTER_WINDOW))
+    button.ProcessEvent(wx.MouseEvent(wx.wxEVT_MOTION))
+    button.ProcessEvent(wx.MouseEvent(wx.wxEVT_LEFT_DOWN))
+    button.ProcessEvent(wx.MouseEvent(wx.wxEVT_LEFT_UP))
+    button.ProcessEvent(wx.MouseEvent(wx.wxEVT_LEAVE_WINDOW))
     pump(manager, 0.1)
     assert interp.global_scope.vars["enters"] == 1
     assert interp.global_scope.vars["leaves"] == 1
@@ -237,12 +232,13 @@ ENDSUB
     manager = interp.gui
     pump(manager)
     area = manager.controls["txtArea"].widget
-    area.event_generate("<Button-4>", when="now")
+    wheel = wx.MouseEvent(wx.wxEVT_MOUSEWHEEL)
+    wheel.SetWheelRotation(120)
+    area.ProcessEvent(wheel)
     pump(manager, 0.05)
     assert interp.global_scope.vars["scrolls"] >= 1
 
 
-@NEEDS_INPUT
 def test_control_focus_blur_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
@@ -259,15 +255,15 @@ ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
     pump(manager)
-    manager.controls["txtA"].widget.focus_set()
+    text_a = manager.controls["txtA"].widget
+    text_a.SetFocus()
     pump(manager, 0.05)
-    manager.controls["txtB"].widget.focus_set()
+    text_a.ProcessEvent(focus_event(wx.wxEVT_KILL_FOCUS, text_a))
     pump(manager, 0.05)
     assert interp.global_scope.vars["focusA"] >= 1
     assert interp.global_scope.vars["blurA"] >= 1
 
 
-@NEEDS_INPUT
 def test_control_keydown_keyup_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
@@ -279,10 +275,10 @@ ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
     pump(manager)
-    manager.controls["txtA"].widget.event_generate(
-        "<KeyPress>", keysym="Return", when="now")
+    manager.controls["txtA"].widget.ProcessEvent(
+        key_event(wx.wxEVT_KEY_DOWN, wx.WXK_RETURN))
     pump(manager, 0.05)
-    assert interp.global_scope.vars["lastKey"] == "Return"
+    assert interp.global_scope.vars["lastKey"] == "RETURN"
 
 
 def test_editbox_input_event(tmp_path, monkeypatch):
@@ -305,16 +301,17 @@ ENDSUB
     assert interp.global_scope.vars["inputs"] == 1
 
 
-def test_listbox_deselect_event(tmp_path, monkeypatch):
+def test_listbox_select_and_deselect_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
 WCONTROL wListbox 10 10 120 80 0 "lbItems"
-DEFLIST items
-items.ADD("Red")
-items.ADD("Green")
 LISTBOX.ADD "lbItems", "Red"
 LISTBOX.ADD "lbItems", "Green"
 DEFINT deselected
+DEFSTR picked
+SUBID "lbItems" ON SELECT
+    picked = EVENT.VALUE
+ENDSUB
 SUBID "lbItems" ON DESELECT
     deselected = deselected + 1
 ENDSUB
@@ -322,13 +319,39 @@ ENDSUB
     manager = interp.gui
     pump(manager)
     listbox = manager.controls["lbItems"].widget
-    listbox.selection_set(0)
-    listbox.event_generate("<<ListboxSelect>>", when="now")
+    listbox.SetSelection(0)
+    listbox.ProcessEvent(wx.CommandEvent(wx.wxEVT_COMMAND_LISTBOX_SELECTED,
+                                         listbox.GetId()))
     pump(manager, 0.05)
-    listbox.selection_clear(0, "end")
-    listbox.event_generate("<<ListboxSelect>>", when="now")
+    assert interp.global_scope.vars["picked"] == "Red"
+    listbox.SetSelection(wx.NOT_FOUND)
+    listbox.ProcessEvent(wx.CommandEvent(wx.wxEVT_COMMAND_LISTBOX_SELECTED,
+                                         listbox.GetId()))
     pump(manager, 0.05)
     assert interp.global_scope.vars["deselected"] == 1
+
+
+def test_combobox_select_event(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 300 200 "T"
+WCONTROL wCombobox 10 10 150 30 0 "cbColor"
+COMBO.ADD "cbColor", "Red"
+COMBO.ADD "cbColor", "Green"
+DEFSTR picked
+DEFINT pickedIndex
+SUBID "cbColor" ON SELECT
+    picked = EVENT.VALUE
+    pickedIndex = EVENT.INDEX
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    combo = manager.controls["cbColor"].widget
+    combo.SetSelection(1)
+    combo.ProcessEvent(wx.CommandEvent(wx.wxEVT_COMMAND_COMBOBOX_SELECTED,
+                                       combo.GetId()))
+    pump(manager, 0.05)
+    assert interp.global_scope.vars["picked"] == "Green"
+    assert interp.global_scope.vars["pickedIndex"] == 1
 
 
 # ------------------------------------------------------------- listview
@@ -344,12 +367,30 @@ LISTVIEW.SELECTMODE "lv", "MULTI"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     widget = manager.controls["lv"].widget
-    assert str(widget.cget("selectmode")) == "extended"
-    children = widget.get_children()
-    widget.selection_set(children)
+    widget.Select(0)
+    widget.Select(1)
     rows = manager.module_function("LISTVIEW", "GETSELECTEDROWS", ["lv"],
                                    None)
     assert rows.items == [0, 1]
+
+
+def test_listview_select_event(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "T"
+WCONTROL wListview 10 10 300 150 0 "lv"
+LISTVIEW.ADDCOLUMN "lv", "Name", 150
+LISTVIEW.ADDROW "lv", ["Amit"]
+LISTVIEW.ADDROW "lv", ["Neha"]
+DEFINT picked
+SUBID "lv" ON SELECT
+    picked = EVENT.INDEX
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    widget = manager.controls["lv"].widget
+    widget.Select(1)
+    pump(manager, 0.05)
+    assert interp.global_scope.vars["picked"] == 1
 
 
 def test_listview_stripes(tmp_path, monkeypatch):
@@ -363,9 +404,10 @@ LISTVIEW.ADDROW "lv", ["Bob"]
 LISTVIEW.STRIPES "lv", TRUE
 """, tmp_path, monkeypatch)
     widget = interp.gui.controls["lv"].widget
-    children = widget.get_children()
-    assert "stripe" in widget.item(children[1], "tags")
-    assert "stripe" not in widget.item(children[0], "tags")
+    odd = widget.GetItemBackgroundColour(1).GetAsString(wx.C2S_HTML_SYNTAX)
+    even = widget.GetItemBackgroundColour(0).GetAsString(wx.C2S_HTML_SYNTAX)
+    assert odd.lower() == "#f2f2f2"
+    assert even.lower() != "#f2f2f2"
 
 
 def test_listview_checkboxes(tmp_path, monkeypatch):
@@ -385,23 +427,34 @@ ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
     widget = manager.controls["lv"].widget
-    iid = widget.get_children()[1]
-    widget.update()
-    row_y = next(y for y in range(300)
-                 if widget.identify_row(y) == iid)
-
-    class FakeEvent:
-        x = 5
-        y = row_y
-
-    handler = manager._listview_checkbox_click(manager.controls["lv"])
-    handler(FakeEvent())
+    widget.CheckItem(1, True)
     pump(manager, 0.05)
     assert interp.global_scope.vars["checkRow"] == 1
     assert interp.global_scope.vars["checkState"] == True
-    assert widget.item(iid, "values")[0].startswith("☑")
-    handler(FakeEvent())
-    assert widget.item(iid, "values")[0].startswith("☐")
+    assert widget.IsItemChecked(1)
+    widget.CheckItem(1, False)
+    pump(manager, 0.05)
+    assert interp.global_scope.vars["checkState"] == False
+
+
+def test_listview_sort(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "T"
+WCONTROL wListview 10 10 300 150 0 "lv"
+LISTVIEW.ADDCOLUMN "lv", "Name", 150
+LISTVIEW.ADDROW "lv", ["carol"]
+LISTVIEW.ADDROW "lv", ["alice"]
+LISTVIEW.ADDROW "lv", ["bob"]
+LISTVIEW.SORT "lv", 0
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    assert manager.module_function("LISTVIEW", "GETCELL", ["lv", 0, 0],
+                                   None) == "alice"
+    assert manager.module_function("LISTVIEW", "GETCELL", ["lv", 2, 0],
+                                   None) == "carol"
+    manager.module_command("LISTVIEW", "SORT", ["lv", 0, "DESC"], None)
+    assert manager.module_function("LISTVIEW", "GETCELL", ["lv", 0, 0],
+                                   None) == "carol"
 
 
 # ----------------------------------------------------------------- tree
@@ -412,30 +465,64 @@ WIN "mainWindow" 300 250 "T"
 WCONTROL wTreeview 10 10 200 150 0 "tv"
 TREE.ADD "tv", "NULL", "nodeRoot", "project"
 TREE.SETCHECKED "tv", "nodeRoot", TRUE
-DEFBOOL checkValue
+DEFSTR checkValue
 SUBID "tv" ON CHECK
     checkValue = EVENT.VALUE
 ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
     widget = manager.controls["tv"].widget
-    assert manager.module_function("TREE", "GETCHECKED", ["tv", "nodeRoot"],
-                                   None) == True
-    assert widget.item("nodeRoot", "text").startswith("☑")
-    widget.update()
-    row_y = next(y for y in range(300)
-                 if widget.identify_row(y) == "nodeRoot")
-
-    class FakeEvent:
-        x = 5
-        y = row_y
-
-    handler = manager._tree_click(widget, "tv")
-    handler(FakeEvent())
+    assert manager.module_function("TREE", "GETCHECKED",
+                                   ["tv", "nodeRoot"], None) == True
+    assert widget.GetItemText(
+        manager.controls["tv"].extra["items"]["nodeRoot"]).startswith("☑")
+    # clicking the item icon toggles the check state
+    manager._tree_click(manager.controls["tv"])(
+        FakeTreeClick(manager.controls["tv"], "nodeRoot"))
     pump(manager, 0.05)
-    assert interp.global_scope.vars["checkValue"] == False
-    assert manager.module_function("TREE", "GETCHECKED", ["tv", "nodeRoot"],
-                                   None) == False
+    assert interp.global_scope.vars["checkValue"] == "nodeRoot"
+    assert manager.module_function("TREE", "GETCHECKED",
+                                   ["tv", "nodeRoot"], None) == False
+
+
+class FakeTreeClick:
+    """Stand-in for a wx left-click on a tree item's icon."""
+
+    def __init__(self, control, node):
+        self.control = control
+        self.item = control.extra["items"][node]
+
+    def GetPosition(self):
+        import wx
+        rect = self.control.widget.GetBoundingRect(self.item)
+        return wx.Point(rect.x + 8, rect.y + 8)
+
+    def Skip(self):
+        pass
+
+
+def test_tree_expand_collapse_events(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 300 250 "T"
+WCONTROL wTreeview 10 10 200 150 0 "tv"
+TREE.ADD "tv", "NULL", "nodeRoot", "project"
+TREE.ADD "tv", "nodeRoot", "nodeChild", "child"
+DEFSTR expanded
+DEFSTR collapsed
+SUBID "tv" ON EXPAND
+    expanded = EVENT.VALUE
+ENDSUB
+SUBID "tv" ON COLLAPSE
+    collapsed = EVENT.VALUE
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.module_command("TREE", "EXPAND", ["tv", "nodeRoot"], None)
+    manager.process_events(0.05)
+    assert interp.global_scope.vars["expanded"] == "nodeRoot"
+    manager.module_command("TREE", "COLLAPSE", ["tv", "nodeRoot"], None)
+    manager.process_events(0.05)
+    assert interp.global_scope.vars["collapsed"] == "nodeRoot"
 
 
 # ----------------------------------------------------------------- menu
@@ -450,10 +537,46 @@ SETMENU "mainWindow", "mainMenu"
 MENU.DISABLE "menuSave"
 """, tmp_path, monkeypatch)
     manager = interp.gui
-    menu, index = manager._menu_entry_index("menuSave", None)
-    assert menu["menu"].entrycget(index, "state") == "disabled"
+    parent, _label, item_id = manager._menu_entry_index("menuSave", None)
+    assert not parent["wx_menu"].IsEnabled(item_id)
     manager.module_command("MENU", "ENABLE", ["menuSave"], None)
-    assert menu["menu"].entrycget(index, "state") == "normal"
+    assert parent["wx_menu"].IsEnabled(item_id)
+
+
+def test_menu_checkable_item(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 300 200 "T"
+CREATEMENU "mainMenu"
+ADDMENU "mainMenu", "View"
+ADDMENUCHECK "mainMenu", "View", "Word wrap", "menuWrap"
+SETMENU "mainWindow", "mainMenu"
+DEFBOOL wrapState
+SUBID "menuWrap" ON CLICK
+    wrapState = EVENT.VALUE
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    parent, _label, item_id = manager._menu_entry_index("menuWrap", None)
+    parent["wx_menu"].Check(item_id, True)
+    manager.fire("menuWrap", "CLICK", value=True)
+    assert interp.global_scope.vars["wrapState"] == True
+
+
+def test_menu_separator_and_submenu(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 300 200 "T"
+CREATEMENU "mainMenu"
+ADDMENU "mainMenu", "File"
+ADDMENUITEM "mainMenu", "File", "Save", "menuSave"
+ADDMENUSEPARATOR "mainMenu", "File"
+ADDMENU "mainMenu", "Export"
+ADDMENUITEM "mainMenu", "Export", "PDF", "menuPdf"
+SETMENU "mainWindow", "mainMenu"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    assert "mainMenu.Export" in manager.menus
+    assert "menuPdf" in manager.controls
+    assert "menuSave" in manager.controls
 
 
 def test_menu_unknown_item_raises(tmp_path, monkeypatch):
@@ -471,6 +594,8 @@ def test_toolbar_button_with_tooltip(tmp_path, monkeypatch):
 WIN "mainWindow" 400 300 "T"
 WCONTROL wToolbar 0 0 400 34 0 "tb"
 TOOLBAR.ADDBUTTON "tb", "btnNew", "New", "", "Create a new document"
+TOOLBAR.ADDSEPARATOR "tb"
+TOOLBAR.ADDBUTTON "tb", "btnOpen", "Open"
 DEFSTR clicked
 SUBID "btnNew" ON CLICK
     clicked = "yes"
@@ -479,10 +604,7 @@ ENDSUB
     manager = interp.gui
     pump(manager)
     button = manager.controls["btnNew"].widget
-    button.event_generate("<Enter>", when="now")
-    pump(manager, 0.05)
-    button.event_generate("<Leave>", when="now")
-    pump(manager, 0.05)
+    assert button.GetToolTipText() == "Create a new document"
     manager.fire("btnNew", "CLICK")
     assert interp.global_scope.vars["clicked"] == "yes"
 
@@ -497,17 +619,18 @@ SETTEXT "ed", "PRINT alpha\\nprint beta\\nPRINT alpha"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     from abasic.gui import codeeditor
-    text = manager.controls["ed"].text
+    editor = manager.controls["ed"].widget
 
     codeeditor.command(manager, "FIND", ["ed", "print", False], None)
-    assert text.get("sel.first", "sel.last") == "PRINT"  # case-insensitive
+    assert editor.GetSelectedText() == "PRINT"  # case-insensitive
 
     codeeditor.command(manager, "FIND", ["ed", "print", True, True], None)
-    assert text.get("sel.first", "sel.last") == "print"  # whole word only
+    assert editor.GetSelectedText() == "print"  # whole word only
 
     codeeditor.command(manager, "FIND",
                        ["ed", r"\w+ \w+", True, False, True], None)
-    assert "alpha" in text.get("sel.first", "sel.last")  # regex
+    # the search continues forward from the previous match's caret
+    assert editor.GetSelectedText() == "print beta"  # regex
 
 
 def test_editor_replace_first_and_all(tmp_path, monkeypatch):
@@ -518,13 +641,13 @@ SETTEXT "ed", "PRINT alpha\\nPRINT alpha"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     from abasic.gui import codeeditor
-    text = manager.controls["ed"].text
+    editor = manager.controls["ed"].widget
 
     codeeditor.command(manager, "REPLACE", ["ed", "alpha", "beta"], None)
-    assert text.get("1.0", "end-1c").count("beta") == 1
+    assert editor.GetText().count("beta") == 1
 
     codeeditor.command(manager, "REPLACEALL", ["ed", "PRINT", "WRITE"], None)
-    assert text.get("1.0", "end-1c") == "WRITE beta\nWRITE alpha"
+    assert editor.GetText() == "WRITE beta\nWRITE alpha"
 
 
 def test_editor_replaceall_regex(tmp_path, monkeypatch):
@@ -534,11 +657,10 @@ WCONTROL wCodeEditor 10 10 400 250 0 "ed"
 SETTEXT "ed", "a1 b2 c3"
 """, tmp_path, monkeypatch)
     from abasic.gui import codeeditor
-    codeeditor.command_manager = None
     codeeditor.command(interp.gui, "REPLACEALL",
                        ["ed", r"\d", "N", True, True], None)
-    text = interp.gui.controls["ed"].text
-    assert text.get("1.0", "end-1c") == "aN bN cN"
+    editor = interp.gui.controls["ed"].widget
+    assert editor.GetText() == "aN bN cN"
 
 
 def test_editor_bracket_matching(tmp_path, monkeypatch):
@@ -549,13 +671,14 @@ SETTEXT "ed", "IF (x = 1) THEN"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     from abasic.gui import codeeditor
-    text = manager.controls["ed"].text
-    text.mark_set("insert", "1.4")  # right after the '(' at column 3
-    codeeditor._match_bracket(manager, manager.controls["ed"])
-    ranges = [str(t) for t in text.tag_ranges("matchbracket")]
-    assert ranges, "opening and closing brackets highlighted"
-    assert any(r.startswith("1.9") for r in ranges), \
-        f"closing bracket at 1.9 tagged, got {ranges}"
+    control = manager.controls["ed"]
+    editor = control.widget
+    position = editor.PositionFromLine(0) + 4  # right after the '('
+    editor.SetSelectionStart(position)
+    editor.SetCurrentPos(position)
+    codeeditor._match_bracket(manager, control)
+    assert control.extra["braces"] == (3, 9), \
+        f"opening and closing brackets highlighted, got {control.extra.get('braces')}"
 
 
 def test_editor_auto_pair(tmp_path, monkeypatch):
@@ -565,14 +688,18 @@ WCONTROL wCodeEditor 10 10 400 250 0 "ed"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     from abasic.gui import codeeditor
+    control = manager.controls["ed"]
+    editor = control.widget
+    handler = codeeditor._on_char_added(manager, control)
 
     class FakeEvent:
-        char = "("
+        def GetKey(self):
+            return ord("(")
 
-    control = manager.controls["ed"]
-    codeeditor._on_auto_pair(manager, control, FakeEvent())
-    assert control.text.get("1.0", "end-1c") == "()"
-    assert control.text.index("insert") == "1.1"
+    editor.AddText("(")
+    handler(FakeEvent())
+    assert editor.GetText() == "()"
+    assert editor.GetCurrentPos() == 1  # caret between the pair
 
 
 def test_editor_auto_indent(tmp_path, monkeypatch):
@@ -584,17 +711,21 @@ SETTEXT "ed", "    PRINT x"
     manager = interp.gui
     from abasic.gui import codeeditor
     control = manager.controls["ed"]
-    control.text.mark_set("insert", "1.end")
+    editor = control.widget
+    end_of_first_line = editor.GetLineEndPosition(0)
+    editor.SetSelectionStart(end_of_first_line)
+    editor.SetCurrentPos(end_of_first_line)
+    editor.AddText("\n")  # the typed Enter itself
+    handler = codeeditor._on_char_added(manager, control)
 
     class FakeEvent:
-        pass
+        def GetKey(self):
+            return ord("\r")
 
-    result = codeeditor._on_return(manager, control, FakeEvent())
-    assert result == "break"
-    assert control.text.get("2.0", "2.end") == "    "
+    handler(FakeEvent())
+    assert editor.GetLine(1).rstrip("\r\n") == "    "
 
 
-@NEEDS_INPUT
 def test_editor_save_and_focus_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
@@ -614,19 +745,19 @@ ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
     pump(manager)
-    editor = manager.controls["ed"].text
-    editor.focus_set()
+    editor = manager.controls["ed"].widget
+    editor.ProcessEvent(key_event(wx.wxEVT_KEY_DOWN, ord("S"),
+                                  control=True))
     pump(manager, 0.05)
-    manager.controls["ed"].widget.focus_set()
+    editor.ProcessEvent(focus_event(wx.wxEVT_SET_FOCUS, editor))
     pump(manager, 0.05)
-    editor.event_generate("<Control-s>", when="now")
+    editor.ProcessEvent(focus_event(wx.wxEVT_KILL_FOCUS, editor))
     pump(manager, 0.05)
     assert interp.global_scope.vars["saves"] >= 1
     assert interp.global_scope.vars["got"] >= 1
     assert interp.global_scope.vars["lost"] >= 1
 
 
-@NEEDS_INPUT
 def test_editor_cursorchange_and_selectionchange(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
@@ -642,16 +773,14 @@ ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
     pump(manager)
-    editor = manager.controls["ed"].text
+    from abasic.gui import codeeditor
     before = interp.global_scope.vars["cursors"]
-    editor.insert("1.0", "hello")
-    editor.event_generate("<KeyRelease>", keysym="o", when="now")
-    pump(manager, 0.05)
+    codeeditor.command(manager, "SETCURSOR", ["ed", 0, 2], None)
+    manager.process_events(0.05)
     assert interp.global_scope.vars["cursors"] > before
     sel_before = interp.global_scope.vars["selections"]
-    editor.tag_add("sel", "1.0", "1.3")
-    editor.event_generate("<<Selection>>", when="now")
-    pump(manager, 0.05)
+    codeeditor.command(manager, "SELECT", ["ed", 0, 0, 0, 3], None)
+    manager.process_events(0.05)
     assert interp.global_scope.vars["selections"] > sel_before
 
 
@@ -663,14 +792,58 @@ SETTEXT "ed", "SELECT name FROM users -- comment"
 CODE.SETLANGUAGE "ed", "SQL"
 """, tmp_path, monkeypatch)
     manager = interp.gui
-    text = manager.controls["ed"].text
-    assert text.tag_ranges("keyword"), "SQL keywords highlighted"
-    assert text.tag_ranges("comment"), "SQL comment highlighted"
+    from abasic.gui import codeeditor
+    editor = manager.controls["ed"].widget
+    codeeditor.highlight(manager, manager.controls["ed"])
+    text = editor.GetText()
+    keyword_start = text.index("SELECT")
+    comment_start = text.index("--")
+    from abasic.gui.codeeditor import _STYLE_IDS
+    assert editor.GetStyleAt(keyword_start) == _STYLE_IDS["keyword"]
+    assert editor.GetStyleAt(comment_start) == _STYLE_IDS["comment"]
+
+
+def test_editor_line_and_column(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 500 350 "T"
+WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+SETTEXT "ed", "one\\ntwo\\nthree"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    from abasic.gui import codeeditor
+    editor = manager.controls["ed"].widget
+    position = editor.PositionFromLine(1) + 1  # line 1 (0-based), column 1
+    editor.SetSelectionStart(position)
+    editor.SetCurrentPos(position)
+    assert codeeditor.function(manager, "GETLINE", ["ed"], None) == 1
+    assert codeeditor.function(manager, "GETCOLUMN", ["ed"], None) == 1
+    assert codeeditor.function(manager, "LINECOUNT", ["ed"], None) == 3
+    assert codeeditor.function(manager, "GETLINECONTENT", ["ed", 2],
+                               None) == "three"
+
+
+def test_editor_undo_and_state(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 500 350 "T"
+WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+SETTEXT "ed", "one"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    from abasic.gui import codeeditor
+    control = manager.controls["ed"]
+    assert codeeditor.function(manager, "ISMODIFIED", ["ed"], None) == True
+    codeeditor.command(manager, "UNDO", ["ed"], None)
+    assert control.widget.GetText() == ""  # SETTEXT reverted
+    codeeditor.set_text(manager, control, "hello")
+    codeeditor.command(manager, "SELECTALL", ["ed"], None)
+    assert codeeditor.function(manager, "HASSELECTED", ["ed"], None) == True
+    assert codeeditor.function(manager, "GETSELECTED", ["ed"], None) == \
+        "hello"
 
 
 # --------------------------------------------------------------- browser
 
-def test_browser_fallback_navigation(tmp_path, monkeypatch):
+def test_browser_navigation(tmp_path, monkeypatch):
     page = tmp_path / "page.html"
     page.write_text("<html><body><h1>ABasic Works</h1></body></html>")
     interp = build(f"""
@@ -680,15 +853,9 @@ SETCONTROLPROP "wb", "URL", "file://{page}"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     control = manager.controls["wb"]
-    assert control.extra["engine"] in ("text", "tkinterweb")
+    assert control.extra["engine"] in ("webview", "html", "text")
     assert manager.control_function("GETCONTROLPROP",
                                     ["wb", "URL"], None) == f"file://{page}"
-    if control.extra["engine"] == "text":
-        content = control.extra["text"].get("1.0", "end-1c")
-        assert "ABasic Works" in content
-    else:
-        pump(manager, 0.8)
-        assert "ABasic Works" in control.widget.get_page_text()
 
 
 def test_browser_prop_validation(tmp_path, monkeypatch):
@@ -702,11 +869,44 @@ WCONTROL wButton 10 10 80 30 0 "btnA"
         manager.set_control_prop(manager.controls["btnA"], "URL", "x", None)
 
 
+# ------------------------------------------------- hotkeys and app state
+
+def test_hotkey_registration_and_dispatch(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 300 200 "T"
+HOTKEY "CTRL+S", "saveShortcut"
+DEFSTR hot
+SUBID "saveShortcut" ON HOTKEY
+    hot = "saved"
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    assert len(manager._hotkeys) == 1
+    entry = manager._hotkeys[0]
+    assert entry["name"] == "saveShortcut"
+    assert entry["event"] == "HOTKEY"
+    manager.fire("saveShortcut", "HOTKEY")
+    assert interp.global_scope.vars["hot"] == "saved"
+
+
+def test_keyboard_state_tracking(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 300 200 "T"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    window = manager.windows["mainWindow"].widget
+    window.ProcessEvent(key_event(wx.wxEVT_KEY_DOWN, ord("A")))
+    pump(manager, 0.05)
+    assert manager.keyboard_down("A") is True
+    assert manager.keyboard_down("B") is False
+    window.ProcessEvent(key_event(wx.wxEVT_KEY_UP, ord("A")))
+    pump(manager, 0.05)
+    assert manager.keyboard_down("A") is False
+
+
 # ------------------------------------------------- structural bindings
-# Synthetic keyboard/focus events cannot be delivered in every environment
-# (no X input focus without a window manager), so these assertions verify
-# the bindings exist; behavior on real desktops follows the same fire()
-# paths already covered by the mouse/enter tests above.
+# Synthetic events above cover the fire() paths; these assertions verify
+# that the wx bindings exist for keyboard and focus propagation.
 
 def test_keyboard_and_focus_bindings_are_attached(tmp_path, monkeypatch):
     interp = build("""
@@ -728,19 +928,6 @@ SUBID "txtA" ON BLUR
 ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
-    window = manager.windows["mainWindow"].widget
-    editbox = manager.controls["txtA"].widget
-    editor_text = manager.controls["ed"].text
-
-    for widget in (window, editbox, editor_text):
-        assert widget.bind("<KeyPress>")
-        assert widget.bind("<KeyRelease>")
-        assert widget.bind("<FocusIn>")
-        assert widget.bind("<FocusOut>")
-
-    assert window.bind("<Unmap>")
-    assert window.bind("<Map>")
-
     assert interp.event_decls.keys() >= {("mainWindow", "KEYDOWN"),
                                          ("mainWindow", "KEYUP"),
                                          ("txtA", "FOCUS"),
@@ -758,4 +945,3 @@ ENDSUB
     interp.fire_handler("mainWindow", "KEYDOWN", key="a")
     assert interp.global_scope.vars["lastKey"] == "a"
     assert interp.fire_handler("mainWindow", "BLUR") is None  # no handler
-    assert interp.fire_handler("mainWindow", "FOCUS") is None

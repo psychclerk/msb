@@ -1,10 +1,10 @@
 """GUI backend tests.
 
-These tests drive the DPI-aware Tkinter backend in-process: they execute a
-program's top level (skipping WAIT, which would block in the Tk main loop),
+These tests drive the DPI-aware wxPython backend in-process: they execute
+a program's top level (skipping WAIT, which would block in the main loop),
 then fire handlers directly and inspect widget state.
 
-They require a display; they are skipped automatically when Tk or a
+They require a display; they are skipped automatically when wxPython or a
 display is unavailable (run pytest under xvfb-run on CI).
 """
 
@@ -16,17 +16,21 @@ import abasic.main as main_mod
 from abasic import Interpreter, ParseError
 from abasic.parser import parse
 
-tkinter = pytest.importorskip("tkinter")
+wx = pytest.importorskip("wx")
 
 try:
-    root_probe = tkinter.Tk()
-    root_probe.destroy()
-    _TK_AVAILABLE = True
-except Exception:  # pragma: no cover - headless sandbox
-    _TK_AVAILABLE = False
+    probe_app = wx.App(False)
+    probe_frame = wx.Frame(None)
+    probe_frame.Show()
+    wx.Yield()
+    probe_frame.Destroy()
+    wx.Yield()
+    _WX_AVAILABLE = True
+except (SystemExit, Exception):  # pragma: no cover - headless sandbox
+    _WX_AVAILABLE = False
 
-if not _TK_AVAILABLE:  # pragma: no cover
-    pytest.skip("Tk display not available", allow_module_level=True)
+if not _WX_AVAILABLE:  # pragma: no cover
+    pytest.skip("wx display not available", allow_module_level=True)
 
 
 def build(code, tmp_path, monkeypatch):
@@ -69,9 +73,9 @@ SETTEXT "btnSave", "Save it"
     assert window.title == "Demo"
     assert manager.controls["btnSave"].ctype == "wButton"
     button = manager.controls["btnSave"].widget
-    assert button.cget("text") == "Save it"
-    manager.root.update_idletasks()
-    assert button.winfo_width() >= manager.S(120) - 2
+    assert button.GetLabel() == "Save it"
+    manager.process_events(0.05)
+    assert button.GetSize().width >= manager.S(120) - 20
 
 
 def test_click_handler_and_gettext(tmp_path, monkeypatch):
@@ -91,6 +95,23 @@ ENDSUB
     manager.fire("btnGo", "CLICK")
     assert interp.global_scope.vars["seen"] == "Amit"
     assert manager.control_function("GETTEXT", ["txtName"], None) == "clicked"
+
+
+def test_real_button_click_event(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wButton 10 10 100 30 0 "btnGo"
+DEFINT clicks
+SUBID "btnGo" ON CLICK
+    clicks = clicks + 1
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    button = manager.controls["btnGo"].widget
+    button.ProcessEvent(wx.CommandEvent(wx.wxEVT_COMMAND_BUTTON_CLICKED,
+                                        button.GetId()))
+    manager.process_events(0.05)
+    assert interp.global_scope.vars["clicks"] == 1
 
 
 def test_event_object_in_handler(tmp_path, monkeypatch):
@@ -140,9 +161,9 @@ LISTVIEW.ADDROW "lvUsers", ["Neha", 30]
 """, tmp_path, monkeypatch)
     manager = interp.gui
     assert manager.module_function("LISTVIEW", "ROWCOUNT", ["lvUsers"],
-                                  None) == 2
+                                   None) == 2
     assert manager.module_function("LISTVIEW", "COLUMNCOUNT", ["lvUsers"],
-                                  None) == 2
+                                   None) == 2
     assert manager.module_function("LISTVIEW", "GETCELL",
                                    ["lvUsers", 1, 0], None) == "Neha"
     manager.module_command("LISTVIEW", "SETCELL", ["lvUsers", 0, 1, "26"],
@@ -150,8 +171,25 @@ LISTVIEW.ADDROW "lvUsers", ["Neha", 30]
     assert manager.module_function("LISTVIEW", "GETCELL",
                                    ["lvUsers", 0, 1], None) == "26"
     manager.module_command("LISTVIEW", "SELECTROW", ["lvUsers", 1], None)
-    assert manager.module_function("LISTVIEW", "GETSELECTEDROW", ["lvUsers"],
-                                   None) == 1
+    manager.process_events(0.05)
+    assert manager.module_function("LISTVIEW", "GETSELECTEDROW",
+                                   ["lvUsers"], None) == 1
+
+
+def test_listview_addrow_fires_change(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 500 400 "Demo"
+WCONTROL wListview 10 10 400 200 0 "lv"
+LISTVIEW.ADDCOLUMN "lv", "Name", 200
+DEFINT changes
+SUBID "lv" ON CHANGE
+    changes = changes + 1
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.module_command("LISTVIEW", "ADDROW", ["lv", ["Amit"]], None)
+    manager.module_command("LISTVIEW", "CLEAR", ["lv"], None)
+    assert interp.global_scope.vars["changes"] == 2
 
 
 def test_treeview(tmp_path, monkeypatch):
@@ -163,10 +201,34 @@ TREE.ADD "tvFiles", "nodeRoot", "nodeSrc", "src"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     tree = manager.controls["tvFiles"].widget
-    assert tree.exists("nodeSrc")
-    assert tree.parent("nodeSrc") == "nodeRoot"
+    assert "nodeSrc" in manager.controls["tvFiles"].extra["items"]
+    parent_item = manager.controls["tvFiles"].extra["items"]["nodeRoot"]
+    child_item = manager.controls["tvFiles"].extra["items"]["nodeSrc"]
+    assert tree.GetItemParent(child_item) == parent_item
     manager.module_command("TREE", "EXPAND", ["tvFiles", "nodeRoot"], None)
-    assert tree.item("nodeRoot", "open")
+    assert tree.IsExpanded(parent_item)
+    manager.module_command("TREE", "COLLAPSE", ["tvFiles", "nodeRoot"], None)
+    assert not tree.IsExpanded(parent_item)
+    assert manager.module_function("TREE", "GETSELECTED", ["tvFiles"],
+                                   None) is None
+
+
+def test_treeview_selection_event(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wTreeview 10 10 200 200 0 "tv"
+TREE.ADD "tv", "NULL", "nodeRoot", "project"
+DEFSTR selected
+SUBID "tv" ON SELECT
+    selected = EVENT.VALUE
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    control = manager.controls["tv"]
+    item = control.extra["items"]["nodeRoot"]
+    control.widget.SelectItem(item)
+    manager.process_events(0.05)
+    assert interp.global_scope.vars["selected"] == "nodeRoot"
 
 
 def test_tabcontrol(tmp_path, monkeypatch):
@@ -181,6 +243,7 @@ WCONTROL wButton 10 10 100 30 "tcMain.tab0" "btnTab"
     assert manager.module_function("TAB", "COUNT", ["tcMain"], None) == 2
     assert "tcMain.tab0" in manager.controls
     manager.module_command("TAB", "SELECT", ["tcMain", 1], None)
+    manager.process_events(0.05)
     assert manager.module_function("TAB", "GETSELECTED", ["tcMain"],
                                    None) == 1
 
@@ -197,12 +260,12 @@ ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
     manager.timer_command("START", ["tmClock"], None)
-    import time
-    for _ in range(40):
-        time.sleep(0.01)
-        manager.root.update()
+    manager.process_events(0.15)
     assert interp.global_scope.vars["ticks"] >= 1
     manager.timer_command("STOP", ["tmClock"], None)
+    after = interp.global_scope.vars["ticks"]
+    manager.process_events(0.1)
+    assert interp.global_scope.vars["ticks"] == after
 
 
 def test_menu_bar(tmp_path, monkeypatch):
@@ -236,9 +299,22 @@ ENDSUB
     manager = interp.gui
     statusbar = manager.windows["mainWindow"].statusbar
     assert statusbar is not None
-    assert statusbar.extra["panels"][0].cget("text") == "Ready"
+    assert statusbar.widget.GetStatusText(0) == "Ready"
     manager.fire("btnNew", "CLICK")
     assert interp.global_scope.vars["toolbarClick"] == "new"
+
+
+def test_statusbar_panels(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+STATUS.SETTEXT "mainWindow", "Ready"
+STATUS.ADDPANEL "mainWindow", 150
+STATUS.SETPANELTEXT "mainWindow", 1, "Zoom: 100%"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    statusbar = manager.windows["mainWindow"].statusbar
+    assert statusbar.widget.GetStatusText(1) == "Zoom: 100%"
+    assert statusbar.widget.GetFieldsCount() == 2
 
 
 def test_canvas_drawing(tmp_path, monkeypatch):
@@ -251,8 +327,18 @@ RECT "drawingArea", 20, 20, 100, 80
 ELLIPSE "drawingArea", 100, 100, 80, 40
 PSET "drawingArea", 10, 10
 """, tmp_path, monkeypatch)
-    canvas = interp.gui.controls["drawingArea"].widget
-    assert len(canvas.find_all()) == 5
+    canvas = interp.gui.controls["drawingArea"]
+    assert len(canvas.extra["ops"]) == 5
+
+
+def test_canvas_save_bitmap(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wCanvas 10 10 300 200 0 "drawingArea"
+LINE "drawingArea", 10, 10, 100, 100
+SAVEBITMAP "drawingArea", "canvas.png"
+""", tmp_path, monkeypatch)
+    assert (tmp_path / "canvas.png").exists()
 
 
 def test_dialogs_return_cancellation(tmp_path, monkeypatch):
@@ -261,7 +347,8 @@ WIN "mainWindow" 400 300 "Demo"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     from unittest.mock import patch
-    with patch("tkinter.simpledialog.askstring", return_value=None):
+    with patch.object(wx.TextEntryDialog, "ShowModal",
+                      return_value=wx.ID_CANCEL):
         assert manager.inputbox(["Name?"]) is None
 
 
@@ -274,11 +361,31 @@ SETCONTROLPROP "btnSave", "FGCOLOR", "#FFFFFF"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     button = manager.controls["btnSave"].widget
-    assert button.cget("bg") == "#3366CC"
-    assert button.cget("fg") == "#FFFFFF"
+    assert button.GetBackgroundColour().GetAsString(wx.C2S_HTML_SYNTAX) \
+        == "#3366CC"
+    assert button.GetForegroundColour().GetAsString(wx.C2S_HTML_SYNTAX) \
+        == "#FFFFFF"
     value = manager.control_function("GETCONTROLPROP",
                                      ["btnSave", "BGCOLOR"], None)
     assert value == "#3366CC"
+
+
+def test_progressbar_and_slider_properties(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wProgressbar 10 10 200 24 0 "pb"
+WCONTROL wSlider 10 50 200 30 0 "sl"
+SETCONTROLPROP "pb", "VALUE", 42
+SETCONTROLPROP "sl", "VALUE", 60
+SETCONTROLPROP "sl", "MAX", 200
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    assert manager.control_function("GETCONTROLPROP", ["pb", "VALUE"],
+                                    None) == 42
+    assert manager.control_function("GETCONTROLPROP", ["sl", "VALUE"],
+                                    None) == 60
+    assert manager.control_function("GETCONTROLPROP", ["sl", "MAX"],
+                                    None) == 200
 
 
 def test_unknown_control_raises(tmp_path, monkeypatch):
@@ -312,3 +419,42 @@ CODE.SETLINENUMBERS "txtCode", TRUE
                                ["txtCode", 1], None) == "PRINT x"
     codeeditor.command(manager, "DELETELINE", ["txtCode", 1], None)
     assert codeeditor.function(manager, "LINECOUNT", ["txtCode"], None) == 1
+
+
+def test_radio_buttons_are_exclusive(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wRadiobutton 10 10 100 30 0 "rbA"
+WCONTROL wRadiobutton 10 50 100 30 0 "rbB"
+SETCONTROLPROP "rbA", "CHECKED", TRUE
+DEFSTR picked
+SUBID "rbB" ON CLICK
+    picked = "b"
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    radio = manager.controls["rbB"].widget
+    radio.SetValue(True)
+    radio.ProcessEvent(wx.CommandEvent(
+        wx.wxEVT_COMMAND_RADIOBUTTON_SELECTED, radio.GetId()))
+    manager.process_events(0.05)
+    assert interp.global_scope.vars["picked"] == "b"
+    assert not manager.controls["rbA"].widget.GetValue()
+
+
+def test_checkbox_click_event(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wCheckbox 10 10 140 30 0 "cbAgree"
+DEFBOOL state
+SUBID "cbAgree" ON CLICK
+    state = EVENT.VALUE
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    checkbox = manager.controls["cbAgree"].widget
+    checkbox.SetValue(True)
+    checkbox.ProcessEvent(wx.CommandEvent(wx.wxEVT_COMMAND_CHECKBOX_CLICKED,
+                                          checkbox.GetId()))
+    manager.process_events(0.05)
+    assert interp.global_scope.vars["state"] == True

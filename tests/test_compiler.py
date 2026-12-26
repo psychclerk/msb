@@ -363,15 +363,20 @@ def _display_available():
     import os
     if not os.environ.get("DISPLAY"):
         try:
-            import tkinter
-            tkinter.Tk().destroy()
+            import wx
+            app = wx.App(False)
+            frame = wx.Frame(None)
+            frame.Show()
+            wx.Yield()
+            frame.Destroy()
+            wx.Yield()
             return True
-        except Exception:
+        except (SystemExit, Exception):
             return False
     return True
 
 
-@pytest.mark.skipif(not _display_available(), reason="no Tk display")
+@pytest.mark.skipif(not _display_available(), reason="no wx display")
 def test_build_gui_program(tmp_path):
     source = tmp_path / "guiapp.bas"
     source.write_text("""

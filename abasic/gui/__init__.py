@@ -1,1 +1,1 @@
-"""DPI-aware Tkinter GUI backend for ABasic."""
+"""DPI-aware wxPython GUI backend for ABasic."""

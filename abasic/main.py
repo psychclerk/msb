@@ -21,6 +21,7 @@ from .errors import AbasicError
 from .interpreter import Interpreter
 from .lexer import tokenize
 from .parser import parse
+from . import report
 
 _script_dir = "."
 
@@ -138,10 +139,15 @@ def main(argv: list[str] | None = None) -> int:
                                   program_args=[path] + rest)
         interpreter.run()
     except AbasicError as exc:
-        print(f"abasic: {exc}", file=sys.stderr)
+        report.print_report(exc, source, path, log_dir=_script_dir)
         return 1
-    except RecursionError:
-        print("abasic: recursion too deep", file=sys.stderr)
+    except RecursionError as exc:
+        report.print_report(exc, source, path, log_dir=_script_dir)
+        return 1
+    except Exception as exc:
+        # A Python-level error (from the implementation or an OS call):
+        # report it on the CLI the same way instead of a raw traceback.
+        report.print_report(exc, source, path, log_dir=_script_dir)
         return 1
     return 0
 

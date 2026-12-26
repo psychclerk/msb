@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "abasic"
 version = "0.4.0"
-description = "ABasic - the ABasic structured, statically typed BASIC with a built-in DPI-aware GUI framework (reference implementation in Python)"
+description = "ABasic - the ABasic structured, statically typed BASIC with a built-in DPI-aware wxPython GUI framework (reference implementation in Python)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -13,7 +13,8 @@ authors = [{ name = "ABasic contributors" }]
 keywords = ["basic", "interpreter", "gui", "language", "abasic"]
 
 [project.optional-dependencies]
-browser = ["tkinterweb>=4.0"]
+gui = ["wxPython>=4.2"]
+browser = ["wxPython>=4.2"]
 
 [project.scripts]
 abasic = "abasic.main:main"

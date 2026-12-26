@@ -23,14 +23,17 @@ dependencies on the target machine.
 1. **Python 3.10 or newer** — get it from
    [python.org](https://www.python.org/downloads/) (on Windows, tick
    "Add Python to PATH" during setup).
-2. That is all. ABasic uses **Tkinter**, which ships with Python, so GUI
-   programs work out of the box — there is nothing else to install.
+2. **wxPython** for GUI programs (ABasic's GUI backend):
+   ```
+   pip install wxPython
+   ```
+   Console-only programs run without it; a GUI program without wxPython
+   stops with a clear `error[E3000]` report telling you to install it.
 3. *Optional:* an embedded web browser control for GUI programs:
    ```
    pip install abasic[browser]
    ```
-   (installs `tkinterweb`; without it the browser control falls back to
-   showing page text).
+   Without it the browser control falls back to a lightweight HTML view.
 
 Everything else ABasic uses (SQLite databases, dates, JSON, CSV, files,
 math, ...) is already built into Python.
@@ -547,11 +550,42 @@ ENDTRY
   `DatabaseException`, `HttpException`, `ArgumentException`,
   `GuiException`.
 
+### Errors on the command line
+
+When a program stops with an uncaught error, ABasic prints a rust-style
+report on the CLI instead of a Python traceback:
+
+```
+error[E2010]: DivisionByZeroException: division by zero
+  --> hello.bas:12
+   |
+12 |     PRINT total / count
+   |                  ^^^^^
+   |
+help: check the divisor before dividing or using MOD
+
+call stack:
+  in FUNCTION average (called from line 20)
+```
+
+- The `E`-code identifies the kind of problem: `E1000` bad character,
+  `E1100` syntax, `E2000` undeclared variable, `E2001` unknown name,
+  `E2010` division by zero, `E2011` duplicate declaration, `E2020`
+  wrong type, `E2021` wrong arguments, `E2100` bad index/key/value,
+  `E2101` file/IO, `E2102` database, `E2103` HTTP, `E3000` GUI,
+  `E1999` an internal bug in ABasic itself (please report those).
+- Every report is also appended to `errors.log` next to the program,
+  with a timestamp.
+- Colors follow rust conventions and turn off automatically when the
+  output is piped or `NO_COLOR` is set.
+- Errors inside event handlers are reported the same way without
+  stopping the program.
+
 ---
 
 ## 14. GUI programs
 
-ABasic ships with a full desktop GUI (Tkinter, **DPI-aware**). Run GUI
+ABasic ships with a full desktop GUI (wxPython, **DPI-aware**). Run GUI
 programs the same way as console programs:
 `python -m abasic myapp.bas`. The window is created immediately by
 `WIN`; `WAIT` keeps the app open until it exits.
@@ -879,8 +913,8 @@ DEFSTR currentUrl
 currentUrl = GETCONTROLPROP("wbHome", "URL")
 ```
 
-With the optional `tkinterweb` package installed this renders real web
-pages; without it, the control shows the page text.
+With `wx.html2.WebView` available (WebKit/Edge) this renders real web
+pages; otherwise the control falls back to a lightweight HTML view.
 
 ### Arranging things: dock, anchor, layout
 

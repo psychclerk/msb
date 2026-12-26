@@ -11,11 +11,13 @@ Execution model:
 
 from __future__ import annotations
 
+import os
 import sys
 
 from . import ast_nodes as ast
 from .builtins import BUILTIN_CONSTANTS, call_builtin
-from .errors import (CompileError, ExitProgram, RuntimeAbasicError)
+from .errors import (AbasicError, CompileError, ExitProgram,
+                     RuntimeAbasicError)
 from .lexer import tokenize
 from .parser import Parser
 from .stdlib import ArgsModule, create_modules
@@ -157,6 +159,7 @@ class Interpreter:
         self.kwargs_module.program_args = (program_args or [])[1:] \
             if program_args else []
         self.gui = None
+        self.call_stack: list[str] = []
         self.current_event: dict | None = None
         self.app_title: str | None = None
         self.app_icon: str | None = None
@@ -183,18 +186,26 @@ class Interpreter:
 
     def run(self):
         self.hoist(self.program.body)
+        self.call_stack = []
         try:
             self.exec_block(self.program.body, self.global_scope)
         except ReturnSignal:
             raise CompileError("RETURN outside a FUNCTION or SUB") from None
-        except (BreakSignal, ContinueSignal):
-            raise CompileError("loop control outside a loop") from None
-        except ExitProgram:
-            if self.gui is not None:
-                self.gui.shutdown()
-            return
+        except (BreakSignal, ContinueSignal) as signal:
+            kind = "EXIT" if isinstance(signal, BreakSignal) else "CONTINUE"
+            raise CompileError(f"{kind} {signal.loop} outside a loop") \
+                from None
+        except AbasicError as exc:
+            if exc.stack is None and self.call_stack:
+                exc.stack = list(self.call_stack)
+            raise
+        finally:
+            self.shutdown_gui()
+
+    def shutdown_gui(self):
         if self.gui is not None:
             self.gui.shutdown()
+            self.gui = None
 
     def ensure_gui(self, line=None):
         if self.gui is None:
@@ -608,6 +619,22 @@ class Interpreter:
     # ---------------------------------------------------------------- calls
 
     def call_user(self, decl, args, caller_scope, line, kind):
+        label = f"{kind.upper()} {decl.name}"
+        if line:
+            label += f" (called from line {line})"
+        self.call_stack.append(label)
+        try:
+            return self._call_user_inner(decl, args, caller_scope, line,
+                                         kind)
+        except AbasicError as exc:
+            if exc.stack is None:
+                exc.stack = list(self.call_stack)
+            raise
+        finally:
+            if self.call_stack:
+                self.call_stack.pop()
+
+    def _call_user_inner(self, decl, args, caller_scope, line, kind):
         local = Scope(self.global_scope)
         params = decl.params
         positional = [a for a in args if a.name is None]
@@ -703,6 +730,7 @@ class Interpreter:
         }
         previous = self.current_event
         self.current_event = info
+        self.call_stack.append(f"{event} handler of '{target}'")
         try:
             self.exec_block(decl.body, Scope(self.global_scope))
         except (ReturnSignal, BreakSignal, ContinueSignal):
@@ -710,12 +738,34 @@ class Interpreter:
         except ExitProgram:
             if self.gui is not None:
                 self.gui.end_program()
-        except RuntimeAbasicError as exc:
-            print(f"abasic: error in {event} handler of '{target}': {exc}",
-                  file=sys.stderr)
+        except AbasicError as exc:
+            if exc.stack is None:
+                exc.stack = list(self.call_stack)
+            self.report_handler_error(exc)
         finally:
             self.current_event = previous
+            if self.call_stack:
+                self.call_stack.pop()
         return info
+
+    def report_handler_error(self, exc):
+        """Report an error inside an event handler without stopping the
+        GUI: print a rust-style report to stderr and append to errors.log.
+        """
+        from . import report as report_module
+        if exc.stack is None and self.call_stack:
+            exc.stack = list(self.call_stack)
+        source = ""
+        if self.script_path:
+            try:
+                with open(self.script_path, "r", encoding="utf-8") as fh:
+                    source = fh.read()
+            except OSError:
+                source = ""
+        filename = os.path.basename(self.script_path or "program.bas")
+        log_dir = (os.path.dirname(os.path.abspath(self.script_path))
+                   if self.script_path else None)
+        report_module.print_report(exc, source, filename, log_dir=log_dir)
 
     # ----------------------------------------------------------- expressions
 

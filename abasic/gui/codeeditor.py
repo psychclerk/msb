@@ -1,9 +1,10 @@
 """wCodeEditor: a code editor control with line numbers, syntax
 highlighting, bracket matching, auto-pairing, auto-indent and editing
-helpers, built on the Tk Text widget.
+helpers, built on wx.stc.StyledTextCtrl (Scintilla).
 
-The ABasic API (CODE.*) stays independent of the underlying editing widget;
-if Scintilla is available in a future backend, only this module changes.
+The ABasic API (CODE.*) stays independent of the underlying editing
+widget; Scintilla ships inside wxPython, so the spec's requirement for a
+mature editing engine is met without extra dependencies.
 """
 
 from __future__ import annotations
@@ -48,9 +49,10 @@ KEYWORD_SETS = {
                "lambda", "pass", "break", "continue"},
     "SQL": {"SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE",
             "SET", "DELETE", "CREATE", "TABLE", "DROP", "JOIN", "LEFT",
-            "RIGHT", "INNER", "OUTER", "ON", "GROUP", "BY", "ORDER", "HAVING",
-            "LIMIT", "AND", "OR", "NOT", "NULL", "PRIMARY", "KEY", "FOREIGN",
-            "INDEX", "AS", "DISTINCT", "COUNT", "SUM", "AVG", "MIN", "MAX"},
+            "RIGHT", "INNER", "OUTER", "ON", "GROUP", "BY", "ORDER",
+            "HAVING", "LIMIT", "AND", "OR", "NOT", "NULL", "PRIMARY", "KEY",
+            "FOREIGN", "INDEX", "AS", "DISTINCT", "COUNT", "SUM", "AVG",
+            "MIN", "MAX"},
     "C": {"auto", "break", "case", "char", "const", "continue", "default",
           "do", "double", "else", "enum", "extern", "float", "for", "goto",
           "if", "int", "long", "register", "return", "short", "signed",
@@ -94,10 +96,8 @@ _COMMENT_TOKENS = {"ABASIC": "'", "BASIC": "'", "PYTHON": "#", "SQL": "--",
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
 
-
-def sys_has_consolas():
-    import sys
-    return sys.platform == "win32"
+_STYLE_IDS = {"keyword": 10, "string": 11, "comment": 12, "number": 13,
+              "builtin": 14, "brace": 16}
 
 
 class _ControlShim:
@@ -111,7 +111,7 @@ class _ControlShim:
     def __init__(self, name, widget):
         self.name = name
         self.widget = widget
-        self.text = None
+        self.text = widget      # compatibility: the editing widget itself
         self.gutter = None
         self.x = self.y = self.w = self.h = 0
         self.anchor = ()
@@ -119,226 +119,276 @@ class _ControlShim:
 
 
 def build(manager, name, container, x, y, w, h):
-    tk = manager.tk
-    theme = THEMES["LIGHT"]
-    frame = tk.Frame(container, bd=0, highlightthickness=0)
-    gutter = tk.Canvas(frame, width=manager.S(38),
-                       bg=theme["gutter_bg"], highlightthickness=0)
-    text = tk.Text(frame, wrap="none", undo=True, bg=theme["bg"],
-                   fg=theme["fg"], insertbackground=theme["fg"])
-    from tkinter import ttk
-    bar = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
-    text.config(yscrollcommand=_scroll_hook(manager, name, bar.set))
-    gutter.pack(side="left", fill="y")
-    bar.pack(side="right", fill="y")
-    text.pack(side="left", fill="both", expand=True)
-    control = _ControlShim(name, frame)
-    control.text = text
-    control.gutter = gutter
+    import wx
+    import wx.stc
+    editor = wx.stc.StyledTextCtrl(container)
+    editor.SetMarginType(0, wx.stc.STC_MARGIN_NUMBER)
+    editor.SetMarginWidth(0, _gutter_width(manager, editor))
+    editor.SetMarginType(1, wx.stc.STC_MARGIN_SYMBOL)
+    editor.SetMarginMask(1, wx.stc.STC_MASK_FOLDERS)
+    editor.SetMarginWidth(1, 0)
+    editor.SetProperty("fold", "1")
+    editor.SetTabWidth(4)
+    editor.SetIndentationGuides(0)
+    control = _ControlShim(name, editor)
     control.extra = {"theme": "LIGHT", "language": "NONE",
                      "linenumbers": True, "modified": False,
                      "autoindent": True, "autopair": True,
-                     "bracketmatch": True, "tabwidth": 4}
-    _configure_tags(manager, control, theme)
-    _bind_editor_events(manager, control)
+                     "bracketmatch": True, "tabwidth": 4,
+                     "whitespace": False, "fold": True, "suppress": 0,
+                     "last_sel": (0, 0)}
+    _configure_theme(manager, control, THEMES["LIGHT"])
 
-    text.bind("<KeyRelease>", lambda _e: _on_modified(manager, control),
-              add="+")
-    text.bind("<ButtonRelease-1>",
-              lambda _e: _on_cursor_move(manager, control), add="+")
-    text.bind("<Configure>", lambda _e: manager.root.after_idle(
-        lambda: redraw_gutter(manager, control)), add="+")
+    editor.Bind(wx.stc.EVT_STC_MODIFIED, _on_modified(manager, control))
+    editor.Bind(wx.stc.EVT_STC_UPDATEUI, lambda _e: _on_update_ui(manager,
+                                                                 control))
+    editor.Bind(wx.stc.EVT_STC_CHANGE, lambda _e: _fire_change(manager,
+                                                               control))
+    editor.Bind(wx.stc.EVT_STC_CHARADDED, _on_char_added(manager, control))
+    editor.Bind(wx.EVT_KEY_DOWN, _on_key_down(manager, control))
+    editor.Bind(wx.EVT_KEY_UP, lambda e: (
+        manager.fire(name, "KEYUP",
+                     key=backend_key_name(e.GetKeyCode())), e.Skip()))
+    editor.Bind(wx.EVT_SET_FOCUS, lambda _e: manager.fire(name, "GOTFOCUS"))
+    editor.Bind(wx.EVT_KILL_FOCUS, lambda _e: manager.fire(name,
+                                                           "LOSTFOCUS"))
     return control
 
 
-def _scroll_hook(manager, name, original):
-    def hook(first, last):
-        original(first, last)
-        manager.fire(name, "SCROLL", value=float(first))
-    return hook
+def backend_key_name(keycode):
+    from .backend import _key_name
+    return _key_name(keycode)
 
 
-def _configure_tags(manager, control, theme):
-    control.extra["gutter_fg"] = theme["gutter_fg"]
-    control.text.config(bg=theme["bg"], fg=theme["fg"],
-                        insertbackground=theme["fg"])
-    control.gutter.config(bg=theme["gutter_bg"])
-    for tag, key in (("keyword", "keyword"), ("string", "string"),
-                     ("comment", "comment"), ("number", "number"),
-                     ("builtin", "builtin")):
-        control.text.tag_configure(tag, foreground=theme[key])
-    control.text.tag_configure("matchbracket", background=theme["match"])
+def _gutter_width(manager, editor):
+    import wx.stc
+    width = editor.TextWidth(wx.stc.STC_STYLE_LINENUMBER, "99999")
+    return width + manager.S(8)
 
 
-def _bind_editor_events(manager, control):
-    text = control.text
-    name = control.name
-    text.bind("<Return>", lambda e: _on_return(manager, control, e), add="+")
-    text.bind("<Key>", lambda e: _on_auto_pair(manager, control, e), add="+")
-    text.bind("<KeyRelease>", lambda _e: _on_cursor_move(manager, control),
-              add="+")
-    text.bind("<<Selection>>", lambda _e: manager.fire(
-        name, "SELECTIONCHANGE"), add="+")
-    text.bind("<FocusIn>", lambda _e: manager.fire(name, "GOTFOCUS"),
-              add="+")
-    text.bind("<FocusOut>", lambda _e: manager.fire(name, "LOSTFOCUS"),
-              add="+")
-    text.bind("<KeyPress>", lambda e: manager.fire(
-        name, "KEYDOWN", key=e.keysym), add="+")
-    text.bind("<KeyRelease>", lambda e: manager.fire(
-        name, "KEYUP", key=e.keysym), add="+")
-    text.bind_all("<Control-s>", lambda _e: manager.fire(name, "SAVE"),
-                  add="+")
+def _configure_theme(manager, control, theme):
+    import wx.stc
+    editor = control.widget
+    control.extra["theme_colors"] = theme
+    editor.StyleSetBackground(wx.stc.STC_STYLE_DEFAULT, theme["bg"])
+    editor.StyleSetForeground(wx.stc.STC_STYLE_DEFAULT, theme["fg"])
+    editor.StyleClearAll()
+    editor.StyleSetBackground(wx.stc.STC_STYLE_LINENUMBER,
+                              theme["gutter_bg"])
+    editor.StyleSetForeground(wx.stc.STC_STYLE_LINENUMBER,
+                              theme["gutter_fg"])
+    editor.SetCaretForeground(theme["fg"])
+    for key, style in _STYLE_IDS.items():
+        if key == "brace":
+            editor.StyleSetBackground(style, theme["match"])
+        else:
+            editor.StyleSetForeground(style, theme[key])
+    if control.extra.get("language") == "SQL":
+        highlight(manager, control)
 
 
-def _on_return(manager, control, _event):
-    if not control.extra.get("autoindent"):
-        return None
-    text = control.text
-    line = text.get("insert linestart", "insert")
-    indent = line[:len(line) - len(line.lstrip())]
-    text.insert("insert", "\n" + indent)
-    text.see("insert")
-    return "break"
+def _style_span(editor, start, length, style_id):
+    import wx.stc
+    if length <= 0:
+        return
+    editor.StartStyling(start)
+    editor.SetStyling(length, style_id)
+
+
+def _on_modified(manager, control):
+    control.extra["modified"] = True
+    if not control.extra.get("suppress"):
+        highlight(manager, control)
+
+
+def after_text_change(manager, control):
+    control.extra["modified"] = True
+    highlight(manager, control)
+
+
+def set_text(manager, control, text):
+    control.extra["suppress"] = control.extra.get("suppress", 0) + 1
+    try:
+        control.widget.SetText(text)
+        highlight(manager, control)
+    finally:
+        control.extra["suppress"] = max(
+            0, control.extra.get("suppress", 1) - 1)
+
+
+def append_text(manager, control, text):
+    import wx.stc
+    control.extra["suppress"] = control.extra.get("suppress", 0) + 1
+    try:
+        editor = control.widget
+        editor.AddText(text)
+        highlight(manager, control)
+    finally:
+        control.extra["suppress"] = max(
+            0, control.extra.get("suppress", 1) - 1)
+
+
+def _fire_change(manager, control):
+    if control.extra.get("suppress"):
+        return
+    manager.fire(control.name, "CHANGE", value=control.widget.GetText())
+
+
+def _on_update_ui(manager, control):
+    import wx.stc
+    editor = control.widget
+    if control.extra.get("bracketmatch"):
+        _match_bracket(manager, control)
+    position = editor.GetCurrentPos()
+    selection = (editor.GetSelectionStart(), editor.GetSelectionEnd())
+    if selection != control.extra.get("last_sel"):
+        control.extra["last_sel"] = selection
+        manager.fire(control.name, "SELECTIONCHANGE")
+    manager.fire(control.name, "CURSORCHANGE")
+
+
+def _on_char_added(manager, control):
+    import wx.stc
+
+    def handler(event):
+        char = chr(event.GetKey())
+        editor = control.widget
+        if char == "\r" or char == "\n":
+            if not control.extra.get("autoindent"):
+                return
+            position = editor.GetCurrentPos()
+            line = editor.LineFromPosition(position)
+            previous = editor.GetLine(line - 1)
+            indent = previous[:len(previous) - len(previous.lstrip())]
+            editor.AddText(indent)
+        elif control.extra.get("autopair"):
+            closer = _BRACKETS.get(char)
+            if closer:
+                editor.AddText(closer)
+                editor.SetCurrentPos(editor.GetCurrentPos() - 1)
+            elif char in _CLOSERS:
+                position = editor.GetCurrentPos()
+                if editor.GetCharAt(position) == ord(char):
+                    editor.DeleteBack()
+    return handler
+
+
+def _on_key_down(manager, control):
+    import wx
+
+    def handler(event):
+        keycode = event.GetKeyCode()
+        if keycode == ord("S") and event.GetModifiers() == wx.MOD_CONTROL:
+            manager.fire(control.name, "SAVE")
+            return  # do not skip: the editor does not insert an "s"
+        manager.fire(control.name, "KEYDOWN", key=backend_key_name(keycode))
+        event.Skip()
+    return handler
 
 
 def _on_auto_pair(manager, control, event):
     if not control.extra.get("autopair"):
         return None
     closer = _BRACKETS.get(event.char)
-    text = control.text
+    editor = control.widget
     if closer:
-        text.insert("insert", event.char + closer)
-        text.mark_set("insert", "insert-1c")
+        editor.AddText(event.char + closer)
         return "break"
-    if event.char in _CLOSERS and text.get("insert") == event.char:
-        text.mark_set("insert", "insert+1c")
+    if event.char in _CLOSERS and \
+            editor.GetCharAt(editor.GetCurrentPos()) == ord(event.char):
         return "break"
     return None
 
 
-def _on_cursor_move(manager, control):
-    manager.fire(control.name, "CURSORCHANGE")
-    _match_bracket(manager, control)
+def _on_return(manager, control, _event):
+    if not control.extra.get("autoindent"):
+        return None
+    editor = control.widget
+    line = editor.GetCurrentLine()
+    previous = editor.GetLine(max(line - 1, 0))
+    indent = previous[:len(previous) - len(previous.rstrip("\r\n"))]
+    indent = indent[:len(indent) - len(indent.lstrip())]
+    editor.AddText("\n" + indent)
+    return "break"
 
 
 def _match_bracket(manager, control):
-    text = control.text
-    text.tag_remove("matchbracket", "1.0", "end")
+    import wx.stc
+    editor = control.widget
+    editor.BraceHighlight(wx.stc.STC_INVALID_POSITION,
+                          wx.stc.STC_INVALID_POSITION)
     if not control.extra.get("bracketmatch"):
         return
-    index = text.index("insert")
-    before = text.get(f"{index}-1c")
-    pairs = {"(": ")", "[": "]", "{": "}", ")": "(", "]": "[", "}": "{"}
-    if before not in pairs:
+    position = editor.GetCurrentPos()
+    before = position - 1
+    if before < 0:
         return
-    forward = before in _BRACKETS
-    if forward:
-        opener, closer = before, pairs[before]
-        current = index
-        step = "+1c"
+    char = chr(editor.GetCharAt(before))
+    pairs = {")": "(", "]": "[", "}": "{", "(": ")", "[": "]", "{": "}"}
+    if char not in pairs:
+        return
+    match = editor.BraceMatch(before)
+    if match != wx.stc.STC_INVALID_POSITION:
+        editor.BraceHighlight(before, match)
+        control.extra["braces"] = (before, match)
     else:
-        opener, closer = pairs[before], before
-        back_two = f"{index}-2c"
-        if text.compare(back_two, "<", "1.0"):
-            return
-        current = back_two
-        step = "-1c"
-    depth = 0
-    for _ in range(10000):
-        if text.compare(current, ">=", "end") or \
-                text.compare(current, "<", "1.0"):
-            break
-        char = text.get(current)
-        if char == opener:
-            depth += 1
-        elif char == closer:
-            if depth == 0:
-                text.tag_add("matchbracket", current)
-                text.tag_add("matchbracket", f"{index}-1c")
-                return
-            depth -= 1
-        current = f"{current}{step}"
+        control.extra["braces"] = None
 
 
 def require_editor(manager, args, line, what):
     if not args:
         raise RuntimeAbasicError("ArgumentException",
-                                f"{what}: missing editor name", line)
+                                 f"{what}: missing editor name", line)
     control = manager.require_control(str(args[0]), line)
     if control.ctype != "wCodeEditor":
         raise RuntimeAbasicError("GuiException",
-                                f"'{control.name}' is not a wCodeEditor",
-                                line)
+                                 f"'{control.name}' is not a wCodeEditor",
+                                 line)
     return control
 
 
-def _on_modified(manager, control):
-    control.extra["modified"] = True
-    redraw_gutter(manager, control)
-    highlight(manager, control)
-
-
-def after_text_change(manager, control):
-    control.extra["modified"] = True
-    redraw_gutter(manager, control)
-    highlight(manager, control)
-
-
-def redraw_gutter(manager, control):
-    if not control.extra.get("linenumbers", True):
-        return
-    gutter = control.gutter
-    text = control.text
-    gutter.delete("all")
-    lines = int(text.index("end-1c").split(".")[0])
-    for i in range(1, lines + 1):
-        dline = text.dlineinfo(f"{i}.0")
-        if dline is None:
-            continue
-        y = dline[1]
-        gutter.create_text(manager.S(30), y + manager.S(2), anchor="ne",
-                           text=str(i - 1), fill=control.extra["gutter_fg"],
-                           font=text.cget("font"))
-
-
 def configure_theme(manager, control, theme):
-    _configure_tags(manager, control, theme)
-    redraw_gutter(manager, control)
+    _configure_theme(manager, control, theme)
 
 
 def highlight(manager, control):
+    import wx.stc
     language = control.extra.get("language", "NONE")
-    text = control.text
-    for tag in ("keyword", "string", "comment", "number", "builtin"):
-        text.tag_remove(tag, "1.0", "end")
+    editor = control.widget
+    editor.StartStyling(0)
+    editor.SetStyling(editor.GetLength(),
+                      wx.stc.STC_STYLE_DEFAULT)
     keywords = KEYWORD_SETS.get(language, set())
     comment_token = _COMMENT_TOKENS.get(language)
-    content = text.get("1.0", "end-1c")
+    content = editor.GetText()
     if not content:
         return
-    for lineno, line in enumerate(content.split("\n"), start=1):
-        if comment_token and language not in ("CSS",):
+    offset = 0
+    for line in content.split("\n"):
+        if comment_token and language != "CSS":
             position = line.find(comment_token)
             if position != -1:
-                text.tag_add("comment", f"{lineno}.{position}",
-                             f"{lineno}.{len(line)}")
+                _style_span(editor, offset + position, len(line) - position,
+                            _STYLE_IDS["comment"])
         for match in re.finditer(r'"[^"]*"|\'[^\']*\'', line):
             start_char = line[match.start()]
-            if comment_token and start_char == comment_token and \
-                    language in ("ABASIC", "BASIC"):
+            if comment_token and start_char == comment_token \
+                    and language in ("ABASIC", "BASIC"):
                 continue  # already tagged as comment
-            text.tag_add("string", f"{lineno}.{match.start()}",
-                         f"{lineno}.{match.end()}")
+            _style_span(editor, offset + match.start(),
+                        match.end() - match.start(), _STYLE_IDS["string"])
         if language in ("JSON", "JAVASCRIPT", "PYTHON"):
             for match in re.finditer(r"\b\d+(\.\d+)?\b", line):
-                text.tag_add("number", f"{lineno}.{match.start()}",
-                             f"{lineno}.{match.end()}")
+                _style_span(editor, offset + match.start(),
+                            match.end() - match.start(),
+                            _STYLE_IDS["number"])
         for match in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", line):
             word = match.group(0)
             if word in keywords or word.upper() in keywords:
-                text.tag_add("keyword", f"{lineno}.{match.start()}",
-                             f"{lineno}.{match.end()}")
+                _style_span(editor, offset + match.start(),
+                            match.end() - match.start(),
+                            _STYLE_IDS["keyword"])
+        offset += len(line) + 1
 
 
 def _search_pattern(needle, case_sensitive, whole_word, use_regex):
@@ -357,9 +407,10 @@ def _search_pattern(needle, case_sensitive, whole_word, use_regex):
 # ---------------------------------------------------------------------------
 
 def command(manager, cmd, args, line=None):
+    import wx.stc
     what = f"CODE.{cmd}"
     control = require_editor(manager, args, line, what)
-    text = control.text
+    editor = control.widget
     rest = args[1:]
     if cmd == "SETLANGUAGE" and rest:
         language = str(rest[0]).upper()
@@ -378,13 +429,11 @@ def command(manager, cmd, args, line=None):
         configure_theme(manager, control, THEMES[theme_name])
     elif cmd == "SETLINENUMBERS" and rest:
         control.extra["linenumbers"] = bool(rest[0])
-        if rest[0]:
-            redraw_gutter(manager, control)
-        else:
-            control.gutter.delete("all")
-            control.gutter.config(width=manager.S(4))
+        editor.SetMarginWidth(0, _gutter_width(manager, editor)
+                              if rest[0] else 0)
     elif cmd == "SETWORDWRAP" and rest:
-        text.config(wrap="word" if rest[0] else "none")
+        editor.SetWrapMode(wx.stc.STC_WRAP_WORD if rest[0]
+                           else wx.stc.STC_WRAP_NONE)
     elif cmd == "SETAUTINDENT" and rest:
         control.extra["autoindent"] = bool(rest[0])
     elif cmd == "SETAUTOPAIR" and rest:
@@ -392,25 +441,36 @@ def command(manager, cmd, args, line=None):
     elif cmd == "SETBRACKETMATCH" and rest:
         control.extra["bracketmatch"] = bool(rest[0])
         if not rest[0]:
-            text.tag_remove("matchbracket", "1.0", "end")
+            editor.BraceHighlight(wx.stc.STC_INVALID_POSITION,
+                                  wx.stc.STC_INVALID_POSITION)
     elif cmd == "SETTABS" and rest:
         control.extra["tabwidth"] = int(rest[0])
-        text.config(tabs=manager.S(int(rest[0])))
+        editor.SetTabWidth(int(rest[0]))
     elif cmd == "SETWHITESPACE" and rest:
         control.extra["whitespace"] = bool(rest[0])
+        editor.SetViewWhiteSpace(wx.stc.STC_WS_VISIBLEALWAYS if rest[0]
+                                 else wx.stc.STC_WS_INVISIBLE)
     elif cmd == "SETREADONLY" and rest:
-        text.config(state="disabled" if rest[0] else "normal")
+        editor.SetReadOnly(bool(rest[0]))
+    elif cmd == "SETMINIMAP" and rest:
+        pass  # Scintilla has no minimap; accepted for API compatibility
+    elif cmd == "SETFOLDING" and rest:
+        control.extra["fold"] = bool(rest[0])
+        editor.SetMarginWidth(1, manager.S(14) if rest[0] else 0)
     elif cmd == "SETCURSOR" and len(rest) == 2:
-        text.mark_set("insert", f"{int(rest[0]) + 1}.{int(rest[1])}")
-        text.see("insert")
-        _match_bracket(manager, control)
+        position = editor.PositionFromLine(int(rest[0])) + int(rest[1])
+        editor.SetSelectionStart(position)
+        editor.SetCurrentPos(position)
+        editor.EnsureCaretVisible()
+        manager.fire(control.name, "CURSORCHANGE")
     elif cmd == "SELECT" and len(rest) == 4:
-        text.tag_remove("sel", "1.0", "end")
-        start = f"{int(rest[0]) + 1}.{int(rest[1])}"
-        end = f"{int(rest[2]) + 1}.{int(rest[3])}"
-        text.tag_add("sel", start, end)
+        start = editor.PositionFromLine(int(rest[0])) + int(rest[1])
+        end = editor.PositionFromLine(int(rest[2])) + int(rest[3])
+        editor.SetSelection(start, end)
+        manager.fire(control.name, "SELECTIONCHANGE")
     elif cmd == "SELECTALL":
-        text.tag_add("sel", "1.0", "end-1c")
+        editor.SelectAll()
+        manager.fire(control.name, "SELECTIONCHANGE")
     elif cmd == "SETLINECONTENT" and len(rest) == 2:
         _replace_lines(manager, control, rest[0], lambda lines:
                        lines.__setitem__(int(rest[0]), str(rest[1])))
@@ -422,38 +482,36 @@ def command(manager, cmd, args, line=None):
         _replace_lines(manager, control, rest[0], lambda lines:
                        lines.__delitem__(int(rest[0])))
     elif cmd == "UNDO":
-        try:
-            text.edit_undo()
-        except Exception:
-            pass
-        after_text_change(manager, control)
+        if editor.CanUndo():
+            editor.Undo()
     elif cmd == "REDO":
-        try:
-            text.edit_redo()
-        except Exception:
-            pass
-        after_text_change(manager, control)
+        if editor.CanRedo():
+            editor.Redo()
     elif cmd == "CUT":
-        text.event_generate("<<Cut>>")
+        editor.Cut()
     elif cmd == "COPY":
-        text.event_generate("<<Copy>>")
+        editor.Copy()
     elif cmd == "PASTE":
-        text.event_generate("<<Paste>>")
+        editor.Paste()
     elif cmd == "DELETESELECTION":
-        try:
-            text.delete("sel.first", "sel.last")
-        except Exception:
-            pass
-        after_text_change(manager, control)
+        if editor.GetSelectedText():
+            editor.Clear()
     elif cmd == "FIND" and len(rest) >= 1:
         _find(manager, control, rest)
     elif cmd == "REPLACE" and len(rest) >= 2:
         _replace_first(manager, control, rest)
     elif cmd == "REPLACEALL" and len(rest) >= 2:
         _replace_all(manager, control, rest)
-    elif cmd in ("FOLD", "UNFOLD", "FOLDALL", "UNFOLDALL", "SETMINIMAP",
-                 "SETFOLDING"):
-        pass  # accepted; folding/minimap rendering is backend-specific
+    elif cmd == "FOLD" and rest:
+        editor.FoldLine(editor.LineFromPosition(editor.GetCurrentPos()),
+                        wx.stc.STC_FOLDACTION_CONTRACT)
+    elif cmd == "UNFOLD" and rest:
+        editor.FoldLine(editor.LineFromPosition(editor.GetCurrentPos()),
+                        wx.stc.STC_FOLDACTION_EXPAND)
+    elif cmd == "FOLDALL":
+        editor.FoldAll(wx.stc.STC_FOLDACTION_CONTRACT)
+    elif cmd == "UNFOLDALL":
+        editor.FoldAll(wx.stc.STC_FOLDACTION_EXPAND)
     else:
         raise RuntimeAbasicError("GuiException",
                                  f"unknown CODE command {cmd}", line)
@@ -461,41 +519,34 @@ def command(manager, cmd, args, line=None):
 
 
 def _find(manager, control, rest):
-    text = control.text
+    editor = control.widget
     needle = str(rest[0])
     case_sensitive = len(rest) > 1 and bool(rest[1])
     whole_word = len(rest) > 2 and bool(rest[2])
     use_regex = len(rest) > 3 and bool(rest[3])
-    text.tag_remove("sel", "1.0", "end")
     try:
         pattern = _search_pattern(needle, case_sensitive, whole_word,
                                   use_regex)
     except re.error as exc:
         raise RuntimeAbasicError("ValueException",
                                  f"CODE.FIND: {exc}", None) from None
-    content = text.get("1.0", "end-1c")
-    start_from = text.index("insert")
-    offset = int(start_from.split(".")[0]) - 1, int(start_from.split(".")[1])
-    flat_offset = sum(len(part) + 1
-                      for part in content.split("\n")[:offset[0]]) + offset[1]
-    match = pattern.search(content, flat_offset) or \
+    content = editor.GetText()
+    start_offset = _flat_offset(content, editor.GetSelectionStart())
+    match = pattern.search(content, start_offset) or \
         pattern.search(content, 0)
     if match:
-        start = _flat_to_index(content, match.start())
-        end = _flat_to_index(content, match.end())
-        text.tag_add("sel", start, end)
-        text.mark_set("insert", end)
-        text.see(start)
+        editor.SetSelection(match.start(), match.end())
+        editor.EnsureCaretVisible()
+        manager.fire(control.name, "SELECTIONCHANGE")
+        manager.fire(control.name, "CURSORCHANGE")
 
 
-def _flat_to_index(content, offset):
-    line = content.count("\n", 0, offset)
-    column = offset - (content.rfind("\n", 0, offset) + 1)
-    return f"{line + 1}.{column}"
+def _flat_offset(content, position):
+    return position
 
 
 def _replace_first(manager, control, rest):
-    text = control.text
+    editor = control.widget
     needle, replacement = str(rest[0]), str(rest[1])
     case_sensitive = len(rest) > 2 and bool(rest[2])
     use_regex = len(rest) > 3 and bool(rest[3])
@@ -504,19 +555,23 @@ def _replace_first(manager, control, rest):
     except re.error as exc:
         raise RuntimeAbasicError("ValueException",
                                  f"CODE.REPLACE: {exc}", None) from None
-    content = text.get("1.0", "end-1c")
+    content = editor.GetText()
     match = pattern.search(content)
     if not match:
         return
-    start = _flat_to_index(content, match.start())
-    end = _flat_to_index(content, match.end())
-    text.delete(start, end)
-    text.insert(start, match.expand(replacement))
-    after_text_change(manager, control)
+    control.extra["suppress"] = control.extra.get("suppress", 0) + 1
+    try:
+        editor.SetTargetStart(match.start())
+        editor.SetTargetEnd(match.end())
+        editor.ReplaceTarget(match.expand(replacement))
+        highlight(manager, control)
+    finally:
+        control.extra["suppress"] = max(
+            0, control.extra.get("suppress", 1) - 1)
 
 
 def _replace_all(manager, control, rest):
-    text = control.text
+    editor = control.widget
     needle, replacement = str(rest[0]), str(rest[1])
     case_sensitive = len(rest) > 2 and bool(rest[2])
     use_regex = len(rest) > 3 and bool(rest[3])
@@ -525,48 +580,46 @@ def _replace_all(manager, control, rest):
     except re.error as exc:
         raise RuntimeAbasicError("ValueException",
                                  f"CODE.REPLACEALL: {exc}", None) from None
-    content = text.get("1.0", "end-1c")
+    content = editor.GetText()
     updated, count = pattern.subn(replacement, content)
     if count:
-        text.delete("1.0", "end")
-        text.insert("1.0", updated)
-    after_text_change(manager, control)
+        set_text(manager, control, updated)
 
 
 def _replace_lines(manager, control, index, mutator, allow_end=False):
-    text = control.text
+    editor = control.widget
     if isinstance(index, float) or isinstance(index, str):
         index = int(index)
-    lines = text.get("1.0", "end-1c").split("\n") or [""]
+    lines = editor.GetText().split("\n") or [""]
     if not (0 <= index < len(lines) + (1 if allow_end else 0)):
         raise RuntimeAbasicError("IndexException",
-                                f"line {index} out of range")
+                                 f"line {index} out of range")
     mutator(lines)
-    text.delete("1.0", "end")
-    text.insert("1.0", "\n".join(lines))
-    after_text_change(manager, control)
+    set_text(manager, control, "\n".join(lines))
 
 
 def function(manager, func, args, line=None):
+    import wx.stc
     control = require_editor(manager, args, line, f"CODE.{func}")
-    text = control.text
+    editor = control.widget
     if func == "GETLINE":
-        return int(text.index("insert").split(".")[0]) - 1
+        return editor.GetCurrentLine()
     if func == "GETCOLUMN":
-        return int(text.index("insert").split(".")[1])
+        return editor.GetColumn(editor.GetCurrentPos())
     if func == "GETSELECTED":
-        try:
-            return text.get("sel.first", "sel.last")
-        except Exception:
-            return None
+        selected = editor.GetSelectedText()
+        return selected if selected else None
     if func == "LINECOUNT":
-        return int(text.index("end-1c").split(".")[0])
+        return editor.GetLineCount()
     if func == "GETLINECONTENT" and len(args) > 1:
         index = int(args[1])
-        return text.get(f"{index + 1}.0", f"{index + 1}.end")
+        if not (0 <= index < editor.GetLineCount()):
+            raise RuntimeAbasicError("IndexException",
+                                     f"line {index} out of range", line)
+        return editor.GetLine(index).rstrip("\r\n")
     if func == "ISMODIFIED":
         return bool(control.extra.get("modified"))
     if func == "HASSELECTED":
-        return bool(text.tag_ranges("sel"))
+        return editor.GetSelectionStart() != editor.GetSelectionEnd()
     raise RuntimeAbasicError("GuiException", f"unknown CODE function {func}",
-                            line)
+                             line)

@@ -118,7 +118,8 @@ def tokenize(source: str) -> list[Token]:
                 out.append(c)
                 advance()
             if not closed:
-                raise LexerError("unterminated string literal", start_line)
+                raise LexerError("unterminated string literal", start_line,
+                                 start_col)
             add("STRING", "".join(out), start_line, start_col)
             continue
 
@@ -170,7 +171,7 @@ def tokenize(source: str) -> list[Token]:
                 matched = True
                 break
         if not matched:
-            raise LexerError(f"unexpected character {ch!r}", line)
+            raise LexerError(f"unexpected character {ch!r}", line, col)
 
     if tokens and tokens[-1].type != "NEWLINE":
         add("NEWLINE", "\n", line, col)

@@ -60,7 +60,8 @@ CATCH Exception
     PRINT "unexpected error"
 ENDTRY
 
-' --- cleanup ---
+' --- cleanup (close the connection before deleting its file) ---
+database.CLOSE()
 FILE.DELETE(csvPath)
 FILE.DELETE("abasic_demo.db")
 PRINT "data demo done."
