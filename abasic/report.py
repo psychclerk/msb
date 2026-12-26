@@ -13,16 +13,13 @@ Python errors inside the implementation — is reported the same way:
 
 Colors follow Rust conventions: bold red header, blue `-->` marker.
 Colors turn off automatically when the output is piped or `NO_COLOR` is
-set. Reports are also appended to `errors.log` next to the program.
+set.
 """
 
 from __future__ import annotations
 
 import os
 import sys
-from datetime import datetime
-
-LOG_FILE_NAME = "errors.log"
 
 HINTS = {
     "E1000": "check the character or string at the marked position",
@@ -161,23 +158,9 @@ def report_for(error: BaseException, source: str, filename: str,
                   colors)
 
 
-def write_log(text: str, log_dir: str | None = None) -> None:
-    """Append a plain-text report to errors.log next to the program."""
-    try:
-        directory = log_dir if log_dir is not None else "."
-        os.makedirs(directory, exist_ok=True)
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        with open(os.path.join(directory, "errors.log"), "a",
-                  encoding="utf-8") as handle:
-            handle.write(f"[{stamp}]\n{text}\n\n")
-    except OSError:
-        pass
-
-
 def print_report(error: BaseException, source: str, filename: str,
                  log_dir: str | None = None) -> None:
-    """Render, print to stderr, and log a report for ``error``."""
+    """Render and print a report for ``error`` to stderr."""
     colors = use_color(sys.stderr)
     text = report_for(error, source, filename, colors=colors)
     print(text, file=sys.stderr)
-    write_log(text, log_dir)

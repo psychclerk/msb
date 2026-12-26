@@ -774,7 +774,7 @@ class Interpreter:
 
     def report_handler_error(self, exc):
         """Report an error inside an event handler without stopping the
-        GUI: print a rust-style report to stderr and append to errors.log.
+        GUI: print a rust-style report to stderr.
         """
         from . import report as report_module
         if exc.stack is None and self.call_stack:
@@ -787,9 +787,7 @@ class Interpreter:
             except OSError:
                 source = ""
         filename = os.path.basename(self.script_path or "program.bas")
-        log_dir = (os.path.dirname(os.path.abspath(self.script_path))
-                   if self.script_path else None)
-        report_module.print_report(exc, source, filename, log_dir=log_dir)
+        report_module.print_report(exc, source, filename)
 
     # ----------------------------------------------------------- expressions
 

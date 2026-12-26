@@ -123,11 +123,7 @@ def test_main_prints_report_and_writes_log(tmp_path, monkeypatch, capsys):
     assert "error[E2010]" in captured.err
     assert "--> " in captured.err
     assert "help:" in captured.err
-    log = tmp_path / "errors.log"
-    assert log.exists()
-    log_text = log.read_text()
-    assert "error[E2010]" in log_text
-    assert "[" and "]" in log_text.splitlines()[0]  # timestamped
+    assert not (tmp_path / "errors.log").exists()
 
 
 def test_main_reports_python_errors_without_traceback(

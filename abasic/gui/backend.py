@@ -139,6 +139,7 @@ class Control:
         self.anchor_margins = None   # left, right, top, bottom in device px
         self.dock_side = None        # TOP, BOTTOM, LEFT, RIGHT, FILL
         self.auto_base = None        # geometry snapshot for auto-resize
+        self.auto_base_client = None  # usable client paired with auto_base
         self.var = None          # compatibility with older backends
         self.extra = {}          # per-type state
         self.place_mode = "place"
@@ -158,7 +159,6 @@ class AbasicWindow:
         self.visible = True
         self.min_size = None         # (logical width, height) or None
         self.autoresize = "PROPORTIONAL"   # or NONE
-        self.autoresize_base = None  # client size (device) at snapshot
 
 
 class GuiManager:
@@ -457,8 +457,6 @@ class GuiManager:
                     f"unknown auto-resize mode '{args[1]}' "
                     "(use PROPORTIONAL or NONE)", line)
             window.autoresize = mode
-            if mode == "NONE":
-                window.autoresize_base = None
         elif cmd == "SETWINONTOP" and len(args) == 2:
             window = self.require_window(name, line)
             style = window.widget.GetWindowStyleFlag()
@@ -1540,13 +1538,10 @@ class GuiManager:
     def apply_initial_layout(self):
         """One deterministic layout pass before the event loop starts.
 
-        Docks are allocated, anchors applied, and the auto-resize base
-        snapshot taken with the window's final chrome (menu, toolbar,
-        statusbar) already in place. Anchor distances are re-recorded so
-        they reflect the final client size.
+        Auto-resize snapshots/scales, docks are allocated, and anchors
+        re-recorded so they reflect the final window chrome.
         """
         for window in self.windows.values():
-            window.autoresize_base = None
             self._apply_autoresize(window)
             self._apply_window_layout(window)
             for control in self.controls.values():
@@ -1555,25 +1550,21 @@ class GuiManager:
             self._apply_window_anchors(window)
 
     def _apply_autoresize(self, window):
-        """Auto-resize: scale plain controls with the window.
+        """Auto-resize: scale plain controls proportionally.
 
         With the default PROPORTIONAL mode, every control of the window
-        that has no dock or anchor keeps its proportions: on the first
-        layout pass its geometry is snapshotted, and afterwards its
-        position and size follow the window's size change. Children of a
-        scaled container follow the container.
+        that has no dock or anchor keeps its proportions. Each control
+        pairs its snapshot geometry (auto_base) with the usable client
+        size at snapshot time (auto_base_client); on every layout pass
+        its geometry becomes base x usable_now/base_client, so repeated
+        passes never double-scale. Children of a scaled container follow
+        the container.
         """
         if window.autoresize != "PROPORTIONAL":
             return
         cw, ch = self._usable_client(window)
-        if window.autoresize_base is None:
-            window.autoresize_base = (cw, ch)
+        if cw <= 0 or ch <= 0:
             return
-        base_w, base_h = window.autoresize_base
-        if base_w <= 0 or base_h <= 0 or cw <= 0 or ch <= 0:
-            return
-        fx = cw / base_w
-        fy = ch / base_h
         for control in list(self.controls.values()):
             if control.window_name != window.name:
                 continue
@@ -1581,15 +1572,30 @@ class GuiManager:
                 continue  # children are scaled from their container
             if control.dock_side or control.anchor:
                 continue  # managed by the dock/anchor allocators
-            self._scale_control(control, fx, fy)
+            self._scale_control(control, cw, ch)
 
-    def _scale_control(self, control, fx, fy):
+    def _scale_control(self, control, cw, ch, base_client=None):
+        """Scale one control to the given usable client size.
+
+        ``base_client`` is the client size the control's current
+        geometry corresponds to; for a fresh snapshot it is the size at
+        snapshot time.
+        """
         if control.widget is None or \
                 control.ctype in ("wToolbar", "wStatusbar", "wTimer",
                                   "wMenuItem"):
             return
         if control.auto_base is None:
             control.auto_base = (control.x, control.y, control.w, control.h)
+            control.auto_base_client = base_client if base_client is not None \
+                else (cw, ch)
+        base_w, base_h = control.auto_base_client
+        if base_w <= 0 or base_h <= 0:
+            return
+        fx = cw / base_w
+        fy = ch / base_h
+        if fx == 1.0 and fy == 1.0:
+            return
         bx, by, bw, bh = control.auto_base
         control.x = int(round(bx * fx))
         control.y = int(round(by * fy))
@@ -1603,7 +1609,8 @@ class GuiManager:
             if child.dock_side or child.anchor:
                 self._apply_anchor(child)
             else:
-                self._scale_control(child, fx, fy)
+                self._scale_control(child, cw, ch, base_client=(base_w,
+                                                                base_h))
 
     def _cmd_setanchor(self, args, line):
         control = self.require_control(str(args[0]), line)
@@ -2544,7 +2551,11 @@ class GuiManager:
                                      f"{what}: missing window name", line)
         window = self.require_window(str(args[0]), line)
         if window.statusbar is None:
-            before_w, before_h = window.widget.GetClientSize()
+            if window.autoresize == "PROPORTIONAL":
+                # Snapshot plain controls against the pre-statusbar
+                # client, so the pass after creation compresses them
+                # into the smaller area instead of ending over the bar.
+                self._apply_autoresize(window)
             statusbar = window.widget.CreateStatusBar(1)
             name = f"{window.name}.statusbar"
             control = Control(name, "wStatusbar", statusbar,
@@ -2552,27 +2563,10 @@ class GuiManager:
             control.extra = {"fields": 1}
             window.statusbar = control
             self.controls[name] = control
-            after_w, after_h = window.widget.GetClientSize()
-            if after_h < before_h:
-                # The status bar shrank the client area; controls sized
-                # before it existed would now end over it. Compress
-                # plain controls proportionally and relayout docks and
-                # anchors into the smaller area.
-                if window.autoresize == "PROPORTIONAL" and before_h > 0:
-                    fy = after_h / before_h
-                    for control in list(self.controls.values()):
-                        if control.window_name != window.name:
-                            continue
-                        if control.parent_name in self.controls:
-                            continue
-                        if control.dock_side or control.anchor or \
-                                control.ctype in ("wToolbar", "wStatusbar",
-                                                  "wTimer", "wMenuItem"):
-                            continue
-                        self._scale_control(control, 1.0, fy)
-                self._apply_window_layout(window)
-                self._apply_window_anchors(window)
-                window.autoresize_base = None
+            if window.autoresize == "PROPORTIONAL":
+                self._apply_autoresize(window)
+            self._apply_window_layout(window)
+            self._apply_window_anchors(window)
         return window.statusbar
 
     def _status_settext(self, args, line):

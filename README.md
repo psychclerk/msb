@@ -603,8 +603,6 @@ call stack:
   wrong type, `E2021` wrong arguments, `E2100` bad index/key/value,
   `E2101` file/IO, `E2102` database, `E2103` HTTP, `E3000` GUI,
   `E1999` an internal bug in ABasic itself (please report those).
-- Every report is also appended to `errors.log` next to the program,
-  with a timestamp.
 - Colors follow rust conventions and turn off automatically when the
   output is piped or `NO_COLOR` is set.
 - Errors inside event handlers are reported the same way without

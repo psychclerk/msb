@@ -139,15 +139,15 @@ def main(argv: list[str] | None = None) -> int:
                                   program_args=[path] + rest)
         interpreter.run()
     except AbasicError as exc:
-        report.print_report(exc, source, path, log_dir=_script_dir)
+        report.print_report(exc, source, path)
         return 1
     except RecursionError as exc:
-        report.print_report(exc, source, path, log_dir=_script_dir)
+        report.print_report(exc, source, path)
         return 1
     except Exception as exc:
         # A Python-level error (from the implementation or an OS call):
         # report it on the CLI the same way instead of a raw traceback.
-        report.print_report(exc, source, path, log_dir=_script_dir)
+        report.print_report(exc, source, path)
         return 1
     return 0
 
