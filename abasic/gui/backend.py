@@ -279,6 +279,9 @@ class GuiManager:
                                      f"window '{name}' already exists", line)
         frame = wx.Frame(None, title=str(title),
                          style=wx.DEFAULT_FRAME_STYLE)
+        frame.SetBackgroundColour(
+            wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE))
+        self._apply_window_theme(frame)
         frame.Show()
         self.root.Lower()
         factor = frame.GetDPIScaleFactor()
@@ -1920,6 +1923,13 @@ class GuiManager:
         self.theme = theme
         for control in self.controls.values():
             self._apply_theme_to(control)
+        for window in self.windows.values():
+            self._apply_window_theme(window.widget)
+
+    def _apply_window_theme(self, frame):
+        palette = self._theme_palette()
+        if palette[0]:
+            frame.SetBackgroundColour(_colour(palette[0]))
 
     def _theme_palette(self):
         return {

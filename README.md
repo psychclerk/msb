@@ -961,6 +961,10 @@ SETCURSOR "btnSave", "WAIT"  ' ARROW, CROSS, HAND, IBEAM...
 THEME.SET "DARK"       ' or "LIGHT", "SYSTEM"
 ```
 
+With the default `SYSTEM` theme, windows use the classic light gray
+(`SYS_COLOUR_BTNFACE`) rather than the wx/GTK default; `LIGHT` and `DARK`
+recolor windows and controls explicitly.
+
 ---
 
 ## 15. Application lifecycle

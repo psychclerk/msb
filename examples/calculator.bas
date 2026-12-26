@@ -6,6 +6,7 @@
 ' 150% and 200% scaling.
 
 WIN "mainWindow" 300 400 "ABasic Calculator"
+THEME.SET "LIGHT"
 
 WCONTROL wEditbox 20 20 250 40 0 "txtDisplay"
 SETCONTROLPROP "txtDisplay", "BGCOLOR", "#FFFFFF"
@@ -14,9 +15,11 @@ SETCONTROLPROP "txtDisplay", "FONT", "Consolas,14"
 DEFSTR firstNumber
 DEFSTR pendingOp
 DEFSTR currentInput
+DEFSTR lastResult
 firstNumber = ""
 pendingOp = ""
 currentInput = ""
+lastResult = ""
 
 FUNCTION toNumber(text AS STRING) AS NUMBER
     RETURN CONVERT(text, "NUMBER")
@@ -38,6 +41,9 @@ FUNCTION apply(first AS STRING, op AS STRING, second AS STRING) AS STRING
         ENDIF
         r = a / b
     ENDIF
+    IF r = INT(r) THEN
+        RETURN STR$(INT(r))
+    ENDIF
     RETURN STR$(r)
 ENDFUNCTION
 
@@ -48,7 +54,12 @@ ENDSUB
 
 SUB storeOperator(op AS STRING)
     IF currentInput = "" AND firstNumber = "" THEN
-        RETURN
+        IF lastResult <> "" THEN
+            firstNumber = lastResult
+            lastResult = ""
+        ELSE
+            RETURN
+        ENDIF
     ENDIF
     IF firstNumber <> "" AND currentInput <> "" AND pendingOp <> "" THEN
         firstNumber = apply(firstNumber, pendingOp, currentInput)
@@ -62,8 +73,11 @@ SUB storeOperator(op AS STRING)
 ENDSUB
 
 SUB evaluate()
+    DEFSTR result
     IF firstNumber <> "" AND currentInput <> "" AND pendingOp <> "" THEN
-        SETTEXT "txtDisplay", apply(firstNumber, pendingOp, currentInput)
+        result = apply(firstNumber, pendingOp, currentInput)
+        SETTEXT "txtDisplay", result
+        lastResult = result
         firstNumber = ""
         pendingOp = ""
         currentInput = ""
@@ -74,6 +88,7 @@ SUB clearAll()
     firstNumber = ""
     pendingOp = ""
     currentInput = ""
+    lastResult = ""
     SETTEXT "txtDisplay", ""
 ENDSUB
 
