@@ -313,6 +313,7 @@ class GuiManager:
                                          position.y]
                 window.width = int(round(width / self.scale))
                 window.height = int(round(height / self.scale))
+                frame.Layout()
                 self.fire(name, "RESIZE", x=width, y=height)
                 self._apply_window_anchors(window)
             elif [position.x, position.y] != previous[2:]:
@@ -2382,7 +2383,11 @@ class GuiManager:
     def _status_addpanel(self, args, line):
         control = self._statusbar(args, line, "STATUS.ADDPANEL")
         control.extra["fields"] += 1
-        control.widget.SetFieldsCount(control.extra["fields"])
+        width = int(args[1]) if len(args) > 1 else 120
+        control.extra.setdefault("widths", []).append(self.S(width))
+        widget = control.widget
+        widget.SetFieldsCount(control.extra["fields"])
+        widget.SetStatusWidths([-1] + control.extra["widths"])
 
     def _status_setpaneltext(self, args, line):
         control = self._statusbar(args, line, "STATUS.SETPANELTEXT")

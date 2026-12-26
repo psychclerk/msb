@@ -131,6 +131,8 @@ class Parser:
                 return self.parse_var_decl()
             if kw == "CONST":
                 return self.parse_const_decl()
+            if kw == "IMPORT":
+                return self.parse_import()
             if kw == "IF":
                 return self.parse_if()
             if kw == "FOR":
@@ -205,6 +207,25 @@ class Parser:
         self.expect("=", "'='")
         value = self.parse_expression()
         return ast.ConstDecl(name=name, value=value, line=kw.line)
+
+    def parse_import(self) -> ast.ImportStmt:
+        kw = self.next()
+        modules = []
+        while True:
+            name = self.expect("IDENT", "module name").value
+            while self.peek().type == ".":
+                self.next()
+                name += "." + self.expect("IDENT", "module name").value
+            alias = None
+            if self.peek().type == "KEYWORD" and self.peek().value == "AS":
+                self.next()
+                alias = self.expect("IDENT", "alias").value
+            modules.append((name, alias))
+            if self.peek().type == ",":
+                self.next()
+                continue
+            break
+        return ast.ImportStmt(modules=modules, line=kw.line)
 
     # control flow
 

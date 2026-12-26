@@ -7,9 +7,9 @@ import math as _math
 import random as _random
 
 from .errors import RuntimeAbasicError
-from .values import (AbasicDict, AbasicList, typeof, TYPE_BOOLEAN, TYPE_DATE,
-                     TYPE_DATETIME, TYPE_INTEGER, TYPE_NUMBER, TYPE_STRING,
-                     TYPE_TIME)
+from .values import (AbasicDict, AbasicList, typeof, TYPE_BOOLEAN, TYPE_BYTES,
+                     TYPE_DATE, TYPE_DATETIME, TYPE_INTEGER, TYPE_NUMBER,
+                     TYPE_STRING, TYPE_TIME)
 
 
 def _num(value, func, line):
@@ -286,26 +286,31 @@ def call_builtin(name: str, args: list, line: int | None = None):
         else:
             raise RuntimeAbasicError("TypeException",
                                     "DATEADD expects a DATE or DATETIME", line)
+        is_date = isinstance(when, _dt.date) and \
+            not isinstance(when, _dt.datetime)
         if unit in ("day", "days", "d"):
-            return base + _dt.timedelta(days=amount)
-        if unit in ("month", "months", "m"):
+            result = base + _dt.timedelta(days=amount)
+        elif unit in ("month", "months", "m"):
             total = base.month - 1 + amount
             year = base.year + total // 12
             month = total % 12 + 1
             day = min(base.day, _days_in_month(year, month))
-            return base.replace(year=year, month=month, day=day)
-        if unit in ("year", "years", "y"):
+            result = base.replace(year=year, month=month, day=day)
+        elif unit in ("year", "years", "y"):
             year = base.year + amount
             day = min(base.day, _days_in_month(year, base.month))
-            return base.replace(year=year, day=day)
-        if unit in ("hour", "hours", "h"):
-            return base + _dt.timedelta(hours=amount)
-        if unit in ("minute", "minutes", "min"):
-            return base + _dt.timedelta(minutes=amount)
-        if unit in ("second", "seconds", "s", "sec"):
-            return base + _dt.timedelta(seconds=amount)
-        raise RuntimeAbasicError("ValueException",
-                                f"DATEADD unit '{args[0]}' not recognized", line)
+            result = base.replace(year=year, day=day)
+        elif unit in ("hour", "hours", "h"):
+            result = base + _dt.timedelta(hours=amount)
+        elif unit in ("minute", "minutes", "min"):
+            result = base + _dt.timedelta(minutes=amount)
+        elif unit in ("second", "seconds", "s", "sec"):
+            result = base + _dt.timedelta(seconds=amount)
+        else:
+            raise RuntimeAbasicError("ValueException",
+                                    f"DATEADD unit '{args[0]}' not recognized",
+                                    line)
+        return result.date() if is_date else result
 
     if name == "DATEDIFF":
         _check_arity(args, "DATEDIFF", 3, 3, line)
@@ -364,6 +369,8 @@ def convert(value, target, line=None):
                                 line)
     t = target.upper()
     if t == TYPE_STRING:
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value).decode("utf-8", "replace")
         return to_string(value, line)
     if t in (TYPE_NUMBER,):
         if isinstance(value, bool):
@@ -429,6 +436,12 @@ def convert(value, target, line=None):
             raise RuntimeAbasicError("ValueException",
                                     f"cannot parse time '{value}'", line)
         raise RuntimeAbasicError("ValueException", f"cannot convert {typeof(value)} to TIME", line)
+    if t == TYPE_BYTES:
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value)
+        if isinstance(value, str):
+            return value.encode("utf-8")
+        raise RuntimeAbasicError("ValueException", f"cannot convert {typeof(value)} to BYTES", line)
     raise RuntimeAbasicError("ValueException", f"CONVERT cannot target {target}",
                             line)
 

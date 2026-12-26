@@ -15,7 +15,7 @@ from .errors import LexerError
 KEYWORDS = {
     "DEFINT", "DEFNUM", "DEFSTR", "DEFBOOL", "DEFLIST", "DEFDICT",
     "DEFBYTES", "DEFFILE", "DEFDB", "DEFDATE", "DEFTIME", "DEFDATETIME",
-    "CONST",
+    "CONST", "IMPORT",
     "IF", "THEN", "ELSEIF", "ELSE", "ENDIF",
     "FOR", "TO", "STEP", "NEXT",
     "WHILE", "ENDWHILE",

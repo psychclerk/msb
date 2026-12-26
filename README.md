@@ -121,9 +121,25 @@ These few rules explain almost everything:
   CONST APPNAME = "My Tool"
   ```
 
+- **IMPORT** brings any Python module into the program. The imported
+  name works like a constant: call its functions and read its
+  properties with a dot.
+  ```basic
+  IMPORT math
+  IMPORT json AS j
+  IMPORT os.path AS p
+
+  DEFNUM root
+  DEFSTR encoded
+  root = math.sqrt(16)        ' 4.0
+  PRINT math.pi               ' 3.14159...
+  encoded = j.dumps(["a", "b"])   ' ABasic lists convert automatically
+  PRINT p.join("folder", "file.txt")
+  ```
+
 The data types: `INTEGER`, `NUMBER` (decimals), `STRING`, `BOOLEAN`,
-`DATE`, `TIME`, `DATETIME`, `LIST`, `DICT`, `BYTES`, and the handles
-`FILE` and `DB`.
+`DATE`, `TIME`, `DATETIME`, `LIST`, `DICT`, `BYTES`, the handles `FILE`
+and `DB`, and `MODULE` (a Python module bound by IMPORT).
 
 ---
 
@@ -358,6 +374,7 @@ Conversions and checks:
 CONVERT("3.5", "NUMBER")     ' 3.5
 CONVERT(42, "STRING")        ' "42"
 CONVERT("7", "INTEGER")      ' 7      CONVERT(1, "BOOLEAN")  ' TRUE
+CONVERT("text", "BYTES")     ' UTF-8 bytes; CONVERT(bytes, "STRING") back
 TYPEOF(42)                   ' "INTEGER"
 ISNUMBER(2);  ISSTRING("x")
 ISBOOLEAN(TRUE);  ISNULL(NULL)
@@ -477,6 +494,9 @@ database.COMMIT()                    ' or database.ROLLBACK()
 
 database.CLOSE()
 ```
+
+`database.LASTINSERTID()` returns the id of the row the last statement
+inserted.
 
 A failed statement raises a `DatabaseException`, so you can catch it:
 

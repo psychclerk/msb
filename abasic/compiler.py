@@ -226,6 +226,13 @@ class SemanticChecker:
         scope.declare(stmt.name)
         self.check_expr(stmt.value, scope, in_loop, in_callable)
 
+    def check_ImportStmt(self, stmt, scope, in_loop, in_callable, block):
+        for dotted, alias in stmt.modules:
+            name = alias or dotted.rsplit(".", 1)[-1]
+            if scope.declared(name):
+                raise CompileError(f"'{name}' is already declared", stmt.line)
+            scope.declare(name)
+
     def check_Assign(self, stmt, scope, in_loop, in_callable, block):
         if isinstance(stmt.target, ast.NameExpr):
             if not scope.declared(stmt.target.name):

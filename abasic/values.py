@@ -32,6 +32,7 @@ TYPE_DICT = "DICT"
 TYPE_BYTES = "BYTES"
 TYPE_FILE = "FILE"
 TYPE_DB = "DB"
+TYPE_MODULE = "MODULE"
 TYPE_NULL = "NULL"
 
 
@@ -139,6 +140,12 @@ def type_check(value, vtype: str, what: str, line: int | None = None):
             raise RuntimeAbasicError(
                 "TypeException", f"{what}: expected DB, got {typeof(value)}",
                 line)
+        return value
+    if vtype == TYPE_MODULE:
+        if not isinstance(value, PyObjectValue):
+            raise RuntimeAbasicError(
+                "TypeException",
+                f"{what}: expected MODULE, got {typeof(value)}", line)
         return value
     return value
 
@@ -289,6 +296,82 @@ class AbasicObject:
             line)
 
 
+class PyObjectValue(AbasicObject):
+    """Python module or object bound by IMPORT.
+
+    Members are read with ``.name`` and called with ``.name(args)``.
+    Arguments are converted from ABasic to Python values and results
+    back, so lists, dictionaries and scalars pass through seamlessly.
+    """
+
+    def __init__(self, obj):
+        self.obj = obj
+
+    def abasic_type(self) -> str:
+        return TYPE_MODULE
+
+    def label(self) -> str:
+        return getattr(self.obj, "__name__", None) or type(self.obj).__name__
+
+    def member(self, name: str, line: int | None = None):
+        try:
+            attr = getattr(self.obj, name)
+        except AttributeError:
+            raise RuntimeAbasicError(
+                "MemberException",
+                f"module '{self.label()}' has no member '{name}'", line) \
+                from None
+        return from_native(attr)
+
+    def call(self, name: str, args: list, line: int | None = None):
+        attr = getattr(self.obj, name, None)
+        if attr is None or not callable(attr):
+            raise RuntimeAbasicError(
+                "MemberException",
+                f"module '{self.label()}' has no function '{name}'", line)
+        py_args = [to_native(a) for a in args]
+        try:
+            result = attr(*py_args)
+        except RuntimeAbasicError:
+            raise
+        except Exception as exc:
+            raise RuntimeAbasicError(
+                "ExternalException",
+                f"{self.label()}.{name} failed: {exc}", line) from exc
+        return from_native(result)
+
+    def __repr__(self):  # pragma: no cover
+        return f"<MODULE {self.label()}>"
+
+
+def from_native(value, line: int | None = None):
+    """Convert a plain Python value to its ABasic representation."""
+    if value is None or isinstance(value, (bool, int, float, str,
+                                           bytes, bytearray)):
+        return value
+    if isinstance(value, (AbasicList, AbasicDict, AbasicObject)):
+        return value
+    if isinstance(value, (_dt.datetime, _dt.date, _dt.time)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return AbasicList([from_native(v, line) for v in value])
+    if isinstance(value, dict):
+        return AbasicDict({str(k): from_native(v, line)
+                           for k, v in value.items()})
+    return PyObjectValue(value)
+
+
+def to_native(value, line: int | None = None):
+    """Convert an ABasic value to a plain Python value."""
+    if isinstance(value, AbasicList):
+        return [to_native(v, line) for v in value.items]
+    if isinstance(value, AbasicDict):
+        return {k: to_native(v, line) for k, v in value.data.items()}
+    if isinstance(value, PyObjectValue):
+        return value.obj
+    return value
+
+
 class AbasicFile(AbasicObject):
     """Open file handle. Modes: READ, WRITE, APPEND, READWRITE."""
 
@@ -436,7 +519,8 @@ class AbasicDatabase(AbasicObject):
             self.conn.close()
             return None
         if name == "LASTINSERTID" and n == 0:
-            return self.conn.lastrowid
+            cur = self.conn.execute("SELECT last_insert_rowid()")
+            return cur.fetchone()[0]
         return super().call(name, args, line)
 
     @staticmethod
@@ -480,4 +564,6 @@ def abasic_repr(value) -> str:
         return f"<FILE {value.path}>"
     if isinstance(value, AbasicDatabase):
         return f"<DB {value.path}>"
+    if isinstance(value, PyObjectValue):
+        return repr(value)
     return str(value)

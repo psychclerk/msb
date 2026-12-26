@@ -737,14 +737,16 @@ class ZipModule(Module):
             try:
                 with _zipfile.ZipFile(archive, "w") as zf:
                     for path in args[1:]:
-                        zf.write(str(path))
+                        zf.write(str(path),
+                                 arcname=_os.path.basename(str(path)))
                 return None
             except OSError as exc:
                 raise RuntimeAbasicError("IOException", str(exc), line) from None
         if func == "ADD" and len(args) == 2:
             try:
                 with _zipfile.ZipFile(str(args[0]), "a") as zf:
-                    zf.write(str(args[1]))
+                    zf.write(str(args[1]),
+                             arcname=_os.path.basename(str(args[1])))
                 return None
             except OSError as exc:
                 raise RuntimeAbasicError("IOException", str(exc), line) from None

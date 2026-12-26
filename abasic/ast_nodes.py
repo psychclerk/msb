@@ -136,6 +136,12 @@ class ConstDecl(Node):
 
 
 @dataclass
+class ImportStmt(Node):
+    modules: list       # (dotted_name, alias_or_None) pairs
+    line: int
+
+
+@dataclass
 class Assign(Node):
     target: Any         # NameExpr | IndexExpr
     value: Any

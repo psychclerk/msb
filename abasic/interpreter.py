@@ -239,6 +239,26 @@ class Interpreter:
         self.constants.add(stmt.name)
         self.globals[stmt.name] = self.eval(stmt.value, scope)
 
+    def exec_ImportStmt(self, stmt, scope):
+        import importlib
+        from .values import PyObjectValue, TYPE_MODULE
+        for dotted, alias in stmt.modules:
+            name = alias or dotted.rsplit(".", 1)[-1]
+            if scope.declared(name) is not None or name in self.constants:
+                raise CompileError(f"'{name}' is already declared", stmt.line)
+            try:
+                module = importlib.import_module(dotted)
+            except ImportError as exc:
+                raise RuntimeAbasicError(
+                    "ImportException",
+                    f"cannot import module '{dotted}': {exc}", stmt.line) \
+                    from None
+            value = PyObjectValue(module)
+            scope.vars[name] = value
+            scope.types[name] = TYPE_MODULE
+            if scope is self.global_scope:
+                self.constants.add(name)
+
     def exec_Assign(self, stmt, scope):
         value = self.eval(stmt.value, scope)
         self.assign(stmt.target, value, scope, stmt.line)
@@ -246,6 +266,9 @@ class Interpreter:
     def assign(self, target, value, scope, line):
         if isinstance(target, ast.NameExpr):
             name = target.name
+            if name in self.constants and scope.declared(name) is None:
+                raise CompileError(
+                    f"constant '{name}' cannot be reassigned", line)
             owner = scope.declared(name)
             if owner is None:
                 raise CompileError(
