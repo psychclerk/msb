@@ -138,7 +138,8 @@ class Control:
         self.anchor_base = None      # parent client size when anchored
         self.anchor_margins = None   # left, right, top, bottom in device px
         self.dock_side = None        # TOP, BOTTOM, LEFT, RIGHT, FILL
-        self.auto_geom = None        # float geometry for auto-resize
+        self.base_geom = None        # geometry at base_client, for auto-resize
+        self.base_client = None      # client size when base_geom was recorded
         self.var = None          # compatibility with older backends
         self.extra = {}          # per-type state
         self.place_mode = "place"
@@ -158,7 +159,7 @@ class AbasicWindow:
         self.visible = True
         self.min_size = None         # (logical width, height) or None
         self.autoresize = "PROPORTIONAL"   # or NONE
-        self.last_client = None      # last usable client size seen
+        self.last_client = None      # last usable client size seen (diagnostic)
 
 
 class GuiManager:
@@ -1308,6 +1309,7 @@ class GuiManager:
             control.created_geom = (control.x, control.y,
                                     control.created_geom[2],
                                     control.created_geom[3])
+        self._rebase_control(control)
         if control.anchor:
             self._apply_anchor(control)
             return
@@ -1324,6 +1326,7 @@ class GuiManager:
             control.created_geom = (control.created_geom[0],
                                     control.created_geom[1],
                                     control.w, control.h)
+        self._rebase_control(control)
         if control.widget is not None:
             control.widget.SetSize(
                 wx.Size(self.S(control.w), self.S(control.h)))
@@ -1611,53 +1614,58 @@ class GuiManager:
 
         With the default PROPORTIONAL mode, every control of the window
         that has no dock or anchor keeps its proportions. The scaling is
-        incremental: each pass multiplies the controls' geometry by the
-        ratio of the current usable client size to the previous one, so
-        it is independent of DPI, window chrome (menu, toolbar, status
-        bar) and however many resize events fired. Creating the status
-        bar shrinks the client, and the same pass compresses controls
-        that were sized before it existed, so nothing ends over the bar.
+        idempotent: each control's geometry is recomputed from its
+        recorded base geometry times the ratio of the current usable
+        client size to the client size the base was recorded at. The
+        result therefore depends only on the current client size, never
+        on how many resize events fired, in which order, or whether one
+        was seen mid-transition (which wxMSW does when maximizing).
+        Creating the status bar shrinks the client, and the next pass
+        compresses controls sized before it existed, so nothing ends
+        over the bar.
         """
         if window.autoresize != "PROPORTIONAL":
             return
         cw, ch = self._usable_client(window)
         if cw <= 0 or ch <= 0:
             return
-        if window.last_client is None:
-            window.last_client = [cw, ch]
-            return
-        fx = cw / window.last_client[0]
-        fy = ch / window.last_client[1]
-        if fx == 1.0 and fy == 1.0:
-            return
         window.last_client = [cw, ch]
         for control in list(self.controls.values()):
             if control.window_name != window.name:
                 continue
-            if control.parent_name in self.controls:
-                continue  # children are scaled from their container
             if control.dock_side or control.anchor:
                 continue  # managed by the dock/anchor allocators
-            self._scale_control(control, fx, fy)
+            if control.parent_name in self.controls:
+                # children are scaled from their container; just record
+                # their base at this client if never seen, so a later
+                # scale pass ratios them against the right client size
+                if getattr(control, "base_geom", None) is None and \
+                        getattr(control, "base_client", None) is None:
+                    control.base_geom = [float(control.x), float(control.y),
+                                         float(control.w), float(control.h)]
+                    control.base_client = [cw, ch]
+                continue
+            self._scale_control(control, cw, ch)
 
-    def _scale_control(self, control, fx, fy):
-        """Multiply one control's geometry by the resize ratios."""
-        if control.widget is None or fx == 1.0 and fy == 1.0:
+    def _scale_control(self, control, cw, ch):
+        """Fit one control's geometry to the current client size."""
+        if control.widget is None:
             return
         if control.ctype in ("wStatusbar", "wTimer", "wMenuItem"):
             return
-        if control.auto_geom is None:
-            control.auto_geom = [float(control.x), float(control.y),
+        if getattr(control, "base_geom", None) is None:
+            control.base_geom = [float(control.x), float(control.y),
                                  float(control.w), float(control.h)]
-        geom = control.auto_geom
-        geom[0] *= fx
-        geom[1] *= fy
-        geom[2] *= fx
-        geom[3] *= fy
-        control.x = int(round(geom[0]))
-        control.y = int(round(geom[1]))
-        control.w = max(1, int(round(geom[2]))) if geom[2] else 0
-        control.h = max(1, int(round(geom[3]))) if geom[3] else 0
+        if getattr(control, "base_client", None) is None:
+            control.base_client = [cw, ch]
+            return
+        fx = cw / control.base_client[0]
+        fy = ch / control.base_client[1]
+        bx, by, bw, bh = control.base_geom
+        control.x = int(round(bx * fx))
+        control.y = int(round(by * fy))
+        control.w = max(1, int(round(bw * fx))) if bw else 0
+        control.h = max(1, int(round(bh * fy))) if bh else 0
         control.widget.SetSize(self.S(control.x), self.S(control.y),
                                self.S(control.w), self.S(control.h))
         for child in list(self.controls.values()):
@@ -1670,7 +1678,17 @@ class GuiManager:
                 # widget's sizer reflows them; SetSize(0, 0) would make
                 # them vanish on wxMSW
             else:
-                self._scale_control(child, fx, fy)
+                self._scale_control(child, cw, ch)
+
+    def _rebase_control(self, control):
+        """Make the control's current geometry its auto-resize base."""
+        control.base_geom = [float(control.x), float(control.y),
+                             float(control.w), float(control.h)]
+        window = self.windows.get(control.window_name)
+        if window is not None and window.widget is not None:
+            cw, ch = self._usable_client(window)
+            if cw > 0 and ch > 0:
+                control.base_client = [cw, ch]
 
     def _cmd_setanchor(self, args, line):
         control = self.require_control(str(args[0]), line)
