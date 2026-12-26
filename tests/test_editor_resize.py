@@ -144,3 +144,23 @@ def test_window_size_tracking(tmp_path, monkeypatch):
     pump()
     assert interp.gui.windows["mainWindow"].width == 1234
     assert interp.gui.windows["mainWindow"].height == 567
+
+
+def test_toolbar_buttons_stay_visible_after_resize(tmp_path, monkeypatch):
+    interp = build_editor(tmp_path, monkeypatch)
+    frame = interp.gui.windows["mainWindow"].widget
+    names = ("btnNew", "btnOpen", "btnSave", "btnUndo", "btnCut",
+             "btnCopy", "btnPaste", "btnRun")
+
+    def button_sizes():
+        return {n: tuple(interp.gui.controls[n].widget.GetSize())
+                for n in names}
+
+    before = button_sizes()
+    assert all(w > 0 and h > 0 for (w, h) in before.values()), before
+    for size in ((1200, 700), (700, 500), (1500, 800)):
+        frame.SetClientSize(interp.gui.S(size[0]), interp.gui.S(size[1]))
+        pump()
+        sizes = button_sizes()
+        assert all(w > 0 and h > 0 for (w, h) in sizes.values()), \
+            (size, sizes)

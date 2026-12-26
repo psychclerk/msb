@@ -411,6 +411,10 @@ class GuiManager:
 
         def on_maximize(event):
             event.Skip()
+            # wxMSW can deliver the EVT_SIZE of a programmatic maximize
+            # while the client rectangle is still mid-transition, so the
+            # deferred size sync re-runs from here as well.
+            wx.CallAfter(self._sync_window_size, window)
             self.fire(name, "MAXIMIZE")
 
         def on_activate(event):
@@ -1661,6 +1665,10 @@ class GuiManager:
                 continue
             if child.dock_side or child.anchor:
                 self._apply_anchor(child)
+            elif child.place_mode == "sizer" or (child.w == 0 and child.h == 0):
+                continue  # sizer-managed (toolbar buttons): the parent
+                # widget's sizer reflows them; SetSize(0, 0) would make
+                # them vanish on wxMSW
             else:
                 self._scale_control(child, fx, fy)
 

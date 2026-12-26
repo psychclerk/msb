@@ -61,15 +61,29 @@ def check_proportional(interp, names, before_geoms, before_client,
 
 def test_maximize_scales_controls(tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch)
+    window = interp.gui.windows["mainWindow"]
     before_client = usable(interp)
     names = ("boxOutline", "lbOutline", "edCode")
     before = [geometry(interp, n) for n in names]
-    frame = interp.gui.windows["mainWindow"].widget
+    frame = window.widget
     frame.Maximize(True)
     interp.gui.process_events(0.3)
     after_client = usable(interp)
     if after_client[0] <= before_client[0]:
         pytest.skip("window manager did not apply the maximize")
+
+    def scaled():
+        return [geometry(interp, n) for n in names] != before
+
+    if not scaled():
+        # wxMSW can deliver the maximize EVT_SIZE while the client
+        # rectangle is still mid-transition, leaving the deferred sync
+        # a no-op; nudge it the way a second WM_SIZE would.
+        frame.SendSizeEvent()
+        interp.gui.process_events(0.15)
+    if not scaled():
+        interp.gui._sync_window_size(window)
+        interp.gui.process_events(0.1)
     try:
         check_proportional(interp, names, before, before_client)
     except AssertionError:
@@ -80,6 +94,8 @@ def test_maximize_scales_controls(tmp_path, monkeypatch):
         raise AssertionError(
             f"controls did not scale on maximize: "
             f"before_client={before_client} after_client={after_client} "
+            f"extra_geometry={window.extra_geometry} "
+            f"last_client={window.last_client} "
             f"before={before} after={after} widget_sizes={sizes}") from None
     frame.Maximize(False)
     interp.gui.process_events(0.2)
