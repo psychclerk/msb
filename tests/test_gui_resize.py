@@ -32,8 +32,10 @@ def usable(interp):
 
 
 def pump(count=6):
-    for _ in range(count):
-        wx.Yield()
+    from abasic.gui.backend import get_gui_manager
+    manager = get_gui_manager()
+    if manager is not None:
+        manager.process_events(0.02 * count)
 
 
 def build_editor(tmp_path, monkeypatch):
@@ -64,12 +66,23 @@ def test_maximize_scales_controls(tmp_path, monkeypatch):
     before = [geometry(interp, n) for n in names]
     frame = interp.gui.windows["mainWindow"].widget
     frame.Maximize(True)
-    pump()
-    if usable(interp)[0] <= before_client[0]:
+    interp.gui.process_events(0.3)
+    after_client = usable(interp)
+    if after_client[0] <= before_client[0]:
         pytest.skip("window manager did not apply the maximize")
-    check_proportional(interp, names, before, before_client)
+    try:
+        check_proportional(interp, names, before, before_client)
+    except AssertionError:
+        after = [geometry(interp, n) for n in names]
+        sizes = {n: (interp.gui.controls[n].widget.GetSize()
+                     if interp.gui.controls[n].widget else None)
+                 for n in names}
+        raise AssertionError(
+            f"controls did not scale on maximize: "
+            f"before_client={before_client} after_client={after_client} "
+            f"before={before} after={after} widget_sizes={sizes}") from None
     frame.Maximize(False)
-    pump()
+    interp.gui.process_events(0.2)
 
 
 def test_restore_after_maximize_returns_to_base(tmp_path, monkeypatch):

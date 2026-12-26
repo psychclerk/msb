@@ -26,9 +26,10 @@ def factors(interp, before_client):
 
 
 def pump():
-    import wx
-    for _ in range(5):
-        wx.Yield()
+    from abasic.gui.backend import get_gui_manager
+    manager = get_gui_manager()
+    if manager is not None:
+        manager.process_events(0.1)
 
 
 def uniform_y_scale(interp, names, bases):

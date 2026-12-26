@@ -251,15 +251,34 @@ class GuiManager:
         return wx.Font(info)
 
     def process_events(self, seconds=0.05):
-        """Pump the wx event loop without entering the main loop; used by
-        tests and by WAIT-less embedding."""
+        """Pump the wx event loop without returning to the caller; used by
+        tests and by WAIT-less embedding.
+
+        Pending-event processing and Yield alone do not deliver native
+        messages such as WM_TIMER or the size messages behind maximize
+        and iconize on wxMSW, so a real event loop is run for the
+        requested time and exited with a one-shot timer.
+        """
         import time
         import wx
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            self.app.ProcessPendingEvents()
-            self.app.Yield(True)
-            wx.MilliSleep(10)
+        loop = getattr(self, "_pump_loop", None)
+        if loop is None:
+            loop = wx.EventLoopBase.GetActive()
+            if loop is None:
+                loop = wx.GUIEventLoop()
+            self._pump_loop = loop
+        if loop.IsRunning():
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                self.app.ProcessPendingEvents()
+                self.app.Yield(True)
+                wx.MilliSleep(5)
+            return
+        stop = wx.Timer()
+        stop.Bind(wx.EVT_TIMER, lambda _e: loop.Exit())
+        stop.Start(max(int(seconds * 1000), 1), wx.TIMER_ONE_SHOT)
+        loop.Run()
+        stop.Stop()
 
     def require_control(self, name, line=None) -> Control:
         control = self.controls.get(str(name))
@@ -1901,7 +1920,11 @@ class GuiManager:
         control.extra["timer"].Start(interval, wx.TIMER_CONTINUOUS)
 
     def _tick(self, control):
-        if not control.extra["running"]:
+        if not control.extra.get("running"):
+            return
+        if self.root is None or control.name not in self.controls:
+            control.extra["running"] = False
+            control.extra["timer"].Stop()
             return
         self.fire(control.name, "TICK")
 
@@ -1998,29 +2021,62 @@ class GuiManager:
         import wx
         self.ensure_root(line)
         data = wx.TextDataObject(str(text))
-        if wx.TheClipboard.Open():
-            wx.TheClipboard.SetData(data)
-            wx.TheClipboard.Close()
-        else:
+        if not self._clipboard_open(line):
             raise RuntimeAbasicError("GuiException",
                                      "cannot open the clipboard", line)
+        try:
+            if not wx.TheClipboard.SetData(data):
+                raise RuntimeAbasicError("GuiException",
+                                         "cannot write the clipboard", line)
+            # Flush asks the OS to take ownership of the data at once;
+            # on wxMSW a later read-back can otherwise fail. Flush does
+            # not close the clipboard on every platform, so Close is
+            # always called in the finally block.
+            try:
+                wx.TheClipboard.Flush()
+            except Exception:
+                pass
+        except RuntimeAbasicError:
+            raise
+        except Exception as exc:
+            raise RuntimeAbasicError("GuiException",
+                                     f"clipboard error: {exc}", line) from None
+        finally:
+            try:
+                wx.TheClipboard.Close()
+            except Exception:
+                pass
+
+    def _clipboard_open(self, line, attempts=8):
+        import wx
+        import time as _time
+        for attempt in range(attempts):
+            if wx.TheClipboard.Open():
+                return True
+            if attempt < attempts - 1:
+                _time.sleep(0.01)
+        return False
 
     def clipboard_gettext(self, line=None):
         import wx
         self.ensure_root(line)
         data = wx.TextDataObject()
-        if wx.TheClipboard.Open():
+        if not self._clipboard_open(line):
+            return None
+        try:
             success = wx.TheClipboard.GetData(data)
+        finally:
             wx.TheClipboard.Close()
-            return data.GetText() if success else None
-        return None
+        return data.GetText() if success else None
 
     def clipboard_clear(self, line=None):
         import wx
         self.ensure_root(line)
-        if wx.TheClipboard.Open():
-            wx.TheClipboard.Clear()
-            wx.TheClipboard.Close()
+        if self._clipboard_open(line):
+            try:
+                wx.TheClipboard.Clear()
+            finally:
+                wx.TheClipboard.Close()
 
     # -- menus ---------------------------------------------------------------
 
@@ -2560,6 +2616,8 @@ class GuiManager:
             # status bar.
             self._apply_autoresize(window)
             statusbar = window.widget.CreateStatusBar(1)
+            window.widget.Layout()
+            window.widget.SendSizeEvent()
             name = f"{window.name}.statusbar"
             control = Control(name, "wStatusbar", statusbar,
                               window.name, window.name, 0, 0, 0, 24)
@@ -2673,6 +2731,13 @@ class GuiManager:
                 self._exit_requested = False
 
     def shutdown(self):
+        for control in list(self.controls.values()):
+            if control.ctype == "wTimer":
+                control.extra["running"] = False
+                try:
+                    control.extra["timer"].Stop()
+                except Exception:
+                    pass
         if self.root is not None:
             for window in list(self.windows.values()):
                 if window.widget:

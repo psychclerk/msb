@@ -849,13 +849,14 @@ def test_browser_navigation(tmp_path, monkeypatch):
     interp = build(f"""
 WIN "mainWindow" 500 350 "T"
 WCONTROL wBrowser 10 10 400 250 0 "wb"
-SETCONTROLPROP "wb", "URL", "file://{page}"
+SETCONTROLPROP "wb", "URL", "file://{page.as_posix()}"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     control = manager.controls["wb"]
     assert control.extra["engine"] in ("webview", "html", "text")
     assert manager.control_function("GETCONTROLPROP",
-                                    ["wb", "URL"], None) == f"file://{page}"
+                                    ["wb", "URL"],
+                                    None) == f"file://{page.as_posix()}"
 
 
 def test_browser_prop_validation(tmp_path, monkeypatch):

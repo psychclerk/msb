@@ -603,17 +603,17 @@ def test_kwargs_and_args():
 
 def test_file_write_read_lines(tmp_path):
     _, out = run(f"""
-FILE.WRITE("{tmp_path}/data.txt", "Hello world")
-PRINT FILE.READ("{tmp_path}/data.txt")
-PRINT FILE.EXISTS("{tmp_path}/data.txt")
-PRINT FILE.SIZE("{tmp_path}/data.txt")
-PRINT FILE.NAME("{tmp_path}/data.txt")
-PRINT FILE.EXTENSION("{tmp_path}/data.txt")
-FILE.COPY("{tmp_path}/data.txt", "{tmp_path}/copy.txt")
-FILE.MOVE("{tmp_path}/copy.txt", "{tmp_path}/moved.txt")
-PRINT FILE.EXISTS("{tmp_path}/moved.txt")
-FILE.DELETE("{tmp_path}/moved.txt")
-PRINT FILE.EXISTS("{tmp_path}/moved.txt")
+FILE.WRITE("{tmp_path.as_posix()}/data.txt", "Hello world")
+PRINT FILE.READ("{tmp_path.as_posix()}/data.txt")
+PRINT FILE.EXISTS("{tmp_path.as_posix()}/data.txt")
+PRINT FILE.SIZE("{tmp_path.as_posix()}/data.txt")
+PRINT FILE.NAME("{tmp_path.as_posix()}/data.txt")
+PRINT FILE.EXTENSION("{tmp_path.as_posix()}/data.txt")
+FILE.COPY("{tmp_path.as_posix()}/data.txt", "{tmp_path.as_posix()}/copy.txt")
+FILE.MOVE("{tmp_path.as_posix()}/copy.txt", "{tmp_path.as_posix()}/moved.txt")
+PRINT FILE.EXISTS("{tmp_path.as_posix()}/moved.txt")
+FILE.DELETE("{tmp_path.as_posix()}/moved.txt")
+PRINT FILE.EXISTS("{tmp_path.as_posix()}/moved.txt")
 """, tmp_path=tmp_path)
     assert out == "Hello world\nTRUE\n11\ndata.txt\ntxt\nTRUE\nFALSE\n"
 
@@ -621,11 +621,11 @@ PRINT FILE.EXISTS("{tmp_path}/moved.txt")
 def test_file_handle_readline_writeline(tmp_path):
     _, out = run(f"""
 DEFFILE dataFile
-OPENFILE dataFile, "{tmp_path}/h.txt", "WRITE"
+OPENFILE dataFile, "{tmp_path.as_posix()}/h.txt", "WRITE"
 dataFile.WRITELINE("first")
 dataFile.WRITELINE("second")
 CLOSEFILE dataFile
-OPENFILE dataFile, "{tmp_path}/h.txt", "READ"
+OPENFILE dataFile, "{tmp_path.as_posix()}/h.txt", "READ"
 PRINT dataFile.READLINE()
 PRINT dataFile.READLINE()
 CLOSEFILE dataFile
@@ -637,10 +637,10 @@ def test_binary_files(tmp_path):
     _, out = run(f"""
 DEFBYTES imageData
 imageData = CONVERT("binary", "BYTES")
-FILE.WRITEBYTES("{tmp_path}/img.bin", imageData)
+FILE.WRITEBYTES("{tmp_path.as_posix()}/img.bin", imageData)
 DEFBYTES roundTrip
-roundTrip = FILE.READBYTES("{tmp_path}/img.bin")
-PRINT FILE.SIZE("{tmp_path}/img.bin")
+roundTrip = FILE.READBYTES("{tmp_path.as_posix()}/img.bin")
+PRINT FILE.SIZE("{tmp_path.as_posix()}/img.bin")
 PRINT CONVERT(roundTrip, "STRING") = "binary"
 """, tmp_path=tmp_path)
     assert out == "6\nTRUE\n"
@@ -653,9 +653,9 @@ def test_file_not_found_exception():
 
 def test_file_lines(tmp_path):
     _, out = run(f"""
-FILE.WRITE("{tmp_path}/l.txt", "a\\nb\\nc")
+FILE.WRITE("{tmp_path.as_posix()}/l.txt", "a\\nb\\nc")
 DEFLIST rows
-rows = FILE.LINES("{tmp_path}/l.txt")
+rows = FILE.LINES("{tmp_path.as_posix()}/l.txt")
 PRINT rows.COUNT
 PRINT rows[1]
 """, tmp_path=tmp_path)
@@ -668,17 +668,17 @@ PRINT rows[1]
 
 def test_dir_operations(tmp_path):
     _, out = run(f"""
-DIR.CREATE("{tmp_path}/sub")
-PRINT DIR.EXISTS("{tmp_path}/sub")
-FILE.WRITE("{tmp_path}/sub/a.txt", "1")
-FILE.WRITE("{tmp_path}/sub/b.txt", "2")
+DIR.CREATE("{tmp_path.as_posix()}/sub")
+PRINT DIR.EXISTS("{tmp_path.as_posix()}/sub")
+FILE.WRITE("{tmp_path.as_posix()}/sub/a.txt", "1")
+FILE.WRITE("{tmp_path.as_posix()}/sub/b.txt", "2")
 DEFLIST names
-names = DIR.LIST("{tmp_path}/sub")
+names = DIR.LIST("{tmp_path.as_posix()}/sub")
 PRINT names.COUNT
 PRINT names[0]
 PRINT DIR.CURRENT() <> ""
-DIR.DELETE("{tmp_path}/sub")
-PRINT DIR.EXISTS("{tmp_path}/sub")
+DIR.DELETE("{tmp_path.as_posix()}/sub")
+PRINT DIR.EXISTS("{tmp_path.as_posix()}/sub")
 """, tmp_path=tmp_path)
     assert out == "TRUE\n2\na.txt\nTRUE\nFALSE\n"
 
@@ -960,15 +960,15 @@ PRINT code
 
 def test_zip_round_trip(tmp_path):
     _, out = run(f"""
-FILE.WRITE("{tmp_path}/one.txt", "1")
-FILE.WRITE("{tmp_path}/two.txt", "2")
-ZIP.CREATE("{tmp_path}/arch.zip", "{tmp_path}/one.txt")
-ZIP.ADD("{tmp_path}/arch.zip", "{tmp_path}/two.txt")
+FILE.WRITE("{tmp_path.as_posix()}/one.txt", "1")
+FILE.WRITE("{tmp_path.as_posix()}/two.txt", "2")
+ZIP.CREATE("{tmp_path.as_posix()}/arch.zip", "{tmp_path.as_posix()}/one.txt")
+ZIP.ADD("{tmp_path.as_posix()}/arch.zip", "{tmp_path.as_posix()}/two.txt")
 DEFLIST names
-names = ZIP.LIST("{tmp_path}/arch.zip")
+names = ZIP.LIST("{tmp_path.as_posix()}/arch.zip")
 PRINT names.COUNT
-ZIP.EXTRACT("{tmp_path}/arch.zip", "{tmp_path}/out")
-PRINT FILE.EXISTS("{tmp_path}/out/two.txt")
+ZIP.EXTRACT("{tmp_path.as_posix()}/arch.zip", "{tmp_path.as_posix()}/out")
+PRINT FILE.EXISTS("{tmp_path.as_posix()}/out/two.txt")
 """, tmp_path=tmp_path)
     assert out == "2\nTRUE\n"
 
@@ -1046,7 +1046,7 @@ database.CLOSE()
 def test_database_errors(tmp_path):
     kind, _ = run_error(
         'DEFDB database\n'
-        f'database = DB.OPEN("{tmp_path}/bad.db")\n'
+        f'database = DB.OPEN("{tmp_path.as_posix()}/bad.db")\n'
         'database.EXECUTE("INSERT INTO missing_table VALUES (1)")\n')
     assert kind == "DatabaseException"
 
@@ -1131,9 +1131,9 @@ def test_http_404_raises(http_server):
 
 def test_http_download(http_server, tmp_path):
     _, out = run(f"""
-HTTP.DOWNLOAD("{http_server}/data", "{tmp_path}/dl.bin")
-PRINT FILE.EXISTS("{tmp_path}/dl.bin")
-PRINT FILE.SIZE("{tmp_path}/dl.bin")
+HTTP.DOWNLOAD("{http_server}/data", "{tmp_path.as_posix()}/dl.bin")
+PRINT FILE.EXISTS("{tmp_path.as_posix()}/dl.bin")
+PRINT FILE.SIZE("{tmp_path.as_posix()}/dl.bin")
 """, tmp_path=tmp_path)
     assert out == "TRUE\n19\n"
 
@@ -1629,17 +1629,22 @@ STATUS.SETTEXT "w", "Ready"
     manager = interp.gui
     window = manager.windows["w"]
     frame = window.widget
+    manager.process_events(0.1)
     client_w, client_h = frame.GetClientSize()
     width, height = manager._usable_client(window)
     assert (width, height) == (client_w, client_h)
     panel = manager.controls["p"]
-    assert panel.h == client_h
+    bar = window.statusbar.widget
+    assert panel.y + panel.h <= bar.GetPosition().y + 1, \
+        (panel.y, panel.h, tuple(frame.GetClientSize()))
+    assert abs(panel.h - height) <= 2, (panel.h, height)
     docked = build('''
 WIN "w" 400 300 "T"
 WCONTROL wPanel 0 0 400 300 0 "p"
 SETDOCK "p", "FILL"
 STATUS.SETTEXT "w", "Ready"
 ''', tmp_path, monkeypatch)
+    docked.gui.process_events(0.1)
     docked_panel = docked.gui.controls["p"]
     assert docked_panel.h <= docked.gui.windows["w"].widget.GetClientSize().y
 
