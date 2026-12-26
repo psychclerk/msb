@@ -30,8 +30,24 @@ _wx_app = None
 
 
 def enable_dpi_awareness() -> None:
-    """wxWidgets is per-monitor DPI aware by default on Windows, macOS
-    and GTK; nothing to opt into. Kept for API compatibility."""
+    """Opt into per-monitor DPI awareness before any window exists.
+
+    wxWidgets marks the process DPI aware automatically on Windows, but
+    only when the first wx top-level window is created; doing it here,
+    before the wx.App is constructed, guarantees every monitor scale
+    factor (100%, 125%, 150%, 200%) is reported correctly.
+    """
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor
+            except Exception:
+                ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+    # Linux: GTK honours the desktop scaling setting. macOS: Retina is
+    # automatic.
 
 
 def get_gui_manager():
@@ -174,6 +190,7 @@ class GuiManager:
                 "wxPython is not installed - install it with "
                 "'pip install wxPython'", line) from exc
         try:
+            enable_dpi_awareness()
             self.app = _app()
             self.root = wx.Frame(None, title="ABasic")
             self.root.Hide()
@@ -212,8 +229,7 @@ class GuiManager:
         if spec:
             return self._font_from_spec(str(spec))
         return wx.Font(
-            wx.FontInfo(self.S(logical_size + 2))
-            .Family(wx.FONTFAMILY_DEFAULT))
+            wx.FontInfo(logical_size + 2).Family(wx.FONTFAMILY_DEFAULT))
 
     @staticmethod
     def _font_from_spec(spec):
@@ -263,6 +279,11 @@ class GuiManager:
                                      f"window '{name}' already exists", line)
         frame = wx.Frame(None, title=str(title),
                          style=wx.DEFAULT_FRAME_STYLE)
+        frame.Show()
+        self.root.Lower()
+        factor = frame.GetDPIScaleFactor()
+        if factor >= 1.0:
+            self.scale = factor
         frame.SetClientSize(self.S(width), self.S(height))
         window = AbasicWindow(name, frame, width, height, str(title))
         window.extra_geometry = list(frame.GetSize()) + \
@@ -270,8 +291,6 @@ class GuiManager:
         window.was_mapped = False
         self.windows[name] = window
         self._bind_window_events(window)
-        frame.Show()
-        self.root.Lower()
         wx.CallAfter(self.fire, name, "CREATE")
         return window
 
@@ -491,27 +510,39 @@ class GuiManager:
         if widget is None:
             return
         name = control.name
-        widget.Bind(wx.EVT_ENTER_WINDOW, lambda _e: self.fire(name, "ENTER"))
-        widget.Bind(wx.EVT_LEAVE_WINDOW, lambda _e: self.fire(name, "LEAVE"))
-        widget.Bind(wx.EVT_LEFT_DOWN, lambda e: self.fire(
-            name, "MOUSEDOWN", x=e.GetPosition().x, y=e.GetPosition().y))
-        widget.Bind(wx.EVT_LEFT_UP, lambda e: self.fire(
-            name, "MOUSEUP", x=e.GetPosition().x, y=e.GetPosition().y))
-        widget.Bind(wx.EVT_MOTION, lambda e: self.fire(
-            name, "MOUSEMOVE", x=e.GetPosition().x, y=e.GetPosition().y))
-        widget.Bind(wx.EVT_MOUSEWHEEL, lambda e: self.fire(
-            name, "SCROLL", value=e.GetWheelRotation()))
+
+        def skip_after(action):
+            def handler(event):
+                try:
+                    action(event)
+                finally:
+                    event.Skip()  # let the widget's own processing run
+            return handler
+        widget.Bind(wx.EVT_ENTER_WINDOW,
+                    skip_after(lambda _e: self.fire(name, "ENTER")))
+        widget.Bind(wx.EVT_LEAVE_WINDOW,
+                    skip_after(lambda _e: self.fire(name, "LEAVE")))
+        widget.Bind(wx.EVT_LEFT_DOWN, skip_after(lambda e: self.fire(
+            name, "MOUSEDOWN", x=e.GetPosition().x, y=e.GetPosition().y)))
+        widget.Bind(wx.EVT_LEFT_UP, skip_after(lambda e: self.fire(
+            name, "MOUSEUP", x=e.GetPosition().x, y=e.GetPosition().y)))
+        widget.Bind(wx.EVT_MOTION, skip_after(lambda e: self.fire(
+            name, "MOUSEMOVE", x=e.GetPosition().x, y=e.GetPosition().y)))
+        widget.Bind(wx.EVT_MOUSEWHEEL, skip_after(lambda e: self.fire(
+            name, "SCROLL", value=e.GetWheelRotation())))
         if control.ctype == "wCodeEditor":
             # the editor module binds its own focus and key events
             # (GOTFOCUS/LOSTFOCUS, SAVE); wx runs only the newest handler
             # per event type on a widget, so they must not be duplicated
             return
-        widget.Bind(wx.EVT_SET_FOCUS, lambda _e: self.fire(name, "FOCUS"))
-        widget.Bind(wx.EVT_KILL_FOCUS, lambda _e: self.fire(name, "BLUR"))
-        widget.Bind(wx.EVT_KEY_DOWN, lambda e: self.fire(
-            name, "KEYDOWN", key=_key_name(e.GetKeyCode())))
-        widget.Bind(wx.EVT_KEY_UP, lambda e: self.fire(
-            name, "KEYUP", key=_key_name(e.GetKeyCode())))
+        widget.Bind(wx.EVT_SET_FOCUS,
+                    skip_after(lambda _e: self.fire(name, "FOCUS")))
+        widget.Bind(wx.EVT_KILL_FOCUS,
+                    skip_after(lambda _e: self.fire(name, "BLUR")))
+        widget.Bind(wx.EVT_KEY_DOWN, skip_after(lambda e: self.fire(
+            name, "KEYDOWN", key=_key_name(e.GetKeyCode()))))
+        widget.Bind(wx.EVT_KEY_UP, skip_after(lambda e: self.fire(
+            name, "KEYUP", key=_key_name(e.GetKeyCode()))))
 
     # layout managers (LAYOUT.SET on a container)
 
@@ -1662,12 +1693,20 @@ class GuiManager:
 
     # -- dialogs ----------------------------------------------------------------
 
+    def _dialog_parent(self):
+        """Parent dialogs to a visible program window; a hidden parent
+        makes modal dialogs hang on wxMSW."""
+        for window in reversed(list(self.windows.values())):
+            if window.visible and window.widget:
+                return window.widget
+        return None
+
     def messagebox(self, args, line=None):
         import wx
         self.ensure_root(line)
         text = str(args[0]) if args else ""
         title = str(args[1]) if len(args) > 1 else "Message"
-        dialog = wx.MessageDialog(self.root, text, title,
+        dialog = wx.MessageDialog(self._dialog_parent(), text, title,
                                   wx.OK | wx.ICON_INFORMATION)
         dialog.ShowModal()
         dialog.Destroy()
@@ -1675,7 +1714,7 @@ class GuiManager:
     def confirm(self, args, line=None):
         import wx
         self.ensure_root(line)
-        dialog = wx.MessageDialog(self.root,
+        dialog = wx.MessageDialog(self._dialog_parent(),
                                   str(args[0]) if args else "Confirm?",
                                   "Confirm", wx.YES_NO | wx.ICON_QUESTION)
         result = dialog.ShowModal() == wx.ID_YES
@@ -1688,7 +1727,8 @@ class GuiManager:
         prompt = str(args[0]) if args else "Input:"
         title = str(args[1]) if len(args) > 1 else "Input"
         initial = str(args[2]) if len(args) > 2 else ""
-        dialog = wx.TextEntryDialog(self.root, prompt, title, initial)
+        dialog = wx.TextEntryDialog(self._dialog_parent(), prompt, title,
+                                    initial)
         result = dialog.ShowModal()
         value = dialog.GetValue() if result == wx.ID_OK else None
         dialog.Destroy()
@@ -1699,14 +1739,14 @@ class GuiManager:
         self.ensure_root(line)
         if func == "OPEN":
             pattern = str(args[0]) if args and args[0] else "*.*"
-            dialog = wx.FileDialog(self.root, "Open file", wildcard=pattern,
+            dialog = wx.FileDialog(self._dialog_parent(), "Open file", wildcard=pattern,
                                    style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST)
         elif func == "SAVE":
-            dialog = wx.FileDialog(self.root, "Save file",
+            dialog = wx.FileDialog(self._dialog_parent(), "Save file",
                                    style=wx.FD_SAVE
                                    | wx.FD_OVERWRITE_PROMPT)
         elif func == "FOLDER":
-            dialog = wx.DirDialog(self.root, "Choose folder")
+            dialog = wx.DirDialog(self._dialog_parent(), "Choose folder")
         else:
             raise RuntimeAbasicError("GuiException",
                                      f"unknown file dialog {func}", line)
@@ -1718,7 +1758,7 @@ class GuiManager:
     def colordialog(self, args, line=None):
         import wx
         self.ensure_root(line)
-        dialog = wx.ColourDialog(self.root)
+        dialog = wx.ColourDialog(self._dialog_parent())
         if dialog.ShowModal() != wx.ID_OK:
             dialog.Destroy()
             return None
@@ -1729,7 +1769,7 @@ class GuiManager:
     def fontdialog(self, args, line=None):
         import wx
         self.ensure_root(line)
-        dialog = wx.FontDialog(self.root, wx.FontData())
+        dialog = wx.FontDialog(self._dialog_parent(), wx.FontData())
         if dialog.ShowModal() != wx.ID_OK:
             dialog.Destroy()
             return None
