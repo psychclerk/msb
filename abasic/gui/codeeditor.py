@@ -136,6 +136,10 @@ def build(manager, name, container, x, y, w, h):
     editor.SetProperty("fold", "1")
     editor.SetTabWidth(4)
     editor.SetIndentationGuides(0)
+    # keep the caret visible: blink on, and widen it on high-DPI
+    # displays where the 1-pixel default is nearly invisible
+    editor.SetCaretPeriod(530)
+    editor.SetCaretWidth(max(manager.S(2), 1))
     control = _ControlShim(name, editor)
     control.extra = {"theme": "LIGHT", "language": "NONE",
                      "linenumbers": True, "modified": False,

@@ -75,6 +75,7 @@ def run(path: str, user_args: list[str], out=None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global _script_dir
     argv = list(sys.argv[1:] if argv is None else argv)
     mode = "run"
     path = None

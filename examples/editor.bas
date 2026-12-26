@@ -395,6 +395,7 @@ SUB openBuffer(path AS STRING, title AS STRING)
     TAB.SELECT "tabs", i
     panelMode = "CODE"
     refreshAll()
+    SETFOCUS edName
 ENDSUB
 
 SUB openPath(path AS STRING)
@@ -623,6 +624,7 @@ ENDSUB
 
 SUBID "tabs" ON SELECT
     refreshAll()
+    SETFOCUS curEditor()
 ENDSUB
 
 SUBID "lbOutline" ON SELECT
