@@ -1419,3 +1419,23 @@ END                                      ' stop right here
 ```
 
 Happy coding!
+
+## Running the test suite
+
+ABasic ships with a full pytest suite covering the language, standard library, GUI
+backend, and resize behaviour. Run everything, including the GUI tests, with:
+
+```
+python -m pytest tests -v
+```
+
+Or use the bundled harness, which prints the environment (OS, Python, wxPython,
+pytest versions), runs the whole suite verbosely, syntax-checks every example,
+and wraps the result in `=== BEGIN REPORT ===` / `=== END REPORT ===` markers
+that you can copy and paste back into an issue or chat:
+
+```
+python tools/test_harness.py
+```
+
+The harness works in the plain Windows console and writes nothing to disk.
