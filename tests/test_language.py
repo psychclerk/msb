@@ -548,3 +548,20 @@ def test_declaration_groups():
 def test_duplicate_declaration():
     with pytest.raises(CompileError):
         run("DEFINT x\nDEFINT x\n")
+
+
+# ---------------------------------------------------------------- NULL storage
+
+def test_null_storage_and_isnull():
+    _, out = run("""
+DEFDICT user
+DEFINT idx
+DEFSTR name
+idx = NULL
+PRINT ISNULL(idx)
+name = NULL
+PRINT ISNULL(name)
+idx = 7
+PRINT ISNULL(idx)
+""")
+    assert out == "TRUE\nTRUE\nFALSE\n"

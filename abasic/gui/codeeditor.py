@@ -452,6 +452,16 @@ def command(manager, cmd, args, line=None):
                                  else wx.stc.STC_WS_INVISIBLE)
     elif cmd == "SETREADONLY" and rest:
         editor.SetReadOnly(bool(rest[0]))
+    elif cmd == "SETFONT" and rest:
+        spec = str(rest[0])
+        parts = [part.strip() for part in spec.split(",")]
+        if parts[0]:
+            editor.StyleSetFaceName(wx.stc.STC_STYLE_DEFAULT, parts[0])
+        if len(parts) > 1 and parts[1]:
+            editor.StyleSetSize(wx.stc.STC_STYLE_DEFAULT, int(parts[1]))
+        editor.StyleClearAll()
+        _configure_theme(manager, control,
+                         THEMES[control.extra.get("theme", "LIGHT")])
     elif cmd == "SETMINIMAP" and rest:
         pass  # Scintilla has no minimap; accepted for API compatibility
     elif cmd == "SETFOLDING" and rest:

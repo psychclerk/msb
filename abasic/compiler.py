@@ -29,7 +29,7 @@ from .lexer import CONTROL_TYPES, tokenize
 from .parser import Parser
 from .stdlib import create_modules
 
-SPECIAL_OBJECTS = {"EVENT", "MOUSE"}
+SPECIAL_OBJECTS = {"EVENT", "MOUSE", "APP"}
 
 EVENT_NAMES = {
     "CLICK", "DOUBLECLICK", "CHANGE", "INPUT", "SELECT", "DESELECT",
@@ -390,7 +390,8 @@ class SemanticChecker:
             return
         upper = name.upper()
         if upper in SPECIAL_OBJECTS or upper in create_module_names() or \
-                upper in ("PI", "E"):
+                upper in GUI_MODULE_PREFIXES or upper in (
+                    "FILEDIALOG", "COLORDIALOG", "FONTDIALOG", "PI", "E"):
             return
         raise CompileError(f"variable '{name}' is not declared", expr.line)
 

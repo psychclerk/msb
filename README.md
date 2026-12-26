@@ -363,6 +363,17 @@ ISNUMBER(2);  ISSTRING("x")
 ISBOOLEAN(TRUE);  ISNULL(NULL)
 ```
 
+NULL can be stored in any declared variable — useful when a function
+may return NULL (dialog cancellations, missing selections):
+
+```basic
+DEFSTR fileName
+fileName = INPUTBOX("Open which file?")
+IF ISNULL(fileName) THEN
+    PRINT "cancelled"
+ENDIF
+```
+
 `TIMER.SECONDS` gives elapsed seconds (subtract two readings for a
 duration); `TIMER.MILLIS` gives milliseconds.
 
@@ -516,7 +527,9 @@ be down.
 
 More modules: `JSON.PARSE`/`JSON.STRINGIFY`, `CSV.READ`/`CSV.READDICT`/
 `CSV.WRITE`, `URL.PARSE`, `REGEX.MATCH`/`FIND`/`FINDALL`/`REPLACE`,
-`LOG.INFO`/`WARN`/`ERROR` (with `LOG.SETFILE`), `PROCESS.OUTPUT`/`RUN`,
+`LOG.INFO`/`WARN`/`ERROR` (with `LOG.SETFILE`), `PROCESS.OUTPUT`/`RUN`
+(`OUTPUT` returns the command's stdout, plus its stderr when the
+command fails),
 `ZIP.CREATE`/`ADD`/`EXTRACT`/`LIST`, `CONFIG.SET`/`GET` (a JSON file
 next to your program), and `CLIPBOARD.SETTEXT`/`GETTEXT`/`CLEAR` in GUI
 programs.
@@ -866,6 +879,7 @@ CODE.SETLANGUAGE "txtCode", "ABASIC"   ' also BASIC, PYTHON, JSON, SQL,
                                        ' C, CPP, RUST, JAVASCRIPT, HTML,
                                        ' XML, CSS, MARKDOWN, NONE
 CODE.SETTHEME "txtCode", "DARK"        ' or LIGHT
+CODE.SETFONT "txtCode", "Consolas,10"  ' editor font, size in points
 CODE.SETLINENUMBERS "txtCode", TRUE
 CODE.SETWORDWRAP "txtCode", FALSE
 CODE.SETREADONLY "txtCode", FALSE
@@ -1043,12 +1057,21 @@ Build modes:
 | `examples/hello.bas` | Console tour of the core language |
 | `examples/calculator.bas` | A working GUI calculator (buttons, keyboard, confirm-on-close) |
 | `examples/data.bas` | JSON, CSV, SQLite transactions, parameterized queries, HTTP |
-| `tests/` | 151 automated checks covering the language, stdlib, compiler and GUI |
+| `examples/editor.bas` | A code editor IDE written in ABasic: menus, toolbar, SUB.FN.ID panel, output pane |
+| `tests/` | 185 automated checks covering the language, stdlib, compiler, GUI and the editor |
 
 Try the calculator — it is a real application built with ABasic:
 
 ```
 python -m abasic examples/calculator.bas
+```
+
+Or the editor — the ABasic IDE, written in ABasic itself (open, edit,
+save and run `.bas` files; the left panel lists every SUB, FUNCTION and
+SUBID and jumps to them):
+
+```
+python -m abasic examples/editor.bas examples/hello.bas
 ```
 
 ---

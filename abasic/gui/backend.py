@@ -1344,6 +1344,8 @@ class GuiManager:
         elif prop == "READONLY":
             if control.ctype == "wEditbox":
                 widget.SetEditable(not bool(value))
+            elif control.ctype == "wEditarea":
+                widget.SetEditable(not bool(value))
             else:
                 raise RuntimeAbasicError(
                     "GuiException",

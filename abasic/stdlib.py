@@ -701,14 +701,17 @@ class ProcessModule(Module):
                 completed = _subprocess.run(
                     [str(a) for a in args], capture_output=True, text=True,
                     timeout=120)
-                return completed.stdout
             except FileNotFoundError:
                 raise RuntimeAbasicError("FileNotFoundException",
                                         f"command not found: {args[0]}",
                                         line) from None
             except _subprocess.TimeoutExpired:
                 raise RuntimeAbasicError("ValueException",
-                                        "PROCESS.OUTPUT timed out", line) from None
+                                         "PROCESS.OUTPUT timed out", line) from None
+            output = completed.stdout
+            if completed.returncode != 0 and completed.stderr:
+                output = output + completed.stderr
+            return output
         if func == "RUN" and len(args) >= 1:
             try:
                 completed = _subprocess.run([str(a) for a in args],

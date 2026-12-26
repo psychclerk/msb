@@ -68,13 +68,15 @@ def typeof(value) -> str:
 
 
 def type_check(value, vtype: str, what: str, line: int | None = None):
-    """Validate that *value* is assignable to declared type *vtype*."""
+    """Validate that *value* is assignable to declared type *vtype*.
+
+    NULL is assignable to any declared variable (nullable storage, spec
+    section 35): it is stored as NULL so ``ISNULL(var)`` can test it.
+    Using a NULL value in an operation raises NullReferenceException at
+    the point of use.
+    """
     if value is None:
-        if vtype in ("FILE", "DB"):
-            return value
-        raise RuntimeAbasicError(
-            "NullReferenceException", f"{what} is NULL but {vtype} is required",
-            line)
+        return value
     if vtype == TYPE_INTEGER:
         if isinstance(value, bool) or not isinstance(value, int):
             raise RuntimeAbasicError(
