@@ -1,89 +1,104 @@
 ' editor.bas - the ABasic code editor, written in ABasic.
 ' Run:  python -m abasic examples/editor.bas [file-to-open.bas]
 '
-' Mirrors the classic ABasic IDE layout:
-'   - title "ABasic:<file>"
-'   - menu bar: File, Edit, Execute, Help
-'   - toolbar: New, Open, Save, Undo, Cut, Copy, Paste, Run
-'   - left "SUB.FN.ID Panel" listing SUBID / SUB / FUNCTION entries
-'     (click an entry to jump to its line)
-'   - code editor with line numbers, syntax colors and folding
-'   - status bar: Location and Lines; Run output appears in a dialog
+' Features:
+'   - multi-tab editing: one wCodeEditor per open file
+'   - toolbar with icons + text on the same level
+'   - built-in Find / Replace dialog (match case, regular expressions)
+'   - toolbar buttons that list the GUI elements and the variables
+'     found in the current file (click an entry to jump to its line)
+'   - left "Code Navigation" panel listing SUBID (with its event),
+'     SUB and FUNCTION entries
+'   - status bar: file location, line/column, line count
+'   - menus, F5 to run, debounced outline scanning
 
 WIN "mainWindow" 1000 680 "ABasic:untitled.bas"
 SETWINRESIZABLE "mainWindow", TRUE
 
 ' ---------------------------------------------------------------- program state
-DEFSTR filePath
-DEFBOOL dirty
-DEFBOOL loading
+DEFLIST openPaths
+DEFLIST tabDirty
 DEFLIST outlineLines
-filePath = ""
-dirty = FALSE
-loading = FALSE
-
-' ---------------------------------------------------------------- menus
-CREATEMENU "menuMain"
-ADDMENU "menuMain", "File"
-ADDMENUITEM "menuMain", "File", "New", "mNew"
-ADDMENUITEM "menuMain", "File", "Open...", "mOpen"
-ADDMENUITEM "menuMain", "File", "Save", "mSave"
-ADDMENUITEM "menuMain", "File", "Save As...", "mSaveAs"
-ADDMENUSEPARATOR "menuMain", "File"
-ADDMENUITEM "menuMain", "File", "Exit", "mExit"
-ADDMENU "menuMain", "Edit"
-ADDMENUITEM "menuMain", "Edit", "Undo", "mUndo"
-ADDMENUITEM "menuMain", "Edit", "Cut", "mCut"
-ADDMENUITEM "menuMain", "Edit", "Copy", "mCopy"
-ADDMENUITEM "menuMain", "Edit", "Paste", "mPaste"
-ADDMENUITEM "menuMain", "Edit", "Select All", "mSelAll"
-ADDMENU "menuMain", "Execute"
-ADDMENUITEM "menuMain", "Execute", "Run", "mRun"
-ADDMENU "menuMain", "Help"
-ADDMENUITEM "menuMain", "Help", "About", "mAbout"
-SETMENU "mainWindow", "menuMain"
-MENU.SHORTCUT "mSave", "CTRL+S"
+DEFBOOL loading
+DEFSTR panelMode
 
 ' ---------------------------------------------------------------- toolbar
 WCONTROL wToolbar 0 0 1000 34 0 "tbMain"
-TOOLBAR.ADDBUTTON "tbMain", "btnNew", "New"
-TOOLBAR.ADDBUTTON "tbMain", "btnOpen", "Open"
-TOOLBAR.ADDBUTTON "tbMain", "btnSave", "Save"
-TOOLBAR.ADDBUTTON "tbMain", "btnUndo", "Undo"
-TOOLBAR.ADDBUTTON "tbMain", "btnCut", "Cut"
-TOOLBAR.ADDBUTTON "tbMain", "btnCopy", "Copy"
-TOOLBAR.ADDBUTTON "tbMain", "btnPaste", "Paste"
-TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run"
+TOOLBAR.ADDBUTTON "tbMain", "btnNew", "New", ENV.APPDIR + "/icons/new.png", "New file"
+TOOLBAR.ADDBUTTON "tbMain", "btnOpen", "Open", ENV.APPDIR + "/icons/open.png", "Open file"
+TOOLBAR.ADDBUTTON "tbMain", "btnSave", "Save", ENV.APPDIR + "/icons/save.png", "Save file"
+TOOLBAR.ADDBUTTON "tbMain", "btnUndo", "Undo", ENV.APPDIR + "/icons/undo.png", "Undo"
+TOOLBAR.ADDBUTTON "tbMain", "btnCut", "Cut", ENV.APPDIR + "/icons/cut.png", "Cut"
+TOOLBAR.ADDBUTTON "tbMain", "btnCopy", "Copy", ENV.APPDIR + "/icons/copy.png", "Copy"
+TOOLBAR.ADDBUTTON "tbMain", "btnPaste", "Paste", ENV.APPDIR + "/icons/paste.png", "Paste"
+TOOLBAR.ADDSEPARATOR "tbMain"
+TOOLBAR.ADDBUTTON "tbMain", "btnFind", "Find", ENV.APPDIR + "/icons/find.png", "Find / Replace"
+TOOLBAR.ADDBUTTON "tbMain", "btnGui", "GUI", ENV.APPDIR + "/icons/gui.png", "List GUI elements"
+TOOLBAR.ADDBUTTON "tbMain", "btnVars", "VARS", ENV.APPDIR + "/icons/vars.png", "List variables"
+TOOLBAR.ADDSEPARATOR "tbMain"
+TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run", ENV.APPDIR + "/icons/run.png", "Run (F5)"
 
-' ---------------------------------------------------------------- SUB.FN.ID panel
-' The listbox is a sibling of the group box (not a child), so it sits
-' directly below the caption on every platform.
+' ---------------------------------------------------------------- code navigation
 WCONTROL wStaticbox 8 44 210 570 0 "boxOutline"
 SETCONTROLPROP "boxOutline", "BGCOLOR", "#EFEFEF"
-SETTEXT "boxOutline", "SUB.FN.ID Panel"
+SETTEXT "boxOutline", "Code Navigation"
 WCONTROL wListbox 16 78 194 528 0 "lbOutline"
 
-' ---------------------------------------------------------------- code editor
-WCONTROL wCodeEditor 228 44 760 570 0 "edCode"
-CODE.SETLANGUAGE "edCode", "ABASIC"
-CODE.SETTHEME "edCode", "DARK"
-CODE.SETFONT "edCode", "Consolas,10"
-CODE.SETLINENUMBERS "edCode", TRUE
-CODE.SETAUTINDENT "edCode", TRUE
-CODE.SETFOLDING "edCode", TRUE
+' ---------------------------------------------------------------- tabbed editors
+WCONTROL wTabcontrol 228 44 760 570 0 "tabs"
 
-' ---------------------------------------------------------------- output pane
-' ---------------------------------------------------------------- resizing
-' Auto-resize is proportional by default: every control keeps its
-' proportions when the window is resized - the function nav and the
-' code editor grow and shrink with the window. The status bar is
-' native and the toolbar buttons keep their size.
+' ---------------------------------------------------------------- find / replace
+WIN "findWin" 380 200 "Find / Replace"
+WCONTROL wStatic 12 14 80 24 0 "lblFind"
+SETTEXT "lblFind", "Find:"
+WCONTROL wEditbox 100 12 260 26 0 "txtFind"
+WCONTROL wStatic 12 52 80 24 0 "lblReplace"
+SETTEXT "lblReplace", "Replace:"
+WCONTROL wEditbox 100 50 260 26 0 "txtReplace"
+WCONTROL wCheckbox 100 84 140 24 0 "chkCase"
+SETTEXT "chkCase", "Match case"
+WCONTROL wCheckbox 248 84 120 24 0 "chkRegex"
+SETTEXT "chkRegex", "Regex"
+WCONTROL wButton 24 140 104 30 0 "btnFindNext"
+SETTEXT "btnFindNext", "Find Next"
+WCONTROL wButton 136 140 104 30 0 "btnReplaceOne"
+SETTEXT "btnReplaceOne", "Replace"
+WCONTROL wButton 248 140 112 30 0 "btnReplaceAll"
+SETTEXT "btnReplaceAll", "Replace All"
+HIDEWIN "findWin"
 
 ' ---------------------------------------------------------------- status bar
 STATUS.SETTEXT "mainWindow", "Location: untitled.bas"
-STATUS.ADDPANEL "mainWindow", 120
+STATUS.ADDPANEL "mainWindow", 220
+
+' ---------------------------------------------------------------- resizing
+' Auto-resize is proportional by default: the toolbar, the navigation
+' panel and the tabbed editors keep their proportions when the window
+' is resized. The status bar is native.
 
 ' ---------------------------------------------------------------- helpers
+FUNCTION curIndex() AS INTEGER
+    DEFINT i
+    i = TAB.GETSELECTED("tabs")
+    IF ISNULL(i) THEN
+        RETURN 0
+    ENDIF
+    RETURN i
+ENDFUNCTION
+
+FUNCTION curEditor() AS STRING
+    RETURN "ed" + STR$(curIndex())
+ENDFUNCTION
+
+FUNCTION curPath() AS STRING
+    DEFINT i
+    i = curIndex()
+    IF i >= openPaths.COUNT THEN
+        RETURN ""
+    ENDIF
+    RETURN openPaths[i]
+ENDFUNCTION
+
 FUNCTION baseName(path AS STRING) AS STRING
     DEFINT i, last
     DEFSTR name
@@ -99,10 +114,70 @@ FUNCTION baseName(path AS STRING) AS STRING
     RETURN MID$(name, last + 1, STRLEN(name) - last - 1)
 ENDFUNCTION
 
+FUNCTION nthToken(s AS STRING, n AS INTEGER) AS STRING
+    DEFSTR cur
+    DEFINT i, count
+    cur = ""
+    count = 0
+    i = 0
+    WHILE i < STRLEN(s)
+        IF MID$(s, i, 1) = " " THEN
+            IF cur <> "" THEN
+                count = count + 1
+                IF count = n THEN
+                    RETURN cur
+                ENDIF
+                cur = ""
+            ENDIF
+        ELSE
+            cur = cur + MID$(s, i, 1)
+        ENDIF
+        i = i + 1
+    ENDWHILE
+    IF cur <> "" THEN
+        count = count + 1
+        IF count = n THEN
+            RETURN cur
+        ENDIF
+    ENDIF
+    RETURN ""
+ENDFUNCTION
+
+FUNCTION lastQuoted(s AS STRING) AS STRING
+    DEFINT i, endQ
+    endQ = -1
+    i = STRLEN(s) - 1
+    WHILE i >= 0
+        IF MID$(s, i, 1) = "\"" THEN
+            IF endQ < 0 THEN
+                endQ = i
+            ELSE
+                RETURN MID$(s, i + 1, endQ - i - 1)
+            ENDIF
+        ENDIF
+        i = i - 1
+    ENDWHILE
+    RETURN ""
+ENDFUNCTION
+
+FUNCTION typeLabel(kwd AS STRING) AS STRING
+    IF kwd = "INT" THEN
+        RETURN "INTEGER"
+    ELSEIF kwd = "NUM" THEN
+        RETURN "NUMBER"
+    ELSEIF kwd = "STR" THEN
+        RETURN "STRING"
+    ELSEIF kwd = "BOOL" THEN
+        RETURN "BOOLEAN"
+    ENDIF
+    RETURN kwd
+ENDFUNCTION
+
+' ---------------------------------------------------------------- refresh
 SUB refreshTitle()
     DEFSTR caption
-    caption = "ABasic:" + baseName(filePath)
-    IF dirty THEN
+    caption = "ABasic:" + baseName(curPath())
+    IF tabDirty[curIndex()] THEN
         caption = caption + " *"
     ENDIF
     SETWINCAPTION "mainWindow", caption
@@ -110,28 +185,52 @@ ENDSUB
 
 SUB refreshStatus()
     DEFSTR where
-    IF filePath = "" THEN
+    DEFINT ln, col
+    IF curPath() = "" THEN
         where = "untitled.bas"
     ELSE
-        where = filePath
+        where = curPath()
     ENDIF
+    ln = CODE.GETLINE(curEditor())
+    col = CODE.GETCOLUMN(curEditor())
     STATUS.SETTEXT "mainWindow", "Location: " + where
-    STATUS.SETPANELTEXT "mainWindow", 1, "Lines: " + STR$(CODE.LINECOUNT("edCode"))
+    STATUS.SETPANELTEXT "mainWindow", 1, "Ln " + STR$(ln + 1) + ", Col " + STR$(col + 1) + "  Lines: " + STR$(CODE.LINECOUNT(curEditor()))
 ENDSUB
 
-SUB markDirty()
-    dirty = TRUE
+SUB refreshAll()
     refreshTitle()
+    refreshStatus()
+    IF panelMode = "GUI" THEN
+        scanGuiElements()
+    ELSEIF panelMode = "VARS" THEN
+        scanVariables()
+    ELSE
+        scanOutline()
+    ENDIF
+ENDSUB
+
+' ---------------------------------------------------------------- scans
+SUB fillOutline(entries AS LIST, lines AS LIST)
+    DEFINT i, count
+    LISTBOX.CLEAR "lbOutline"
+    count = entries.COUNT
+    i = 0
+    WHILE i < count
+        LISTBOX.ADD "lbOutline", entries[i]
+        i = i + 1
+    ENDWHILE
+    outlineLines = lines
 ENDSUB
 
 SUB scanOutline()
-    DEFINT total, i, q1, q2, paren
-    DEFSTR line, upper, name, entry
-    DEFLIST names, lines
-    total = CODE.LINECOUNT("edCode")
+    DEFINT total, i, q1, q2, paren, onPos, cPos
+    DEFSTR line, upper, name, entry, eventText
+    DEFLIST entries, lines
+    panelMode = "CODE"
+    total = CODE.LINECOUNT(curEditor())
     i = 0
     WHILE i < total
-        line = CODE.GETLINECONTENT("edCode", i)
+        line = CODE.GETLINECONTENT(curEditor(), i)
         upper = UPPER$(TRIM$(line))
         name = ""
         entry = ""
@@ -141,7 +240,13 @@ SUB scanOutline()
                 q2 = INSTR(q1 + 1, line, "\"")
                 IF q2 > q1 THEN
                     name = MID$(line, q1 + 1, q2 - q1 - 1)
-                    entry = "SUBID:: " + name
+                    onPos = INSTR(upper, " ON ")
+                    eventText = TRIM$(MID$(line, onPos + 4, STRLEN(line) - onPos - 4))
+                    cPos = INSTR(eventText, "'")
+                    IF cPos > 0 THEN
+                        eventText = TRIM$(LEFT$(eventText, cPos))
+                    ENDIF
+                    entry = "SUBID:: " + name + " ON " + eventText
                 ENDIF
             ENDIF
         ELSEIF LEFT$(upper, 4) = "SUB " THEN
@@ -160,42 +265,161 @@ SUB scanOutline()
             entry = "FN:: " + name
         ENDIF
         IF entry <> "" THEN
-            names.ADD(entry)
+            entries.ADD(entry)
             lines.ADD(i)
         ENDIF
         i = i + 1
     ENDWHILE
-    LISTBOX.CLEAR "lbOutline"
-    DEFINT count
-    count = names.COUNT
+    fillOutline(entries, lines)
+ENDSUB
+
+SUB scanGuiElements()
+    DEFINT total, i
+    DEFSTR line, upper, ctype, name, entry
+    DEFLIST entries, lines
+    panelMode = "GUI"
+    total = CODE.LINECOUNT(curEditor())
     i = 0
-    WHILE i < count
-        LISTBOX.ADD "lbOutline", names[i]
+    WHILE i < total
+        line = TRIM$(CODE.GETLINECONTENT(curEditor(), i))
+        upper = UPPER$(line)
+        IF LEFT$(upper, 9) = "WCONTROL " THEN
+            ctype = nthToken(line, 2)
+            name = lastQuoted(line)
+            IF name <> "" THEN
+                entries.ADD("GUI:: " + ctype + " \"" + name + "\"")
+                lines.ADD(i)
+            ENDIF
+        ENDIF
         i = i + 1
     ENDWHILE
-    outlineLines = lines
+    fillOutline(entries, lines)
+ENDSUB
+
+SUB scanVariables()
+    DEFINT total, i, eq
+    DEFSTR line, upper, trimmed, rest, kwd, namesPart, one, entry
+    DEFLIST entries, lines, names
+    panelMode = "VARS"
+    total = CODE.LINECOUNT(curEditor())
+    i = 0
+    WHILE i < total
+        line = CODE.GETLINECONTENT(curEditor(), i)
+        trimmed = TRIM$(line)
+        upper = UPPER$(trimmed)
+        entry = ""
+        IF LEFT$(upper, 3) = "DEF" AND INSTR(upper, " ") > 0 THEN
+            rest = MID$(trimmed, 3, STRLEN(trimmed) - 3)
+            kwd = nthToken(rest, 1)
+            namesPart = TRIM$(MID$(rest, STRLEN(kwd) + 1, STRLEN(rest) - STRLEN(kwd)))
+            names = SPLIT$(namesPart, ",")
+            IF names.COUNT > 0 THEN
+                one = TRIM$(names[0])
+                IF one <> "" THEN
+                    entries.ADD("VAR:: " + one + "  " + typeLabel(UPPER$(kwd)))
+                    lines.ADD(i)
+                ENDIF
+                IF names.COUNT > 1 THEN
+                    one = TRIM$(names[1])
+                    IF one <> "" THEN
+                        entries.ADD("VAR:: " + one + "  " + typeLabel(UPPER$(kwd)))
+                        lines.ADD(i)
+                    ENDIF
+                ENDIF
+                IF names.COUNT > 2 THEN
+                    one = TRIM$(names[2])
+                    IF one <> "" THEN
+                        entries.ADD("VAR:: " + one + "  " + typeLabel(UPPER$(kwd)))
+                        lines.ADD(i)
+                    ENDIF
+                ENDIF
+            ENDIF
+        ELSEIF LEFT$(upper, 6) = "CONST " THEN
+            eq = INSTR(trimmed, "=")
+            IF eq > 6 THEN
+                entries.ADD("VAR:: " + TRIM$(MID$(trimmed, 6, eq - 6)) + "  CONST")
+                lines.ADD(i)
+            ENDIF
+        ENDIF
+        i = i + 1
+    ENDWHILE
+    fillOutline(entries, lines)
+ENDSUB
+
+' ---------------------------------------------------------------- tab sync
+SUB syncCurrentTab()
+    DEFINT i
+    DEFBOOL wasDirty
+    i = curIndex()
+    IF i >= tabDirty.COUNT THEN
+        RETURN
+    ENDIF
+    wasDirty = tabDirty[i]
+    IF loading THEN
+        RETURN
+    ENDIF
+    IF CODE.ISMODIFIED(curEditor()) THEN
+        tabDirty[i] = TRUE
+        IF wasDirty = FALSE THEN
+            refreshTitle()
+            IF panelMode = "CODE" THEN
+                scanOutline()
+            ENDIF
+        ENDIF
+    ENDIF
+ENDSUB
+
+' ---------------------------------------------------------------- buffers
+SUB openBuffer(path AS STRING, title AS STRING)
+    DEFINT i
+    DEFSTR edName, parentName
+    loading = TRUE
+    i = TAB.COUNT("tabs")
+    TAB.ADD "tabs", title
+    parentName = "tabs.tab" + STR$(i)
+    edName = "ed" + STR$(i)
+    WCONTROL wCodeEditor 2 2 750 530 parentName edName
+    CODE.SETLANGUAGE edName, "ABASIC"
+    CODE.SETTHEME edName, "DARK"
+    CODE.SETFONT edName, "Consolas,10"
+    CODE.SETLINENUMBERS edName, TRUE
+    CODE.SETAUTINDENT edName, TRUE
+    CODE.SETFOLDING edName, TRUE
+    IF path <> "" THEN
+        SETTEXT edName, FILE.READ(path)
+        CODE.SETSAVEPOINT edName
+    ENDIF
+    openPaths.ADD(path)
+    tabDirty.ADD(FALSE)
+    loading = FALSE
+    TAB.SELECT "tabs", i
+    panelMode = "CODE"
+    refreshAll()
+ENDSUB
+
+SUB openPath(path AS STRING)
+    DEFINT i, total
+    total = openPaths.COUNT
+    i = 0
+    WHILE i < total
+        IF openPaths[i] = path THEN
+            TAB.SELECT "tabs", i
+            refreshAll()
+            RETURN
+        ENDIF
+        i = i + 1
+    ENDWHILE
+    openBuffer(path, baseName(path))
 ENDSUB
 
 ' ---------------------------------------------------------------- file actions
-SUB loadFile(path AS STRING)
-    loading = TRUE
-    filePath = path
-    SETTEXT "edCode", FILE.READ(path)
-    dirty = FALSE
-    loading = FALSE
-    LISTBOX.CLEAR "lbOutline"
-    scanOutline()
-    refreshTitle()
-    refreshStatus()
-ENDSUB
-
 SUB doOpen()
     DEFSTR path
     path = FILEDIALOG.OPEN("*.bas")
     IF ISNULL(path) THEN
         RETURN
     ENDIF
-    loadFile(path)
+    openPath(path)
 ENDSUB
 
 SUB doSaveAs()
@@ -204,32 +428,34 @@ SUB doSaveAs()
     IF ISNULL(path) THEN
         RETURN
     ENDIF
-    filePath = path
+    openPaths[curIndex()] = path
+    TAB.SETTITLE "tabs", curIndex(), baseName(path)
     doSave()
 ENDSUB
 
 SUB doSave()
-    IF filePath = "" THEN
+    DEFSTR path
+    path = curPath()
+    IF path = "" THEN
         doSaveAs()
         RETURN
     ENDIF
-    FILE.WRITE filePath, GETTEXT("edCode")
-    dirty = FALSE
+    FILE.WRITE path, GETTEXT(curEditor())
+    CODE.SETSAVEPOINT curEditor()
+    tabDirty[curIndex()] = FALSE
     refreshTitle()
     refreshStatus()
-    STATUS.SETPANELTEXT "mainWindow", 1, "Saved " + baseName(filePath)
+    STATUS.SETPANELTEXT "mainWindow", 1, "Saved " + baseName(path)
 ENDSUB
 
 SUB doNew()
-    loading = TRUE
-    CLEARTEXT "edCode"
-    filePath = ""
-    dirty = FALSE
-    loading = FALSE
-    LISTBOX.CLEAR "lbOutline"
-    refreshTitle()
-    refreshStatus()
-    SETFOCUS "edCode"
+    DEFSTR title
+    IF TAB.COUNT("tabs") = 0 THEN
+        title = "untitled.bas"
+    ELSE
+        title = "untitled" + STR$(TAB.COUNT("tabs")) + ".bas"
+    ENDIF
+    openBuffer("", title)
 ENDSUB
 
 FUNCTION pythonCommand() AS STRING
@@ -242,15 +468,57 @@ ENDFUNCTION
 SUB doRun()
     DEFSTR out
     doSave()
-    IF filePath = "" THEN
+    IF curPath() = "" THEN
         RETURN
     ENDIF
-    out = PROCESS.OUTPUT(pythonCommand(), "-m", "abasic", filePath)
+    out = PROCESS.OUTPUT(pythonCommand(), "-m", "abasic", curPath())
     IF out = "" THEN
         STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
     ELSE
         MESSAGEBOX out, "Run output"
     ENDIF
+ENDSUB
+
+' ---------------------------------------------------------------- find / replace
+FUNCTION findCase() AS BOOLEAN
+    RETURN GETCONTROLPROP("chkCase", "CHECKED")
+ENDFUNCTION
+
+FUNCTION findRegex() AS BOOLEAN
+    RETURN GETCONTROLPROP("chkRegex", "CHECKED")
+ENDFUNCTION
+
+SUB findNext()
+    DEFSTR needle
+    needle = GETTEXT("txtFind")
+    IF needle = "" THEN
+        RETURN
+    ENDIF
+    CODE.FIND curEditor(), needle, findCase(), FALSE, findRegex()
+ENDSUB
+
+SUB replaceOne()
+    DEFSTR needle, replacement
+    needle = GETTEXT("txtFind")
+    replacement = GETTEXT("txtReplace")
+    IF needle = "" THEN
+        RETURN
+    ENDIF
+    CODE.REPLACE curEditor(), needle, replacement, findCase(), findRegex()
+    tabDirty[curIndex()] = TRUE
+    refreshTitle()
+ENDSUB
+
+SUB replaceAll()
+    DEFSTR needle, replacement
+    needle = GETTEXT("txtFind")
+    replacement = GETTEXT("txtReplace")
+    IF needle = "" THEN
+        RETURN
+    ENDIF
+    CODE.REPLACEALL curEditor(), needle, replacement, findCase(), findRegex()
+    tabDirty[curIndex()] = TRUE
+    refreshTitle()
 ENDSUB
 
 ' ---------------------------------------------------------------- wiring
@@ -264,19 +532,39 @@ SUBID "btnSave" ON CLICK
     doSave()
 ENDSUB
 SUBID "btnUndo" ON CLICK
-    CODE.UNDO "edCode"
+    CODE.UNDO curEditor()
 ENDSUB
 SUBID "btnCut" ON CLICK
-    CODE.CUT "edCode"
+    CODE.CUT curEditor()
 ENDSUB
 SUBID "btnCopy" ON CLICK
-    CODE.COPY "edCode"
+    CODE.COPY curEditor()
 ENDSUB
 SUBID "btnPaste" ON CLICK
-    CODE.PASTE "edCode"
+    CODE.PASTE curEditor()
+ENDSUB
+SUBID "btnFind" ON CLICK
+    SHOWWIN "findWin"
+    SETFOCUS "txtFind"
+ENDSUB
+SUBID "btnGui" ON CLICK
+    scanGuiElements()
+ENDSUB
+SUBID "btnVars" ON CLICK
+    scanVariables()
 ENDSUB
 SUBID "btnRun" ON CLICK
     doRun()
+ENDSUB
+
+SUBID "btnFindNext" ON CLICK
+    findNext()
+ENDSUB
+SUBID "btnReplaceOne" ON CLICK
+    replaceOne()
+ENDSUB
+SUBID "btnReplaceAll" ON CLICK
+    replaceAll()
 ENDSUB
 
 SUBID "mNew" ON CLICK
@@ -295,19 +583,22 @@ SUBID "mExit" ON CLICK
     APP.EXIT
 ENDSUB
 SUBID "mUndo" ON CLICK
-    CODE.UNDO "edCode"
+    CODE.UNDO curEditor()
 ENDSUB
 SUBID "mCut" ON CLICK
-    CODE.CUT "edCode"
+    CODE.CUT curEditor()
 ENDSUB
 SUBID "mCopy" ON CLICK
-    CODE.COPY "edCode"
+    CODE.COPY curEditor()
 ENDSUB
 SUBID "mPaste" ON CLICK
-    CODE.PASTE "edCode"
+    CODE.PASTE curEditor()
+ENDSUB
+SUBID "mFind" ON CLICK
+    SHOWWIN "findWin"
 ENDSUB
 SUBID "mSelAll" ON CLICK
-    CODE.SELECTALL "edCode"
+    CODE.SELECTALL curEditor()
 ENDSUB
 SUBID "mRun" ON CLICK
     doRun()
@@ -321,22 +612,17 @@ SUBID "hkRun" ON HOTKEY
     doRun()
 ENDSUB
 
-' debounced outline scan: 300 ms after the last keystroke
+' debounced poll: tracks dirty state and rescans the outline while typing
 WCONTROL wTimer 0 0 0 0 0 "tmScan"
 TIMER.SETINTERVAL "tmScan", 300
+TIMER.START "tmScan"
 SUBID "tmScan" ON TICK
-    TIMER.STOP "tmScan"
-    scanOutline()
+    syncCurrentTab()
     refreshStatus()
 ENDSUB
 
-SUBID "edCode" ON CHANGE
-    IF loading THEN
-        RETURN
-    ENDIF
-    markDirty()
-    TIMER.STOP "tmScan"
-    TIMER.START "tmScan"
+SUBID "tabs" ON SELECT
+    refreshAll()
 ENDSUB
 
 SUBID "lbOutline" ON SELECT
@@ -350,22 +636,42 @@ SUBID "lbOutline" ON SELECT
     ENDIF
     IF idx < outlineLines.COUNT THEN
         jumpLine = outlineLines[idx]
-        CODE.SETCURSOR "edCode", jumpLine, 0
-        SETFOCUS "edCode"
+        CODE.SETCURSOR curEditor(), jumpLine, 0
+        SETFOCUS curEditor()
     ENDIF
 ENDSUB
+
+' ---------------------------------------------------------------- menus
+CREATEMENU "mainMenu"
+ADDMENU "mainMenu", "File"
+ADDMENUITEM "mainMenu", "File", "New", "mNew"
+ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
+ADDMENUITEM "mainMenu", "File", "Save", "mSave"
+ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
+ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
+ADDMENU "mainMenu", "Edit"
+ADDMENUITEM "mainMenu", "Edit", "Undo", "mUndo"
+ADDMENUITEM "mainMenu", "Edit", "Cut", "mCut"
+ADDMENUITEM "mainMenu", "Edit", "Copy", "mCopy"
+ADDMENUITEM "mainMenu", "Edit", "Paste", "mPaste"
+ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
+ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
+ADDMENU "mainMenu", "Execute"
+ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
+ADDMENU "mainMenu", "Help"
+ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
+SETMENU "mainWindow", "mainMenu"
 
 ' ---------------------------------------------------------------- start
 IF KWARGS.COUNT > 0 THEN
     IF FILE.EXISTS(KWARGS.GET(0)) THEN
-        loadFile(KWARGS.GET(0))
+        openPath(KWARGS.GET(0))
     ELSE
+        openBuffer("", "untitled.bas")
         MESSAGEBOX "File not found: " + KWARGS.GET(0), "ABasic"
     ENDIF
 ELSE
-    refreshTitle()
-    refreshStatus()
-    scanOutline()
+    openBuffer("", "untitled.bas")
 ENDIF
 
 WAIT

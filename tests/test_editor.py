@@ -52,7 +52,9 @@ ENDFUNCTION
 
 
 def build_editor(tmp_path, monkeypatch, sample_path):
+    from abasic import main as main_mod
     monkeypatch.chdir(tmp_path)
+    main_mod._script_dir = os.path.dirname(EDITOR_PATH)
     program = parse(open(EDITOR_PATH, "r", encoding="utf-8").read())
     interp = Interpreter(program, script_path=EDITOR_PATH,
                          program_args=["editor.bas", str(sample_path)])
@@ -86,9 +88,10 @@ def test_editor_loads_file_and_builds_outline(tmp_path, monkeypatch):
     assert manager.windows["mainWindow"].title == "ABasic:demo.bas"
     assert manager.windows["mainWindow"].statusbar.widget.GetStatusText(0) \
         == "Location: " + str(sample)
-    assert manager.windows["mainWindow"].statusbar.widget.GetStatusText(1) \
-        == "Lines: " + str(SAMPLE.count("\n") + 1)
-    assert outline_entries(manager) == ["SUB:: greet", "SUBID:: btnGo",
+    assert "Lines: " + str(SAMPLE.count("\n") + 1) \
+        in manager.windows["mainWindow"].statusbar.widget.GetStatusText(1)
+    assert outline_entries(manager) == ["SUB:: greet",
+                                        "SUBID:: btnGo ON CLICK",
                                         "FN:: twice"]
 
 
@@ -102,7 +105,7 @@ def test_editor_outline_click_jumps_to_line(tmp_path, monkeypatch):
     manager.fire("lbOutline", "SELECT")
     manager.process_events(0.1)
     from abasic.gui import codeeditor
-    line = codeeditor.function(manager, "GETLINE", ["edCode"], None)
+    line = codeeditor.function(manager, "GETLINE", ["ed0"], None)
     assert line == 5  # the "SUB greet(...)" line, zero-based
 
 
@@ -112,15 +115,14 @@ def test_editor_edit_marks_dirty_and_rescans(tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch, sample)
     manager = interp.gui
     from abasic.gui import codeeditor
-    editor = manager.controls["edCode"]
+    editor = manager.controls["ed0"]
     interp.global_scope.vars["loading"] = False
     codeeditor.set_text(manager, editor,
                         editor.widget.GetText() + "\nSUB extraHelper()\n")
-    manager.fire("edCode", "CHANGE")
-    manager.process_events(0.05)
-    assert interp.global_scope.vars["dirty"] is True
+    assert manager.windows["mainWindow"].title == "ABasic:demo.bas"
+    manager.process_events(0.8)  # poll tick marks dirty and rescans
+    assert interp.global_scope.vars["tabDirty"].items[0] is True
     assert manager.windows["mainWindow"].title == "ABasic:demo.bas *"
-    manager.process_events(0.6)  # debounce tick rescans the outline
     assert "SUB:: extraHelper" in outline_entries(manager)
 
 
@@ -130,13 +132,12 @@ def test_editor_save_writes_file(tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch, sample)
     manager = interp.gui
     from abasic.gui import codeeditor
-    editor = manager.controls["edCode"]
+    editor = manager.controls["ed0"]
     interp.global_scope.vars["loading"] = False
     codeeditor.set_text(manager, editor,
                         editor.widget.GetText() + "\n' saved by test")
-    manager.fire("edCode", "CHANGE")
     manager.fire("btnSave", "CLICK")
     manager.process_events(0.1)
     assert "' saved by test" in sample.read_text()
-    assert interp.global_scope.vars["dirty"] is False
+    assert interp.global_scope.vars["tabDirty"].items[0] is False
     assert manager.windows["mainWindow"].title == "ABasic:demo.bas"

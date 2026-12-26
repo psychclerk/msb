@@ -18,6 +18,7 @@ from . import ast_nodes as ast
 from .builtins import BUILTIN_CONSTANTS, call_builtin
 from .errors import (AbasicError, CompileError, ExitProgram,
                      RuntimeAbasicError)
+from .gui.backend import _NOT_HANDLED
 from .lexer import tokenize
 from .parser import Parser
 from .stdlib import ArgsModule, create_modules
@@ -737,7 +738,7 @@ class Interpreter:
         if name == "KEYDOWN":
             return gui.keyboard_down(values[0] if values else "")
         result = gui.control_function(name, values, line)
-        if result is not False:
+        if result is not _NOT_HANDLED:
             return result
         raise CompileError(f"unknown function '{name}'", line)
 
@@ -1050,7 +1051,7 @@ class Interpreter:
                         upper, node.name,
                         [self.eval_arg(a, scope) for a in node.args],
                         node.line)
-                    if result is not False:
+                    if result is not _NOT_HANDLED:
                         return result
                     raise CompileError(
                         f"unknown function '{upper}.{node.name}'", node.line)

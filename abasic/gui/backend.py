@@ -27,6 +27,7 @@ from ..values import AbasicDict, AbasicList
 
 _manager = None
 _wx_app = None
+_NOT_HANDLED = object()   # sentinel: control/module function not recognised
 
 
 def enable_dpi_awareness() -> None:
@@ -1194,7 +1195,7 @@ class GuiManager:
                 raise RuntimeAbasicError("ArgumentException",
                                          f"{func}: missing window name", line)
             return self.window_function(func, args, line)
-        return False
+        return _NOT_HANDLED
 
     def _arg_name(self, args, line, what):
         if not args:
@@ -1711,6 +1712,17 @@ class GuiManager:
             if child.dock_side or child.anchor:
                 self._apply_anchor(child)
             elif child.place_mode == "sizer" or (child.w == 0 and child.h == 0):
+                if child.ctype == "wTab":
+                    # notebook page: sized by the tab control itself;
+                    # its children follow the window's resize ratios
+                    for grand in list(self.controls.values()):
+                        if grand.parent_name != child.name:
+                            continue
+                        if grand.dock_side or grand.anchor:
+                            self._apply_anchor(grand)
+                        elif grand.place_mode != "sizer" and \
+                                not (grand.w == 0 and grand.h == 0):
+                            self._scale_control(grand, cw, ch)
                 continue  # sizer-managed (toolbar buttons): the parent
                 # widget's sizer reflows them; SetSize(0, 0) would make
                 # them vanish on wxMSW
@@ -2415,7 +2427,7 @@ class GuiManager:
     def module_function(self, module, func, args, line=None):
         handler = self._MODULE_FUNCTIONS.get((module, func))
         if handler is None:
-            return False
+            return _NOT_HANDLED
         return handler(self, args, line)
 
     # -- ListView ------------------------------------------------------------
@@ -2690,6 +2702,16 @@ class GuiManager:
         control = self._tab_control(args, line, "TAB.COUNT")
         return control.widget.GetPageCount()
 
+    def _tab_settitle(self, args, line):
+        control = self._tab_control(args, line, "TAB.SETTITLE")
+        if len(args) < 3:
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                "TAB.SETTITLE needs control, index and title", line)
+        index = int(args[1])
+        if 0 <= index < control.widget.GetPageCount():
+            control.widget.SetPageText(index, str(args[2]))
+
     def _tab_getselected(self, args, line):
         control = self._tab_control(args, line, "TAB.GETSELECTED")
         return control.widget.GetSelection() \
@@ -2908,6 +2930,7 @@ class GuiManager:
         ("TAB", "ADD"): _tab_add,
         ("TAB", "SELECT"): _tab_select,
         ("TAB", "DELETE"): _tab_delete,
+        ("TAB", "SETTITLE"): _tab_settitle,
         ("STATUS", "SETTEXT"): _status_settext,
         ("STATUS", "ADDPANEL"): _status_addpanel,
         ("STATUS", "SETPANELTEXT"): _status_setpaneltext,

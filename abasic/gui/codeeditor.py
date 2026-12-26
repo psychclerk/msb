@@ -216,6 +216,7 @@ def set_text(manager, control, text):
     control.extra["suppress"] = control.extra.get("suppress", 0) + 1
     try:
         control.widget.SetText(text)
+        control.extra["modified"] = True
         highlight(manager, control)
     finally:
         control.extra["suppress"] = max(
@@ -518,6 +519,9 @@ def command(manager, cmd, args, line=None):
         _replace_first(manager, control, rest)
     elif cmd == "REPLACEALL" and len(rest) >= 2:
         _replace_all(manager, control, rest)
+    elif cmd == "SETSAVEPOINT":
+        control.extra["modified"] = False
+        editor.SetSavePoint()
     elif cmd == "FOLD" and rest:
         editor.FoldLine(editor.LineFromPosition(editor.GetCurrentPos()),
                         wx.stc.STC_FOLDACTION_CONTRACT)

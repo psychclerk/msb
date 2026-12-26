@@ -1096,7 +1096,7 @@ Build modes:
 | `examples/hello.bas` | Console tour of the core language |
 | `examples/calculator.bas` | A working GUI calculator (buttons, keyboard, confirm-on-close) |
 | `examples/data.bas` | JSON, CSV, SQLite transactions, parameterized queries, HTTP |
-| `examples/editor.bas` | A code editor IDE written in ABasic: menus, toolbar, SUB.FN.ID panel, output pane |
+| `examples/editor.bas` | A code editor IDE written in ABasic: multi-tab editing, menus, icon toolbar, Find/Replace dialog, SUB.FN.ID / GUI / VARS navigation panel |
 | `tests/` | 185 automated checks covering the language, stdlib, compiler, GUI and the editor |
 
 Try the calculator — it is a real application built with ABasic:
@@ -1105,9 +1105,11 @@ Try the calculator — it is a real application built with ABasic:
 python -m abasic examples/calculator.bas
 ```
 
-Or the editor — the ABasic IDE, written in ABasic itself (open, edit,
-save and run `.bas` files; the left panel lists every SUB, FUNCTION and
-SUBID and jumps to them):
+Or the editor — the ABasic IDE, written in ABasic itself: multiple
+open files in tabs, a toolbar with icons, a built-in Find/Replace
+dialog, and a navigation panel that lists every SUB, FUNCTION and
+SUBID (with its event) — plus the GUI elements and the variables of
+the current file — and jumps to the one you click:
 
 ```
 python -m abasic examples/editor.bas examples/hello.bas
