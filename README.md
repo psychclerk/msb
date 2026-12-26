@@ -935,7 +935,14 @@ pages; otherwise the control falls back to a lightweight HTML view.
 ```basic
 SETDOCK "panelSide", "RIGHT"     ' NONE, TOP, BOTTOM, LEFT, RIGHT, FILL
 SETANCHOR "btnSave", "RIGHT", "BOTTOM"   ' keeps its distance on resize
+SETANCHOR "edCode", "LEFT", "RIGHT", "TOP", "BOTTOM"   ' stretches both ways
+```
 
+Anchoring a control to opposite edges stretches it: `LEFT+RIGHT` resizes
+the width with the window, `TOP+BOTTOM` the height. Anchored children of
+a container follow the container when it is anchored and resized.
+
+```basic
 LAYOUT.SET "panelSide", "VERTICAL"   ' or HORIZONTAL, GRID
 LAYOUT.SPACING "panelSide", 6
 ' controls created with the panel as parent are packed automatically

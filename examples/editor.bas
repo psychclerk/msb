@@ -12,7 +12,7 @@
 '   - status bar: Location and Lines
 
 WIN "mainWindow" 1000 680 "ABasic:untitled.bas"
-SETWINRESIZABLE "mainWindow", FALSE
+SETWINRESIZABLE "mainWindow", TRUE
 
 ' ---------------------------------------------------------------- program state
 DEFSTR filePath
@@ -76,6 +76,17 @@ WCONTROL wStatic 228 550 100 18 0 "lblOutput"
 SETTEXT "lblOutput", "Output"
 WCONTROL wEditarea 228 570 760 92 0 "edOutput"
 SETCONTROLPROP "edOutput", "READONLY", TRUE
+
+' ---------------------------------------------------------------- resizing
+' Stretch the layout with the window: the toolbar and output pane span
+' the width, the outline panel and code editor span the height, and the
+' code editor grows in both directions.
+SETANCHOR "tbMain", "LEFT", "RIGHT"
+SETANCHOR "boxOutline", "TOP", "BOTTOM"
+SETANCHOR "lbOutline", "TOP", "BOTTOM"
+SETANCHOR "edCode", "LEFT", "RIGHT", "TOP", "BOTTOM"
+SETANCHOR "lblOutput", "BOTTOM"
+SETANCHOR "edOutput", "LEFT", "RIGHT", "BOTTOM"
 
 ' ---------------------------------------------------------------- status bar
 STATUS.SETTEXT "mainWindow", "Location: untitled.bas"

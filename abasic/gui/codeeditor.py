@@ -115,6 +115,8 @@ class _ControlShim:
         self.gutter = None
         self.x = self.y = self.w = self.h = 0
         self.anchor = ()
+        self.anchor_base = None
+        self.anchor_margins = None
         self.extra = {}
 
 

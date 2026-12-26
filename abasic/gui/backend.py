@@ -135,6 +135,8 @@ class Control:
         self.visible = True
         self.enabled = True
         self.anchor = ()
+        self.anchor_base = None      # parent client size when anchored
+        self.anchor_margins = None   # left, right, top, bottom in device px
         self.var = None          # compatibility with older backends
         self.extra = {}          # per-type state
         self.place_mode = "place"
@@ -309,6 +311,8 @@ class GuiManager:
             if [width, height] != previous[:2]:
                 window.extra_geometry = [width, height, position.x,
                                          position.y]
+                window.width = int(round(width / self.scale))
+                window.height = int(round(height / self.scale))
                 self.fire(name, "RESIZE", x=width, y=height)
                 self._apply_window_anchors(window)
             elif [position.x, position.y] != previous[2:]:
@@ -1227,6 +1231,9 @@ class GuiManager:
         if control.widget is not None:
             control.widget.SetSize(
                 wx.Size(self.S(control.w), self.S(control.h)))
+            if control.anchor:
+                control.anchor_base = None
+                self._apply_anchor(control)
 
     def _fn_getcontrolwidth(self, args, line):
         return self.require_control(
@@ -1456,9 +1463,7 @@ class GuiManager:
     def _cmd_setanchor(self, args, line):
         control = self.require_control(str(args[0]), line)
         control.anchor = tuple(str(a).upper() for a in args[1:])
-        window = self.windows.get(control.window_name)
-        if window is not None:
-            self._apply_window_anchors(window)
+        self._apply_anchor(control)
 
     def _apply_window_anchors(self, window):
         for control in self.controls.values():
@@ -1468,25 +1473,41 @@ class GuiManager:
     def _apply_anchor(self, control):
         if not control.anchor or control.widget is None:
             return
-        window = self.windows.get(control.window_name)
-        if window is None:
-            return
+        if control.anchor_base is None:
+            base_w, base_h = control.widget.GetParent().GetClientSize()
+            control.anchor_base = (base_w, base_h)
+            control.anchor_margins = (
+                self.S(control.x),
+                base_w - self.S(control.x + control.w),
+                self.S(control.y),
+                base_h - self.S(control.y + control.h),
+            )
+        parent_w, parent_h = control.widget.GetParent().GetClientSize()
+        base_w, base_h = control.anchor_base
+        ml, mr, mt, mb = control.anchor_margins
+        stretch_w = "LEFT" in control.anchor and "RIGHT" in control.anchor
+        stretch_h = "TOP" in control.anchor and "BOTTOM" in control.anchor
         w, h = control.w, control.h
-        if "RIGHT" in control.anchor:
-            x = window.width - w - self._anchor_margin(control, "right")
+        if stretch_w:
+            x = int(round(ml / self.scale))
+            w = int(round((parent_w - ml - mr) / self.scale))
+        elif "RIGHT" in control.anchor:
+            x = int(round((parent_w - mr) / self.scale)) - w
         else:
             x = control.x
-        if "BOTTOM" in control.anchor:
-            y = window.height - h - self._anchor_margin(control, "bottom")
+        if stretch_h:
+            y = int(round(mt / self.scale))
+            h = int(round((parent_h - mt - mb) / self.scale))
+        elif "BOTTOM" in control.anchor:
+            y = int(round((parent_h - mb) / self.scale)) - h
         else:
             y = control.y
-        control.x, control.y = x, y
+        control.x, control.y, control.w, control.h = x, y, w, h
         import wx
-        control.widget.SetPosition(wx.Point(self.S(x), self.S(y)))
-
-    @staticmethod
-    def _anchor_margin(control, side):
-        return 0
+        control.widget.SetSize(self.S(x), self.S(y), self.S(w), self.S(h))
+        for child in self.controls.values():
+            if child.parent_name == control.name and child.anchor:
+                self._apply_anchor(child)
 
     # -- Listbox / Combobox helpers ------------------------------------------
 
