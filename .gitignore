@@ -6,3 +6,4 @@ build/
 *.egg-info/
 abasic_config.json
 *.db
+errors.log

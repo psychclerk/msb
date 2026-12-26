@@ -1478,6 +1478,20 @@ class GuiManager:
         if window is not None:
             self._apply_window_layout(window)
 
+    def _usable_client(self, window):
+        """Client rectangle the program's controls may occupy.
+
+        wx.Frame.GetClientSize excludes the menu bar and status bar on
+        every supported platform. The overlap problem is therefore not
+        the client size itself but controls that were created and sized
+        before a status bar existed: creating the status bar shrinks the
+        client while the controls keep their old extent, so their bottom
+        edge lands over the status bar. _statusbar relayouts the window
+        when that happens; this helper is the single source of truth for
+        the area docks, anchors and auto-resize may fill.
+        """
+        return window.widget.GetClientSize()
+
     def _apply_window_layout(self, window):
         """Allocate docked controls around the window's client rectangle.
 
@@ -1487,8 +1501,7 @@ class GuiManager:
         its height), and FILL takes whatever remains. Runs on every
         window resize and once before the event loop starts.
         """
-        frame = window.widget
-        rx, ry, rw, rh = 0, 0, *frame.GetClientSize()
+        rx, ry, rw, rh = 0, 0, *self._usable_client(window)
         for control in list(self.controls.values()):
             if control.window_name != window.name or \
                     not control.dock_side or control.widget is None:
@@ -1552,8 +1565,7 @@ class GuiManager:
         """
         if window.autoresize != "PROPORTIONAL":
             return
-        frame = window.widget
-        cw, ch = frame.GetClientSize()
+        cw, ch = self._usable_client(window)
         if window.autoresize_base is None:
             window.autoresize_base = (cw, ch)
             return
@@ -1610,8 +1622,9 @@ class GuiManager:
         geometry the program gave both controls at creation, so the
         result does not depend on whether docks or the statusbar have
         already resized the parent when SETANCHOR runs. For a control
-        parented to the window itself the live client size is used (the
-        window chrome is final by the time anchors are applied).
+        parented to the window itself the live usable client size is
+        used (the window chrome is final by the time anchors are
+        applied).
         """
         parent_w, parent_h = control.widget.GetParent().GetClientSize()
         parent_control = self.controls.get(control.parent_name)
@@ -1623,6 +1636,9 @@ class GuiManager:
                 parent_h = self.S(parent_created[3])
             x, y, w, h = created
         else:
+            window = self.windows.get(control.window_name)
+            if window is not None:
+                parent_w, parent_h = self._usable_client(window)
             x, y, w, h = control.x, control.y, control.w, control.h
         control.anchor_base = (parent_w, parent_h)
         control.anchor_margins = (
@@ -1637,7 +1653,14 @@ class GuiManager:
             return
         if control.anchor_base is None:
             self._record_anchor_margins(control)
-        parent_w, parent_h = control.widget.GetParent().GetClientSize()
+        parent_control = self.controls.get(control.parent_name)
+        if parent_control is not None:
+            parent_w, parent_h = control.widget.GetParent().GetClientSize()
+        else:
+            window = self.windows.get(control.window_name)
+            if window is None:
+                return
+            parent_w, parent_h = self._usable_client(window)
         base_w, base_h = control.anchor_base
         ml, mr, mt, mb = control.anchor_margins
         stretch_w = "LEFT" in control.anchor and "RIGHT" in control.anchor
@@ -2521,6 +2544,7 @@ class GuiManager:
                                      f"{what}: missing window name", line)
         window = self.require_window(str(args[0]), line)
         if window.statusbar is None:
+            before_w, before_h = window.widget.GetClientSize()
             statusbar = window.widget.CreateStatusBar(1)
             name = f"{window.name}.statusbar"
             control = Control(name, "wStatusbar", statusbar,
@@ -2528,6 +2552,27 @@ class GuiManager:
             control.extra = {"fields": 1}
             window.statusbar = control
             self.controls[name] = control
+            after_w, after_h = window.widget.GetClientSize()
+            if after_h < before_h:
+                # The status bar shrank the client area; controls sized
+                # before it existed would now end over it. Compress
+                # plain controls proportionally and relayout docks and
+                # anchors into the smaller area.
+                if window.autoresize == "PROPORTIONAL" and before_h > 0:
+                    fy = after_h / before_h
+                    for control in list(self.controls.values()):
+                        if control.window_name != window.name:
+                            continue
+                        if control.parent_name in self.controls:
+                            continue
+                        if control.dock_side or control.anchor or \
+                                control.ctype in ("wToolbar", "wStatusbar",
+                                                  "wTimer", "wMenuItem"):
+                            continue
+                        self._scale_control(control, 1.0, fy)
+                self._apply_window_layout(window)
+                self._apply_window_anchors(window)
+                window.autoresize_base = None
         return window.statusbar
 
     def _status_settext(self, args, line):

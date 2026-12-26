@@ -1620,6 +1620,30 @@ SETWINMINSIZE "w", 500, 400
                                          interp.gui.S(400))
 
 
+def test_gui_statusbar_creation_relies_out_controls(tmp_path, monkeypatch):
+    interp = build('''
+WIN "w" 400 300 "T"
+WCONTROL wPanel 0 0 400 300 0 "p"
+STATUS.SETTEXT "w", "Ready"
+''', tmp_path, monkeypatch)
+    manager = interp.gui
+    window = manager.windows["w"]
+    frame = window.widget
+    client_w, client_h = frame.GetClientSize()
+    width, height = manager._usable_client(window)
+    assert (width, height) == (client_w, client_h)
+    panel = manager.controls["p"]
+    assert panel.h == client_h
+    docked = build('''
+WIN "w" 400 300 "T"
+WCONTROL wPanel 0 0 400 300 0 "p"
+SETDOCK "p", "FILL"
+STATUS.SETTEXT "w", "Ready"
+''', tmp_path, monkeypatch)
+    docked_panel = docked.gui.controls["p"]
+    assert docked_panel.h <= docked.gui.windows["w"].widget.GetClientSize().y
+
+
 def test_gui_autoresize_proportional(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"

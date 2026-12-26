@@ -591,10 +591,6 @@ report on the CLI instead of a Python traceback:
 ```
 error[E2010]: DivisionByZeroException: division by zero
   --> hello.bas:12
-   |
-12 |     PRINT total / count
-   |                  ^^^^^
-   |
 help: check the divisor before dividing or using MOD
 
 call stack:

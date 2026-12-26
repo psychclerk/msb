@@ -4,21 +4,16 @@ Every failure — syntax, semantic, runtime, GUI, and even unexpected
 Python errors inside the implementation — is reported the same way:
 
     error[E2020]: TypeException: expected INTEGER, got STRING
-      --> program.bas:12:3
-       |
-    12 |     DEFINT x = "hello"
-       |     ^^^^^^^^^^^^^^^^^
-       |
+      --> program.bas:12
     help: declare the variable with the right type, or convert the value
 
     call stack:
       in FUNCTION apply (line 27)
       in handler CLICK of 'btnSave'
 
-Colors follow Rust conventions: bold red header, blue `-->` and `>`
-markers, dimmed line numbers, red caret. Colors turn off automatically
-when the output is piped or `NO_COLOR` is set. Reports are also appended
-to `errors.log` next to the program.
+Colors follow Rust conventions: bold red header, blue `-->` marker.
+Colors turn off automatically when the output is piped or `NO_COLOR` is
+set. Reports are also appended to `errors.log` next to the program.
 """
 
 from __future__ import annotations
@@ -113,35 +108,9 @@ def render(code, title, source, filename, line=None, col=None,
     r = c["reset"]
     out = [f"{c['header']}error[{code}]{r}{c['header']}: {title}{r}"]
 
-    if line is not None and source:
-        lines = source.split("\n")
-        if 1 <= line <= len(lines):
-            width = max(2, len(str(len(lines))))
-            gutter = " " * (width + 2)
-            location = f"{filename}:{line}" + (f":{col}" if col else "")
-            out.append(f"{c['marker']}  -->{r} {location}")
-            out.append(gutter + c["marker"] + "|" + r)
-            if line > 1:
-                out.append(f"{c['dim']}{line - 1:>{width}}{r} "
-                           f"{c['marker']}|{r} {lines[line - 2]}")
-            text_line = lines[line - 1]
-            out.append(f"{c['dim']}{line:>{width}}{r} "
-                       f"{c['marker']}{r}{c['header']}>{r} "
-                       f"{text_line}")
-            if line < len(lines):
-                out.append(f"{c['dim']}{line + 1:>{width}}{r} "
-                           f"{c['marker']}|{r} {lines[line]}")
-            if col is None and text_line.strip():
-                col = len(text_line) - len(text_line.lstrip()) + 1
-            if col:
-                span = span if span and span > 0 else 1
-                col4 = len(text_line[:col - 1].expandtabs(4)) + 1
-                text_width = len(text_line.expandtabs(4))
-                span = max(1, min(span, text_width - col4 + 1))
-                out.append(gutter + c["marker"] + "|" + " "
-                           + " " * (col4 - 1)
-                           + c["caret"] + "^" * span + r)
-            out.append(gutter + c["marker"] + "|" + r)
+    if line is not None:
+        location = f"{filename}:{line}" + (f":{col}" if col else "")
+        out.append(f"{c['marker']}  -->{r} {location}")
 
     if code in HINTS:
         out.append(f"{c['help']}help:{r} {HINTS[code]}")

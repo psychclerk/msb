@@ -53,9 +53,9 @@ def test_report_layout_without_colors():
     lines = text.splitlines()
     assert lines[0] == "error[E2010]: DivisionByZeroException: division by zero"
     assert lines[1] == "  --> prog.bas:2"
-    assert any("1 |" in line and "DEFINT" in line for line in lines)
-    assert any(">" in line and "x = 1 / 0" in line for line in lines)
-    assert any("^" in line for line in lines)
+    assert not any("|" in line for line in lines)
+    assert not any("^" in line for line in lines)
+    assert not any("x = 1 / 0" in line for line in lines)
     assert any(line.startswith("help:") for line in lines)
 
 
@@ -100,13 +100,13 @@ result = outer()
     assert "in FUNCTION outer" in text
 
 
-def test_runtime_error_line_and_caret():
+def test_runtime_error_line_pointer():
     code = "DEFINT a\nDEFLIST items\nPRINT items[9]\n"
     with pytest.raises(RuntimeAbasicError) as excinfo:
         run(code)
     text = report_module.report_for(excinfo.value, code, "p.bas")
     assert "--> p.bas:3" in text
-    assert "items[9]" in text
+    assert "items[9]" not in text
 
 
 def_parse_case = None
@@ -159,7 +159,8 @@ def test_parse_error_report_has_column(tmp_path, capsys):
     assert rc == 1
     assert "E1100" in captured.err
     assert ":2:" in captured.err  # line:column location
-    assert "^" in captured.err
+    assert "^" not in captured.err
+    assert "-->" in captured.err
 
 
 def test_uncaught_runtime_error_exit_code(tmp_path):
