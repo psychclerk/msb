@@ -1,0 +1,1087 @@
+"""Tree-walking interpreter for ABasic.
+
+Execution model:
+- Declarations are hoisted (functions, subs, event handlers).
+- Top-level statements run top to bottom.
+- Scopes: function/sub bodies get a local scope; event handlers run in a
+  child scope of the globals.
+- Static typing is enforced on assignment, parameter binding and RETURN.
+- Control flow (BREAK-like exits, continue, return) uses private signals.
+"""
+
+from __future__ import annotations
+
+import sys
+
+from . import ast_nodes as ast
+from .builtins import BUILTIN_CONSTANTS, call_builtin
+from .errors import (CompileError, ExitProgram, RuntimeAbasicError)
+from .lexer import tokenize
+from .parser import Parser
+from .stdlib import ArgsModule, create_modules
+from .values import (AbasicDatabase, AbasicDict, AbasicFile, AbasicList, AbasicObject,
+                     abasic_repr, default_value, type_check, typeof)
+
+GUI_MENU_COMMANDS = {
+    "CREATEMENU", "ADDMENU", "ADDMENUITEM", "ADDMENUCHECK",
+    "ADDMENUSEPARATOR", "SETMENU",
+}
+
+GUI_WINDOW_COMMANDS = {
+    "SETWINCAPTION", "SETWINSIZE", "SETWINPOSITION", "SHOWWIN", "HIDEWIN",
+    "MAXIMIZEWIN", "MINIMIZEWIN", "RESTOREWIN", "CENTERWIN", "CLOSEWIN",
+    "SETWINRESIZABLE", "SETWINONTOP", "SETWINICON",
+}
+
+GUI_CONTROL_COMMANDS = {
+    "SETTEXT", "CLEARTEXT", "APPENDTEXT", "SHOWCONTROL", "HIDECONTROL",
+    "ENABLECONTROL", "DISABLECONTROL", "SETCONTROLXY", "SETCONTROLSIZE",
+    "SETFOCUS", "DESTROYCONTROL", "SETCONTROLPROP", "SETDOCK", "SETANCHOR",
+    "HOTKEY",
+}
+
+GUI_MODULE_PREFIXES = {
+    "CODE", "LISTVIEW", "TREE", "TAB", "STATUS", "TOOLBAR", "TIMER",
+    "THEME", "LAYOUT", "MOUSE", "LISTBOX", "COMBO", "CANVAS", "MENU",
+}
+
+GUI_FUNCTIONS = {
+    "GETTEXT", "GETCONTROLVISIBLE", "GETCONTROLENABLED",
+    "GETCONTROLWIDTH", "GETCONTROLHEIGHT", "GETCONTROLPROP",
+    "GETWINWIDTH", "GETWINHEIGHT", "GETWINCAPTION", "GETWINVISIBLE",
+    "CONFIRM", "INPUTBOX", "KEYDOWN",
+}
+
+GUI_DIALOG_MODULES = {"FILEDIALOG", "COLORDIALOG", "FONTDIALOG"}
+
+DRAWING_COMMANDS = {"PSET", "LINE", "RECT", "CIRCLE", "ELLIPSE", "FILLCOLOR",
+                    "LOADIMAGE", "SHOWIMAGE", "SAVEBITMAP"}
+
+APP_PROPERTIES = {"TITLE", "VERSION", "SETICON", "EXIT"}
+
+
+class BreakSignal(Exception):
+    def __init__(self, loop: str):
+        super().__init__(loop)
+        self.loop = loop
+
+
+class ContinueSignal(Exception):
+    def __init__(self, loop: str):
+        super().__init__(loop)
+        self.loop = loop
+
+
+class ReturnSignal(Exception):
+    def __init__(self, value):
+        super().__init__()
+        self.value = value
+
+
+class Scope:
+    __slots__ = ("vars", "types", "parent")
+
+    def __init__(self, parent=None):
+        self.vars: dict[str, object] = {}
+        self.types: dict[str, str] = {}
+        self.parent = parent
+
+    def lookup_type(self, name):
+        scope = self
+        while scope is not None:
+            if name in scope.types:
+                return scope.types[name]
+            scope = scope.parent
+        return None
+
+    def declared(self, name):
+        scope = self
+        while scope is not None:
+            if name in scope.types:
+                return scope
+            scope = scope.parent
+        return None
+
+
+class EventObject(AbasicObject):
+    def __init__(self, interp):
+        self.interp = interp
+
+    def abasic_type(self):
+        return "EVENT"
+
+    def member(self, name, line=None):
+        event = self.interp.current_event
+        if event is None:
+            return None
+        return event.get(name.upper())
+
+
+class MouseObject(AbasicObject):
+    def __init__(self, manager):
+        self.manager = manager
+
+    def abasic_type(self):
+        return "MOUSE"
+
+    def member(self, name, line=None):
+        if name == "X":
+            return self.manager.mouse_x()
+        if name == "Y":
+            return self.manager.mouse_y()
+        if name == "LEFT":
+            return self.manager.mouse_left()
+        if name == "RIGHT":
+            return self.manager.mouse_right()
+        return super().member(name, line)
+
+
+class Interpreter:
+    def __init__(self, program: ast.Program, script_path: str | None = None,
+                 out=None, program_args: list[str] | None = None):
+        self.program = program
+        self.script_path = script_path
+        self.out = out if out is not None else sys.stdout
+        self.globals: dict[str, object] = {}
+        self.global_scope = Scope()
+        self.constants: set[str] = set()
+        self.functions: dict[str, ast.FunctionDecl] = {}
+        self.subs: dict[str, ast.SubDecl] = {}
+        self.event_decls: dict[tuple[str, str], ast.EventDecl] = {}
+        self.app_decls: dict[str, list[ast.AppEventDecl]] = {}
+        self.modules = create_modules()
+        self.args_module = self.modules["ARGS"]
+        self.args_module.program_args = program_args or []
+        self.kwargs_module = self.modules["KWARGS"]
+        self.kwargs_module.program_args = (program_args or [])[1:] \
+            if program_args else []
+        self.gui = None
+        self.current_event: dict | None = None
+        self.app_title: str | None = None
+        self.app_icon: str | None = None
+        self.app_version = "0.4.0"
+
+    # ------------------------------------------------------------------ setup
+
+    def hoist(self, body):
+        for stmt in body:
+            if isinstance(stmt, ast.FunctionDecl):
+                if stmt.name in self.functions or stmt.name in self.subs:
+                    raise CompileError(f"'{stmt.name}' is defined twice",
+                                       stmt.line)
+                self.functions[stmt.name] = stmt
+            elif isinstance(stmt, ast.SubDecl):
+                if stmt.name in self.functions or stmt.name in self.subs:
+                    raise CompileError(f"'{stmt.name}' is defined twice",
+                                       stmt.line)
+                self.subs[stmt.name] = stmt
+            elif isinstance(stmt, ast.EventDecl):
+                self.event_decls[(stmt.target, stmt.event)] = stmt
+            elif isinstance(stmt, ast.AppEventDecl):
+                self.app_decls.setdefault(stmt.event, []).append(stmt)
+
+    def run(self):
+        self.hoist(self.program.body)
+        try:
+            self.exec_block(self.program.body, self.global_scope)
+        except ReturnSignal:
+            raise CompileError("RETURN outside a FUNCTION or SUB") from None
+        except (BreakSignal, ContinueSignal):
+            raise CompileError("loop control outside a loop") from None
+        except ExitProgram:
+            if self.gui is not None:
+                self.gui.shutdown()
+            return
+        if self.gui is not None:
+            self.gui.shutdown()
+
+    def ensure_gui(self, line=None):
+        if self.gui is None:
+            from .gui.backend import GuiManager, set_gui_manager
+            self.gui = GuiManager(self)
+            set_gui_manager(self.gui)
+        return self.gui
+
+    # ------------------------------------------------------------- statements
+
+    def exec_block(self, body, scope: Scope):
+        for stmt in body:
+            self.exec_stmt(stmt, scope)
+
+    def exec_stmt(self, stmt, scope: Scope):
+        method = getattr(self, f"exec_{type(stmt).__name__}")
+        method(stmt, scope)
+
+    def exec_VarDecl(self, stmt, scope):
+        for name in stmt.names:
+            if scope.declared(name) is not None or name in self.constants:
+                raise CompileError(f"variable '{name}' is already declared",
+                                   stmt.line)
+            scope.vars[name] = default_value(stmt.vtype)
+            scope.types[name] = stmt.vtype
+
+    def exec_ConstDecl(self, stmt, scope):
+        if stmt.name in scope.vars or stmt.name in self.constants:
+            raise CompileError(f"constant '{stmt.name}' is already declared",
+                               stmt.line)
+        self.constants.add(stmt.name)
+        self.globals[stmt.name] = self.eval(stmt.value, scope)
+
+    def exec_Assign(self, stmt, scope):
+        value = self.eval(stmt.value, scope)
+        self.assign(stmt.target, value, scope, stmt.line)
+
+    def assign(self, target, value, scope, line):
+        if isinstance(target, ast.NameExpr):
+            name = target.name
+            owner = scope.declared(name)
+            if owner is None:
+                raise CompileError(
+                    f"variable '{name}' is not declared", line)
+            if name in self.constants and owner is self.global_scope:
+                raise CompileError(
+                    f"constant '{name}' cannot be reassigned", line)
+            declared_type = owner.types[name]
+            value = type_check(value, declared_type, name, line)
+            if declared_type == "NUMBER" and isinstance(value, int) \
+                    and not isinstance(value, bool):
+                value = float(value)
+            owner.vars[name] = value
+            return
+        if isinstance(target, ast.IndexExpr):
+            container = self.eval(target.obj, scope)
+            index = self.eval(target.index, scope)
+            self.store_index(container, index, value, line)
+            return
+        if isinstance(target, ast.MemberExpr):
+            obj_node = target.obj
+            if isinstance(obj_node, ast.NameExpr) and obj_node.name == "EVENT":
+                if self.current_event is None:
+                    raise RuntimeAbasicError(
+                        "GuiException", "EVENT is only valid in a handler",
+                        line)
+                if target.name.upper() != "CANCEL":
+                    raise RuntimeAbasicError(
+                        "GuiException", "only EVENT.CANCEL is assignable",
+                        line)
+                self.current_event["CANCEL"] = bool(value)
+                return
+            raise CompileError("cannot assign to this expression", line)
+        raise CompileError("invalid assignment target", line)
+
+    def store_index(self, container, index, value, line):
+        if isinstance(container, AbasicList):
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise RuntimeAbasicError(
+                    "TypeException", "list index must be an INTEGER", line)
+            if not (0 <= index < len(container.items)):
+                raise RuntimeAbasicError(
+                    "IndexException", f"list index {index} out of range",
+                    line)
+            container.items[index] = value
+            return
+        if isinstance(container, AbasicDict):
+            if not isinstance(index, str):
+                raise RuntimeAbasicError(
+                    "TypeException", "dictionary index must be a STRING",
+                    line)
+            container.data[index] = value
+            return
+        raise RuntimeAbasicError(
+            "TypeException",
+            f"{typeof(container)} does not support index assignment", line)
+
+    def exec_ExprStmt(self, stmt, scope):
+        self.eval(stmt.expr, scope)
+
+    def exec_PrintStmt(self, stmt, scope):
+        parts = [abasic_repr(self.eval(arg, scope)) for arg in stmt.args]
+        print(" ".join(parts), file=self.out)
+
+    def exec_IfStmt(self, stmt, scope):
+        for cond, body in stmt.branches:
+            if self.truthy(self.eval(cond, scope), cond.line):
+                self.exec_block(body, Scope(scope))
+                return
+        if stmt.else_body:
+            self.exec_block(stmt.else_body, Scope(scope))
+
+    def exec_ForStmt(self, stmt, scope):
+        owner = scope.declared(stmt.var)
+        if owner is None:
+            raise CompileError(
+                f"FOR variable '{stmt.var}' is not declared", stmt.line)
+        if owner.types[stmt.var] not in ("INTEGER", "NUMBER"):
+            raise CompileError(
+                f"FOR variable '{stmt.var}' must be INTEGER or NUMBER",
+                stmt.line)
+        start = self.eval(stmt.start, scope)
+        stop = self.eval(stmt.stop, scope)
+        step = self.eval(stmt.step, scope) if stmt.step is not None else 1
+        for value in (start, stop, step):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise RuntimeAbasicError(
+                    "TypeException", "FOR bounds must be numeric", stmt.line)
+        numeric_step = step
+        current = start
+        if numeric_step == 0:
+            raise RuntimeAbasicError("ValueException", "FOR STEP is 0",
+                                    stmt.line)
+        while (numeric_step > 0 and current <= stop) or \
+                (numeric_step < 0 and current >= stop):
+            owner.vars[stmt.var] = current
+            try:
+                self.exec_block(stmt.body, Scope(scope))
+            except BreakSignal as signal:
+                if signal.loop == "FOR":
+                    break
+                raise
+            except ContinueSignal as signal:
+                if signal.loop != "FOR":
+                    raise
+            current = current + numeric_step
+
+    def exec_WhileStmt(self, stmt, scope):
+        while self.truthy(self.eval(stmt.cond, scope), stmt.cond.line):
+            try:
+                self.exec_block(stmt.body, Scope(scope))
+            except BreakSignal as signal:
+                if signal.loop == "WHILE":
+                    break
+                raise
+            except ContinueSignal as signal:
+                if signal.loop != "WHILE":
+                    raise
+
+    def exec_DoUntilStmt(self, stmt, scope):
+        while True:
+            try:
+                self.exec_block(stmt.body, Scope(scope))
+            except BreakSignal as signal:
+                if signal.loop == "DO":
+                    break
+                raise
+            except ContinueSignal as signal:
+                if signal.loop != "DO":
+                    raise
+            if self.truthy(self.eval(stmt.cond, scope), stmt.cond.line):
+                break
+
+    def exec_ExitStmt(self, stmt, scope):
+        raise BreakSignal(stmt.loop)
+
+    def exec_ContinueStmt(self, stmt, scope):
+        raise ContinueSignal(stmt.loop)
+
+    def exec_ReturnStmt(self, stmt, scope):
+        value = self.eval(stmt.value, scope) if stmt.value is not None else None
+        raise ReturnSignal(value)
+
+    def exec_FunctionDecl(self, stmt, scope):
+        pass  # hoisted
+
+    def exec_SubDecl(self, stmt, scope):
+        pass  # hoisted
+
+    def exec_EventDecl(self, stmt, scope):
+        pass  # registered by the GUI subsystem at fire time
+
+    def exec_AppEventDecl(self, stmt, scope):
+        pass
+
+    def exec_TryStmt(self, stmt, scope):
+        try:
+            try:
+                self.exec_block(stmt.body, Scope(scope))
+            except ReturnSignal:
+                raise
+            except RuntimeAbasicError as exc:
+                for type_name, var, catch_body in stmt.catches:
+                    if type_name == "Exception" or exc.kind == type_name:
+                        catch_scope = Scope(scope)
+                        if var:
+                            catch_scope.vars[var] = exc.message
+                            catch_scope.types[var] = "STRING"
+                        self.exec_block(catch_body, catch_scope)
+                        break
+                else:
+                    raise
+        finally:
+            if stmt.finally_body is not None:
+                self.exec_block(stmt.finally_body, Scope(scope))
+
+    def exec_CommandStmt(self, stmt, scope):
+        self.exec_command(stmt, scope)
+
+    def exec_OpenFileStmt(self, stmt, scope):
+        name = stmt.var
+        owner = scope.declared(name)
+        if owner is None:
+            raise CompileError(f"file variable '{name}' is not declared",
+                               stmt.line)
+        if owner.types[name] != "FILE":
+            raise CompileError(f"'{name}' must be declared DEFFILE", stmt.line)
+        path = self.eval(stmt.path, scope)
+        mode = self.eval(stmt.mode, scope)
+        if not isinstance(path, str):
+            raise RuntimeAbasicError("TypeException",
+                                    "OPENFILE path must be a STRING",
+                                    stmt.line)
+        if not isinstance(mode, str):
+            raise RuntimeAbasicError("TypeException",
+                                    "OPENFILE mode must be a STRING",
+                                    stmt.line)
+        owner.vars[name] = AbasicFile(path, mode.upper(), stmt.line)
+
+    def exec_CloseFileStmt(self, stmt, scope):
+        owner = scope.declared(stmt.var)
+        if owner is None:
+            raise CompileError(f"file variable '{stmt.var}' is not declared",
+                               stmt.line)
+        handle = owner.vars.get(stmt.var)
+        if isinstance(handle, AbasicFile):
+            handle.call("CLOSE", [], stmt.line)
+        owner.vars[stmt.var] = None
+
+    def exec_WriteFileStmt(self, stmt, scope):
+        owner = scope.declared(stmt.var)
+        if owner is None:
+            raise CompileError(f"file variable '{stmt.var}' is not declared",
+                               stmt.line)
+        handle = owner.vars.get(stmt.var)
+        if not isinstance(handle, AbasicFile):
+            raise RuntimeAbasicError("NullReferenceException",
+                                    f"file '{stmt.var}' is not open",
+                                    stmt.line)
+        value = self.eval(stmt.value, scope)
+        handle.call("WRITE", [value], stmt.line)
+
+    def exec_WinStmt(self, stmt, scope):
+        gui = self.ensure_gui(stmt.line)
+        name = self.eval(stmt.name, scope)
+        width = self.eval(stmt.width, scope)
+        height = self.eval(stmt.height, scope)
+        title = self.eval(stmt.title, scope)
+        for value, what in ((width, "width"), (height, "height")):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise RuntimeAbasicError(
+                    "TypeException", f"WIN {what} must be a number",
+                    stmt.line)
+        if not isinstance(name, str) or not isinstance(title, str):
+            raise RuntimeAbasicError(
+                "TypeException", "WIN name and title must be STRINGs",
+                stmt.line)
+        gui.create_window(name, width, height, title, stmt.line)
+        if self.app_icon:
+            try:
+                gui.window_command("SETWINICON", [name, self.app_icon],
+                                   stmt.line)
+            except RuntimeAbasicError:
+                pass
+
+    def exec_WControlStmt(self, stmt, scope):
+        gui = self.ensure_gui(stmt.line)
+        ctype = stmt.ctype
+        x = self.eval(stmt.x, scope)
+        y = self.eval(stmt.y, scope)
+        w = self.eval(stmt.w, scope)
+        h = self.eval(stmt.h, scope)
+        parent = self.eval(stmt.parent, scope)
+        name = self.eval(stmt.name, scope)
+        if isinstance(parent, int) and not isinstance(parent, bool):
+            parent = str(parent)
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                   for v in (x, y, w, h)):
+            raise RuntimeAbasicError(
+                "TypeException", "WCONTROL geometry must be numeric",
+                stmt.line)
+        if not isinstance(name, str):
+            raise RuntimeAbasicError(
+                "TypeException", "WCONTROL name must be a STRING", stmt.line)
+        gui.create_control(ctype, x, y, w, h, parent, name, stmt.line)
+
+    def exec_WaitStmt(self, stmt, scope):
+        if self.gui is None:
+            return  # console program: nothing to wait for
+        self.gui.run_event_loop()
+
+    def exec_EndStmt(self, stmt, scope):
+        if self.gui is not None:
+            self.gui.end_program()
+        raise ExitProgram()
+
+    # ------------------------------------------------------------- commands
+
+    def exec_command(self, stmt, scope):
+        name = stmt.name
+        args = [self.eval(arg, scope) for arg in stmt.args]
+        line = stmt.line
+
+        if name == "MESSAGEBOX":
+            self.ensure_gui(line).messagebox(args, line)
+            return
+        if name in DRAWING_COMMANDS:
+            self.ensure_gui(line).draw_command(name, args, line)
+            return
+        if name in GUI_WINDOW_COMMANDS:
+            self.ensure_gui(line).window_command(name, args, line)
+            return
+        if name in GUI_MENU_COMMANDS:
+            self.ensure_gui(line).menu_command(name, args, line)
+            return
+        if name in GUI_CONTROL_COMMANDS:
+            if name == "HOTKEY":
+                if len(args) < 2:
+                    raise RuntimeAbasicError(
+                        "ArgumentException",
+                        'HOTKEY needs "KEYS" and "handlerName"', line)
+                self.ensure_gui(line).hotkey(args[0], args[1], line)
+                return
+            self.ensure_gui(line).control_command(name, args, line)
+            return
+        if "." in name:
+            module_name, _, cmd = name.partition(".")
+            if module_name == "TIMER" and cmd not in ("SETINTERVAL", "START",
+                                                      "STOP"):
+                self.modules["TIMER"].command(cmd, args, line)
+                return
+            if module_name in GUI_MODULE_PREFIXES:
+                self._gui_module_command(module_name, cmd, args, line)
+                return
+            if module_name == "APP":
+                self._app_command(cmd, args, line)
+                return
+            module = self.modules.get(module_name)
+            if module is not None:
+                module.command(cmd, args, line)
+                return
+        raise CompileError(f"unknown command '{name}'", line)
+
+    def _gui_module_command(self, module_name, cmd, args, line):
+        gui = self.ensure_gui(line)
+        if module_name == "CODE":
+            from .gui import codeeditor
+            codeeditor.command(gui, cmd, args, line)
+        elif module_name == "THEME" and cmd == "SET":
+            gui.set_theme(str(args[0]), line)
+        elif module_name == "LAYOUT":
+            gui.layout_command(cmd, args, line)
+        elif module_name == "TIMER":
+            gui.timer_command(cmd, args, line)
+        elif module_name == "MOUSE" and cmd == "SETPOSITION":
+            gui.mouse_setposition(args, line)
+        elif module_name == "MOUSE" and cmd == "SETCURSOR":
+            gui.set_cursor(args, line)
+        elif module_name == "MENU" and cmd == "SHORTCUT":
+            gui.menu_command("SHORTCUT", args, line)
+        else:
+            if not gui.module_command(module_name, cmd, args, line):
+                raise CompileError(
+                    f"unknown command '{module_name}.{cmd}'", line)
+
+    def _app_command(self, cmd, args, line):
+        if cmd == "TITLE" and args:
+            self.app_title = str(args[0])
+            return
+        if cmd == "SETICON" and args:
+            self.app_icon = str(args[0])
+            if self.gui is not None:
+                main = next(iter(self.gui.windows), None)
+                if main is not None:
+                    self.gui.window_command("SETWINICON", [main, self.app_icon],
+                                            line)
+            return
+        if cmd == "EXIT":
+            if self.gui is not None:
+                self.gui.request_exit()
+            else:
+                self.run_app_handlers("EXIT")
+                raise ExitProgram()
+            return
+        raise CompileError(f"unknown APP.{cmd}", line)
+
+    def run_app_handlers(self, event):
+        for decl in self.app_decls.get(event, []):
+            self.exec_block(decl.body, Scope(self.global_scope))
+
+    # ---------------------------------------------------------------- calls
+
+    def call_user(self, decl, args, caller_scope, line, kind):
+        local = Scope(self.global_scope)
+        params = decl.params
+        positional = [a for a in args if a.name is None]
+        keyword = {a.name: a for a in args if a.name is not None}
+        if len(positional) > len(params):
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                f"{decl.name} expects at most {len(params)} argument(s)",
+                line)
+        for index, param in enumerate(params):
+            if index < len(positional):
+                value = self.eval(positional[index].value, caller_scope)
+            elif param.name in keyword:
+                value = self.eval(keyword[param.name].value, caller_scope)
+            elif param.default is not None:
+                value = self.eval(param.default, Scope(self.global_scope))
+            else:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    f"{decl.name}: missing argument '{param.name}'", line)
+            if param.ptype is not None:
+                value = type_check(value, param.ptype, param.name, line)
+                if param.ptype == "NUMBER" and isinstance(value, int) \
+                        and not isinstance(value, bool):
+                    value = float(value)
+            if param.name in local.vars:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    f"{decl.name}: duplicate argument '{param.name}'", line)
+            local.vars[param.name] = value
+            local.types[param.name] = param.ptype or "OBJECT"
+        try:
+            self.exec_block(decl.body, local)
+        except ReturnSignal as signal:
+            value = signal.value
+            if kind == "function" and decl.return_type is not None:
+                value = type_check(value, decl.return_type,
+                                   f"{decl.name} result", line)
+            return value
+        if kind == "function":
+            return None
+        return None
+
+    def call_function(self, name, args, line, scope):
+        decl = self.functions.get(name)
+        if decl is not None:
+            return self.call_user(decl, args, scope, line, "function")
+        if name in self.subs:
+            return self.call_user(self.subs[name], args, scope, line, "sub")
+        if name in GUI_FUNCTIONS:
+            return self.gui_function(name, args, line, scope)
+        try:
+            return call_builtin(name, [self.eval_arg(a, scope)
+                                       for a in args], line)
+        except RuntimeAbasicError as exc:
+            if exc.kind == "CompileError":
+                raise CompileError(exc.message, line) from None
+            raise
+
+    def call_sub(self, name, args, line, scope=None):
+        decl = self.subs.get(name)
+        if decl is not None:
+            return self.call_user(decl, args, scope, line, "sub")
+        if name in self.functions:
+            self.call_function(name, args, line, scope)
+            return
+        raise CompileError(f"unknown SUB '{name}'", line)
+
+    def gui_function(self, name, args, line, scope=None):
+        gui = self.ensure_gui(line)
+        values = [self.eval_arg(a, scope) for a in args]
+        if name == "CONFIRM":
+            return gui.confirm(values, line)
+        if name == "INPUTBOX":
+            return gui.inputbox(values, line)
+        if name == "KEYDOWN":
+            return gui.keyboard_down(values[0] if values else "")
+        result = gui.control_function(name, values, line)
+        if result is not False:
+            return result
+        raise CompileError(f"unknown function '{name}'", line)
+
+    # ---------------------------------------------------------------- events
+
+    def fire_handler(self, target, event, value=None, index=None, key=None,
+                     x=None, y=None):
+        decl = self.event_decls.get((target, event))
+        if decl is None:
+            return None
+        info = {
+            "CONTROL": target, "TYPE": event, "VALUE": value,
+            "INDEX": index, "KEY": key, "X": x, "Y": y, "CANCEL": None,
+        }
+        previous = self.current_event
+        self.current_event = info
+        try:
+            self.exec_block(decl.body, Scope(self.global_scope))
+        except (ReturnSignal, BreakSignal, ContinueSignal):
+            pass
+        except ExitProgram:
+            if self.gui is not None:
+                self.gui.end_program()
+        except RuntimeAbasicError as exc:
+            print(f"abasic: error in {event} handler of '{target}': {exc}",
+                  file=sys.stderr)
+        finally:
+            self.current_event = previous
+        return info
+
+    # ----------------------------------------------------------- expressions
+
+    def eval(self, node, scope: Scope):
+        method = getattr(self, f"eval_{type(node).__name__}")
+        return method(node, scope)
+
+    def truthy(self, value, line):
+        if isinstance(value, bool):
+            return value
+        raise RuntimeAbasicError(
+            "TypeException", f"condition must be BOOLEAN, got {typeof(value)}",
+            line)
+
+    def eval_IntLit(self, node, scope):
+        return node.value
+
+    def eval_NumLit(self, node, scope):
+        return node.value
+
+    def eval_StrLit(self, node, scope):
+        return node.value
+
+    def eval_BoolLit(self, node, scope):
+        return node.value
+
+    def eval_NullLit(self, node, scope):
+        return None
+
+    def eval_ListLit(self, node, scope):
+        return AbasicList([self.eval(item, scope) for item in node.items])
+
+    def eval_DictLit(self, node, scope):
+        result = AbasicDict()
+        for key, value in zip(node.keys, node.values):
+            result.data[self.eval(key, scope)] = self.eval(value, scope)
+        return result
+
+    def eval_NameExpr(self, node, scope):
+        name = node.name
+        owner = scope.declared(name)
+        if owner is not None:
+            return owner.vars[name]
+        if name in self.globals:
+            return self.globals[name]
+        upper = name.upper()
+        if upper == "EVENT":
+            return EventObject(self)
+        if upper == "MOUSE":
+            return MouseObject(self.ensure_gui(node.line))
+        if upper == "PI" and "PI" not in self.globals:
+            return BUILTIN_CONSTANTS["PI"]
+        if upper == "E" and "E" not in self.globals:
+            return BUILTIN_CONSTANTS["E"]
+        module = self.modules.get(upper)
+        if module is not None:
+            return module
+        raise CompileError(f"variable '{name}' is not declared", node.line)
+
+    def eval_BinaryExpr(self, node, scope):
+        op = node.op
+        if op == "AND":
+            left = self.eval(node.left, scope)
+            if not self.truthy(left, node.line):
+                return False
+            return self.truthy(self.eval(node.right, scope), node.line)
+        if op == "OR":
+            left = self.eval(node.left, scope)
+            if self.truthy(left, node.line):
+                return True
+            return self.truthy(self.eval(node.right, scope), node.line)
+        left = self.eval(node.left, scope)
+        right = self.eval(node.right, scope)
+        return self.binary(op, left, right, node.line)
+
+    def binary(self, op, left, right, line):
+        if op in ("=", "<>", ">", "<", ">=", "<="):
+            return self.compare(op, left, right, line)
+        if op == "+":
+            if isinstance(left, str) or isinstance(right, str):
+                if not (isinstance(left, str) and isinstance(right, str)):
+                    raise RuntimeAbasicError(
+                        "TypeException",
+                        f"cannot join STRING and {typeof(right if isinstance(left, str) else left)}",
+                        line)
+                return left + right
+            return self.arithmetic(op, left, right, line)
+        return self.arithmetic(op, left, right, line)
+
+    def compare(self, op, left, right, line):
+        if op == "=":
+            return self.equals(left, right, line)
+        if op == "<>":
+            return not self.equals(left, right, line)
+        if left is None or right is None:
+            raise RuntimeAbasicError(
+                "TypeException", "ordering comparison with NULL", line)
+        if isinstance(left, bool) != isinstance(right, bool):
+            raise RuntimeAbasicError("TypeException",
+                                    "cannot compare BOOLEAN with number",
+                                    line)
+        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            pass
+        elif isinstance(left, str) and isinstance(right, str):
+            pass
+        else:
+            raise RuntimeAbasicError(
+                "TypeException",
+                f"cannot compare {typeof(left)} with {typeof(right)}", line)
+        if op == ">":
+            return left > right
+        if op == "<":
+            return left < right
+        if op == ">=":
+            return left >= right
+        return left <= right
+
+    @staticmethod
+    def equals(left, right, line):
+        if left is None or right is None:
+            return left is None and right is None
+        if isinstance(left, bool) != isinstance(right, bool):
+            return False
+        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            return left == right
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, AbasicList):
+            return left is right
+        if isinstance(left, AbasicDict):
+            return left is right
+        return left == right
+
+    def arithmetic(self, op, left, right, line):
+        if isinstance(left, bool) or isinstance(right, bool):
+            raise RuntimeAbasicError(
+                "TypeException", "arithmetic on BOOLEAN values", line)
+        if op == "MOD":
+            if not (isinstance(left, (int, float))
+                    and isinstance(right, (int, float))):
+                raise RuntimeAbasicError("TypeException",
+                                        "MOD needs numeric operands", line)
+            if right == 0:
+                raise RuntimeAbasicError("DivisionByZeroException",
+                                        "MOD by zero", line)
+            if isinstance(left, int) and isinstance(right, int):
+                return left % right
+            return _fmod_positive(left, right)
+        if not (isinstance(left, (int, float))
+                and isinstance(right, (int, float))):
+            raise RuntimeAbasicError(
+                "TypeException",
+                f"arithmetic needs numbers, got {typeof(left)} "
+                f"and {typeof(right)}", line)
+        if op == "+":
+            if isinstance(left, int) and isinstance(right, int):
+                return left + right
+            return left + right
+        if op == "-":
+            if isinstance(left, int) and isinstance(right, int):
+                return left - right
+            return left - right
+        if op == "*":
+            if isinstance(left, int) and isinstance(right, int):
+                return left * right
+            return left * right
+        if op == "/":
+            if right == 0:
+                raise RuntimeAbasicError("DivisionByZeroException",
+                                        "division by zero", line)
+            return left / right
+        if op == "^":
+            try:
+                result = left ** right
+            except OverflowError:
+                raise RuntimeAbasicError("ValueException",
+                                        "power overflow", line) from None
+            if isinstance(left, int) and isinstance(right, int) \
+                    and right >= 0 and isinstance(result, int):
+                return result
+            return float(result)
+        raise CompileError(f"unknown operator {op}", line)
+
+    def eval_UnaryExpr(self, node, scope):
+        value = self.eval(node.operand, scope)
+        if node.op == "NOT":
+            return not self.truthy(value, node.line)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise RuntimeAbasicError(
+                "TypeException", f"cannot negate {typeof(value)}", node.line)
+        return -value
+
+    def eval_CallExpr(self, node, scope):
+        return self.call_function(node.callee, node.args, node.line, scope)
+
+    def eval_MemberExpr(self, node, scope):
+        if isinstance(node.obj, ast.NameExpr):
+            upper = node.obj.name.upper()
+            if upper == "EVENT":
+                return EventObject(self).member(node.name, node.line)
+            if upper == "MOUSE":
+                return MouseObject(self.ensure_gui(node.line)).member(
+                    node.name, node.line)
+            module = self.modules.get(upper)
+            if module is not None and scope.declared(node.obj.name) is None:
+                return module.member(node.name, node.line)
+            if upper == "APP" and scope.declared(node.obj.name) is None:
+                return self.app_member(node.name, node.line)
+        obj = self.eval(node.obj, scope)
+        if isinstance(obj, AbasicList) and node.name == "COUNT":
+            return obj.count
+        if isinstance(obj, AbasicDict) and node.name == "COUNT":
+            return obj.count
+        if isinstance(obj, AbasicObject):
+            return obj.member(node.name, node.line)
+        raise RuntimeAbasicError(
+            "TypeException",
+            f"{typeof(obj)} has no property '{node.name}'", node.line)
+
+    def app_member(self, name, line):
+        if name == "TITLE":
+            return self.app_title
+        if name == "VERSION":
+            return self.app_version
+        if name == "EXIT":
+            self._app_command("EXIT", [], line)
+            return None
+        raise CompileError(f"unknown APP.{name}", line)
+
+    def eval_MethodCall(self, node, scope):
+        if isinstance(node.obj, ast.NameExpr):
+            upper = node.obj.name.upper()
+            declared = scope.declared(node.obj.name) is not None or \
+                node.obj.name in self.globals
+            if not declared:
+                if upper in self.modules:
+                    module = self.modules[upper]
+                    try:
+                        return module.call(node.name, [self.eval_arg(a, scope)
+                                                      for a in node.args],
+                                           node.line)
+                    except RuntimeAbasicError as exc:
+                        if exc.kind == "CompileError":
+                            raise CompileError(exc.message, node.line) from None
+                        raise
+                if upper in GUI_DIALOG_MODULES:
+                    return self.dialog_function(upper, node.name, node.args,
+                                                scope, node.line)
+                if upper == "CODE":
+                    gui = self.ensure_gui(node.line)
+                    from .gui import codeeditor
+                    result = codeeditor.function(
+                        gui, node.name,
+                        [self.eval_arg(a, scope) for a in node.args],
+                        node.line)
+                    return result
+                if upper in GUI_MODULE_PREFIXES:
+                    gui = self.ensure_gui(node.line)
+                    result = gui.module_function(
+                        upper, node.name,
+                        [self.eval_arg(a, scope) for a in node.args],
+                        node.line)
+                    if result is not False:
+                        return result
+                    raise CompileError(
+                        f"unknown function '{upper}.{node.name}'", node.line)
+        obj = self.eval(node.obj, scope)
+        args = [self.eval_arg(a, scope) for a in node.args]
+        if isinstance(obj, (AbasicList, AbasicDict, AbasicObject)):
+            try:
+                return obj.call(node.name, args, node.line)
+            except RuntimeAbasicError as exc:
+                if exc.kind == "CompileError":
+                    raise CompileError(exc.message, node.line) from None
+                raise
+        raise RuntimeAbasicError(
+            "TypeException",
+            f"{typeof(obj)} has no method '{node.name}'", node.line)
+
+    def eval_IndexExpr(self, node, scope):
+        if isinstance(node.obj, ast.NameExpr):
+            upper = node.obj.name.upper()
+            if upper in ("KWARGS", "ARGS") and scope.declared(node.obj.name) \
+                    is None and node.obj.name not in self.globals:
+                module = self.modules[upper]
+                index = self.eval(node.index, scope)
+                if isinstance(index, bool) or not isinstance(index, int):
+                    raise RuntimeAbasicError(
+                        "TypeException", "argument index must be INTEGER",
+                        node.line)
+                if not (0 <= index < len(module.program_args)):
+                    raise RuntimeAbasicError(
+                        "IndexException",
+                        f"argument index {index} out of range", node.line)
+                return module.program_args[index]
+        obj = self.eval(node.obj, scope)
+        index = self.eval(node.index, scope)
+        if isinstance(obj, AbasicList):
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise RuntimeAbasicError(
+                    "TypeException", "list index must be an INTEGER",
+                    node.line)
+            if not (0 <= index < len(obj.items)):
+                raise RuntimeAbasicError(
+                    "IndexException", f"list index {index} out of range",
+                    node.line)
+            return obj.items[index]
+        if isinstance(obj, AbasicDict):
+            if not isinstance(index, str):
+                raise RuntimeAbasicError(
+                    "TypeException", "dictionary index must be a STRING",
+                    node.line)
+            if index not in obj.data:
+                raise RuntimeAbasicError(
+                    "KeyException", f"no key '{index}' in dictionary",
+                    node.line)
+            return obj.data[index]
+        if isinstance(obj, str):
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise RuntimeAbasicError(
+                    "TypeException", "string index must be an INTEGER",
+                    node.line)
+            if not (0 <= index < len(obj)):
+                raise RuntimeAbasicError(
+                    "IndexException", f"string index {index} out of range",
+                    node.line)
+            return obj[index]
+        if isinstance(obj, (bytes, bytearray)):
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise RuntimeAbasicError(
+                    "TypeException", "bytes index must be an INTEGER",
+                    node.line)
+            if not (0 <= index < len(obj)):
+                raise RuntimeAbasicError(
+                    "IndexException", f"bytes index {index} out of range",
+                    node.line)
+            return obj[index]
+        raise RuntimeAbasicError(
+            "TypeException", f"{typeof(obj)} is not indexable", node.line)
+
+    def eval_arg(self, arg, scope):
+        return self.eval(arg.value, scope)
+
+    def dialog_function(self, module, func, args, scope, line):
+        gui = self.ensure_gui(line)
+        values = [self.eval_arg(a, scope) for a in args]
+        if module == "FILEDIALOG":
+            return gui.filedialog(func, values, line)
+        if module == "COLORDIALOG" and func in ("OPEN", "CHOOSE"):
+            return gui.colordialog(values, line)
+        if module == "FONTDIALOG" and func in ("OPEN", "CHOOSE"):
+            return gui.fontdialog(values, line)
+        raise CompileError(f"unknown dialog {module}.{func}", line)
+
+
+def _fmod_positive(left, right):
+    import math
+    result = math.fmod(left, right)
+    if result != 0 and (result < 0) != (right < 0):
+        result += right
+    return result
+
+
+def run_source(source: str, script_path: str | None = None, out=None,
+               program_args: list[str] | None = None) -> Interpreter:
+    program = Parser(tokenize(source)).parse_program()
+    interp = Interpreter(program, script_path, out=out,
+                         program_args=program_args)
+    interp.run()
+    return interp

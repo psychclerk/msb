@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "abasic"
+version = "0.4.0"
+description = "ABasic - the ABasic structured, statically typed BASIC with a built-in DPI-aware GUI framework (reference implementation in Python)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ABasic contributors" }]
+keywords = ["basic", "interpreter", "gui", "language", "abasic"]
+
+[project.scripts]
+abasic = "abasic.main:main"
+
+[tool.setuptools.packages.find]
+include = ["abasic*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
