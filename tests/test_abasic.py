@@ -1459,6 +1459,7 @@ WCONTROL wButton 10 10 100 30 "p" "b"
 SETANCHOR "b", "RIGHT", "BOTTOM"
 ''', tmp_path, monkeypatch)
     manager = interp.gui
+    manager.apply_initial_layout()
     frame = manager.windows["w"].widget
     frame.SetClientSize(manager.S(800), manager.S(600))
     wx.Yield()
@@ -1605,6 +1606,69 @@ THEME.SET "LIGHT"
 ''', tmp_path, monkeypatch)
     colour = interp.gui.windows["w"].widget.GetBackgroundColour()
     assert min(colour.Red(), colour.Green(), colour.Blue()) >= 230
+
+
+def test_gui_setwinminsize(tmp_path, monkeypatch):
+    interp = build('''
+WIN "w" 800 600 "T"
+SETWINMINSIZE "w", 500, 400
+''', tmp_path, monkeypatch)
+    window = interp.gui.windows["w"]
+    assert window.min_size == (500, 400)
+    frame = window.widget
+    assert frame.GetMinSize() == wx.Size(interp.gui.S(500),
+                                         interp.gui.S(400))
+
+
+def test_gui_autoresize_proportional(tmp_path, monkeypatch):
+    interp = build('''
+WIN "w" 400 300 "T"
+WCONTROL wButton 20 20 100 30 0 "b"
+WCONTROL wEditbox 20 60 200 30 0 "e"
+''', tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.apply_initial_layout()
+    frame = manager.windows["w"].widget
+    frame.SetClientSize(manager.S(800), manager.S(600))
+    wx.Yield()
+    button = manager.controls["b"]
+    assert button.x == 40
+    assert button.y == 40
+    assert button.w == 200
+    assert button.h == 60
+
+
+def test_gui_autoresize_none_keeps_geometry(tmp_path, monkeypatch):
+    interp = build('''
+WIN "w" 400 300 "T"
+WCONTROL wButton 20 20 100 30 0 "b"
+SETWINAUTORESIZE "w", "NONE"
+''', tmp_path, monkeypatch)
+    manager = interp.gui
+    frame = manager.windows["w"].widget
+    frame.SetClientSize(manager.S(800), manager.S(600))
+    wx.Yield()
+    button = manager.controls["b"]
+    assert (button.x, button.y, button.w, button.h) == (20, 20, 100, 30)
+
+
+def test_gui_autoresize_children_follow_container(tmp_path, monkeypatch):
+    interp = build('''
+WIN "w" 400 300 "T"
+WCONTROL wPanel 10 10 380 280 0 "p"
+WCONTROL wButton 10 10 100 30 "p" "b"
+''', tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.apply_initial_layout()
+    frame = manager.windows["w"].widget
+    frame.SetClientSize(manager.S(800), manager.S(600))
+    wx.Yield()
+    panel = manager.controls["p"]
+    button = manager.controls["b"]
+    assert panel.w == 760
+    assert panel.h == 560
+    assert button.w == 200
+    assert button.h == 60
 
 
 def test_gui_code_editor(tmp_path, monkeypatch):

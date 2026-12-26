@@ -138,6 +138,7 @@ class Control:
         self.anchor_base = None      # parent client size when anchored
         self.anchor_margins = None   # left, right, top, bottom in device px
         self.dock_side = None        # TOP, BOTTOM, LEFT, RIGHT, FILL
+        self.auto_base = None        # geometry snapshot for auto-resize
         self.var = None          # compatibility with older backends
         self.extra = {}          # per-type state
         self.place_mode = "place"
@@ -155,6 +156,9 @@ class AbasicWindow:
         self.statusbar = None    # Control
         self.menubar = None
         self.visible = True
+        self.min_size = None         # (logical width, height) or None
+        self.autoresize = "PROPORTIONAL"   # or NONE
+        self.autoresize_base = None  # client size (device) at snapshot
 
 
 class GuiManager:
@@ -318,6 +322,7 @@ class GuiManager:
                 self.fire(name, "RESIZE", x=width, y=height)
                 self._apply_window_layout(window)
                 self._apply_window_anchors(window)
+                self._apply_autoresize(window)
             elif [position.x, position.y] != previous[2:]:
                 window.extra_geometry = [width, height, position.x,
                                          position.y]
@@ -435,6 +440,25 @@ class GuiManager:
                 window.widget.SetWindowStyleFlag(
                     wx.DEFAULT_FRAME_STYLE
                     & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))
+        elif cmd == "SETWINMINSIZE" and len(args) == 3:
+            window = self.require_window(name, line)
+            min_w, min_h = int(args[1]), int(args[2])
+            window.min_size = (min_w, min_h)
+            window.widget.SetSizeHints(self.S(min_w), self.S(min_h))
+        elif cmd == "SETWINAUTORESIZE" and len(args) == 2:
+            window = self.require_window(name, line)
+            mode = str(args[1]).upper()
+            aliases = {"ON": "PROPORTIONAL", "OFF": "NONE",
+                       "TRUE": "PROPORTIONAL", "FALSE": "NONE"}
+            mode = aliases.get(mode, mode)
+            if mode not in ("PROPORTIONAL", "NONE"):
+                raise RuntimeAbasicError(
+                    "ValueException",
+                    f"unknown auto-resize mode '{args[1]}' "
+                    "(use PROPORTIONAL or NONE)", line)
+            window.autoresize = mode
+            if mode == "NONE":
+                window.autoresize_base = None
         elif cmd == "SETWINONTOP" and len(args) == 2:
             window = self.require_window(name, line)
             style = window.widget.GetWindowStyleFlag()
@@ -1219,6 +1243,9 @@ class GuiManager:
         control = self.require_control(
             self._arg_name(args, line, "SETCONTROLXY"), line)
         control.x, control.y = args[1], args[2]
+        if control.auto_base is not None:
+            control.auto_base = (control.x, control.y,
+                                 control.auto_base[2], control.auto_base[3])
         if control.anchor:
             self._apply_anchor(control)
             return
@@ -1231,6 +1258,9 @@ class GuiManager:
         control = self.require_control(
             self._arg_name(args, line, "SETCONTROLSIZE"), line)
         control.w, control.h = args[1], args[2]
+        if control.auto_base is not None:
+            control.auto_base = (control.auto_base[0], control.auto_base[1],
+                                 control.w, control.h)
         if control.widget is not None:
             control.widget.SetSize(
                 wx.Size(self.S(control.w), self.S(control.h)))
@@ -1484,6 +1514,69 @@ class GuiManager:
         for child in self.controls.values():
             if child.parent_name == control.name and child.anchor:
                 self._apply_anchor(child)
+
+    def apply_initial_layout(self):
+        """One deterministic layout pass before the event loop starts.
+
+        Docks are allocated, anchors applied, and the auto-resize base
+        snapshot taken with the window's final chrome (menu, toolbar,
+        statusbar) already in place.
+        """
+        for window in self.windows.values():
+            window.autoresize_base = None
+            self._apply_autoresize(window)
+            self._apply_window_layout(window)
+            self._apply_window_anchors(window)
+
+    def _apply_autoresize(self, window):
+        """Auto-resize: scale plain controls with the window.
+
+        With the default PROPORTIONAL mode, every control of the window
+        that has no dock or anchor keeps its proportions: on the first
+        layout pass its geometry is snapshotted, and afterwards its
+        position and size follow the window's size change. Children of a
+        scaled container follow the container.
+        """
+        if window.autoresize != "PROPORTIONAL":
+            return
+        frame = window.widget
+        cw, ch = frame.GetClientSize()
+        if window.autoresize_base is None:
+            window.autoresize_base = (cw, ch)
+            return
+        base_w, base_h = window.autoresize_base
+        if base_w <= 0 or base_h <= 0 or cw <= 0 or ch <= 0:
+            return
+        fx = cw / base_w
+        fy = ch / base_h
+        for control in list(self.controls.values()):
+            if control.window_name != window.name:
+                continue
+            if control.parent_name in self.controls:
+                continue  # children are scaled from their container
+            self._scale_control(control, fx, fy)
+
+    def _scale_control(self, control, fx, fy):
+        if control.widget is None or \
+                control.ctype in ("wToolbar", "wStatusbar", "wTimer",
+                                  "wMenuItem"):
+            return
+        if control.auto_base is None:
+            control.auto_base = (control.x, control.y, control.w, control.h)
+        bx, by, bw, bh = control.auto_base
+        control.x = int(round(bx * fx))
+        control.y = int(round(by * fy))
+        control.w = max(1, int(round(bw * fx))) if bw else 0
+        control.h = max(1, int(round(bh * fy))) if bh else 0
+        control.widget.SetSize(self.S(control.x), self.S(control.y),
+                               self.S(control.w), self.S(control.h))
+        for child in list(self.controls.values()):
+            if child.parent_name != control.name:
+                continue
+            if child.dock_side or child.anchor:
+                self._apply_anchor(child)
+            else:
+                self._scale_control(child, fx, fy)
 
     def _cmd_setanchor(self, args, line):
         control = self.require_control(str(args[0]), line)
@@ -2490,9 +2583,7 @@ class GuiManager:
         self.interp.run_app_handlers("START")
         if self._ended or not self.windows:
             return
-        for window in self.windows.values():
-            self._apply_window_layout(window)
-            self._apply_window_anchors(window)
+        self.apply_initial_layout()
         self._loop_running = True
         try:
             self.app.MainLoop()

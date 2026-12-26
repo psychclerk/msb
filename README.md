@@ -642,6 +642,13 @@ width = GETWINWIDTH("mainWindow")       ' also GETWINHEIGHT,
                                         ' GETWINCAPTION, GETWINVISIBLE
 SETWINRESIZABLE "mainWindow", FALSE
 SETWINONTOP "mainWindow", TRUE
+
+' Auto-resize: by default, controls without dock/anchor keep their
+' proportions when the window is resized. Turn it off to pin them:
+SETWINAUTORESIZE "mainWindow", "NONE"    ' or "PROPORTIONAL" (default)
+
+' Smallest window size the user can drag down to (DPI-aware):
+SETWINMINSIZE "mainWindow", 600, 400
 ```
 
 ### Controls
