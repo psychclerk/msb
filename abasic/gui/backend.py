@@ -317,11 +317,55 @@ class GuiManager:
         window = AbasicWindow(name, frame, width, height, str(title))
         window.extra_geometry = list(frame.GetSize()) + \
             list(frame.GetPosition())
-        window.was_mapped = False
+        window.is_iconized = False
         self.windows[name] = window
         self._bind_window_events(window)
         wx.CallAfter(self.fire, name, "CREATE")
         return window
+
+    def _sync_window_size(self, window):
+        """Size-change processing deferred from EVT_SIZE via CallAfter.
+
+        Re-reads the final client size, fires RESIZE/MOVE, reallocates
+        docks, anchors and auto-resize, and keeps the status bar width
+        in sync. Also detects the minimize/restore transition, which
+        wxMSW does not report through EVT_ICONIZE on restore.
+        """
+        import wx
+        frame = window.widget
+        if frame is None or self.root is None:
+            return
+        try:
+            iconized = bool(frame.IsIconized())
+        except Exception:
+            return  # window destroyed since the size event was queued
+        if iconized:
+            if not window.is_iconized:
+                window.is_iconized = True
+                self.fire(window.name, "MINIMIZE")
+            return
+        if window.is_iconized:
+            window.is_iconized = False
+            self.fire(window.name, "RESTORE")
+        width, height = frame.GetClientSize()
+        position = frame.GetPosition()
+        previous = window.extra_geometry
+        if [width, height] != previous[:2]:
+            window.extra_geometry = [width, height, position.x, position.y]
+            window.width = int(round(width / self.scale))
+            window.height = int(round(height / self.scale))
+            frame.Layout()
+            self.fire(window.name, "RESIZE", x=width, y=height)
+            self._apply_window_layout(window)
+            self._apply_window_anchors(window)
+            self._apply_autoresize(window)
+        elif [position.x, position.y] != previous[2:]:
+            window.extra_geometry = [width, height, position.x, position.y]
+            self.fire(window.name, "MOVE", x=position.x, y=position.y)
+        if window.statusbar is not None and \
+                window.statusbar.widget is not None:
+            bar = window.statusbar.widget
+            bar.SetSize(wx.Size(width, bar.GetSize().height))
 
     def _bind_window_events(self, window):
         import wx
@@ -330,27 +374,10 @@ class GuiManager:
 
         def on_size(event):
             event.Skip()  # let the frame's own resize processing run
-            width, height = frame.GetClientSize()
-            position = frame.GetPosition()
-            previous = window.extra_geometry
-            if [width, height] != previous[:2]:
-                window.extra_geometry = [width, height, position.x,
-                                         position.y]
-                window.width = int(round(width / self.scale))
-                window.height = int(round(height / self.scale))
-                frame.Layout()
-                self.fire(name, "RESIZE", x=width, y=height)
-                self._apply_window_layout(window)
-                self._apply_window_anchors(window)
-                self._apply_autoresize(window)
-            elif [position.x, position.y] != previous[2:]:
-                window.extra_geometry = [width, height, position.x,
-                                         position.y]
-                self.fire(name, "MOVE", x=position.x, y=position.y)
-            if window.statusbar is not None and \
-                    window.statusbar.widget is not None:
-                bar = window.statusbar.widget
-                bar.SetSize(wx.Size(width, bar.GetSize().height))
+            # Defer the sync: on wxMSW the client size reported during
+            # the maximize/restore WM_SIZE can still be mid-transition,
+            # so re-read it once the message has been fully processed.
+            wx.CallAfter(self._sync_window_size, window)
 
         def on_move(event):
             event.Skip()
@@ -372,12 +399,15 @@ class GuiManager:
 
         def on_iconize(event):
             event.Skip()
-            if event.IsIconized():
-                window.was_mapped = False
+            # wxMSW does not reliably send EVT_ICONIZE when a window is
+            # restored; _sync_window_size detects the transition from
+            # the size messages instead. Both paths share the state.
+            if event.IsIconized() and not window.is_iconized:
+                window.is_iconized = True
                 self.fire(name, "MINIMIZE")
-            elif window.was_mapped:
+            elif not event.IsIconized() and window.is_iconized:
+                window.is_iconized = False
                 self.fire(name, "RESTORE")
-            window.was_mapped = not event.IsIconized()
 
         def on_maximize(event):
             event.Skip()

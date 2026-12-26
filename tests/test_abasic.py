@@ -853,7 +853,7 @@ def test_json_parse_error():
 
 
 def test_csv_round_trip(tmp_path):
-    path = str(tmp_path / "rows.csv")
+    path = (tmp_path / "rows.csv").as_posix()
     _, out = run(f"""
 DEFLIST rows
 DEFLIST row1
@@ -875,7 +875,7 @@ PRINT back[1][1]
 
 
 def test_csv_readdict(tmp_path):
-    path = str(tmp_path / "d.csv")
+    path = (tmp_path / "d.csv").as_posix()
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("name,age\nAmit,25\n")
     _, out = run(f"""
@@ -925,7 +925,7 @@ PRINT REGEX.REPLACE("\\d", "#", "a1b2")
 
 def test_log_to_file(tmp_path):
     from abasic.stdlib import LogModule
-    log_path = str(tmp_path / "app.log")
+    log_path = (tmp_path / "app.log").as_posix()
     try:
         _, out = run(f"""
 LOG.SETFILE("{log_path}")
@@ -999,7 +999,7 @@ PRINT CONFIG.GET("window.width", 0)
 # ---------------------------------------------------------------------------
 
 def test_database_crud_and_transactions(tmp_path):
-    db_path = str(tmp_path / "app.db")
+    db_path = (tmp_path / "app.db").as_posix()
     _, out = run(f"""
 DEFDB database
 database = DB.OPEN("{db_path}")
@@ -1029,7 +1029,7 @@ database.CLOSE()
 
 
 def test_database_parameterized_queries(tmp_path):
-    db_path = str(tmp_path / "params.db")
+    db_path = (tmp_path / "params.db").as_posix()
     _, out = run(f"""
 DEFDB database
 database = DB.OPEN("{db_path}")
@@ -1481,14 +1481,15 @@ SUBID "tm" ON TICK
     ticks = ticks + 1
 ENDSUB
 ''', tmp_path, monkeypatch)
+    manager = interp.gui
     import time
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline:
-        wx.Yield()
+        manager.process_events(0.05)
         if interp.global_scope.vars["ticks"] >= 2:
             break
     assert interp.global_scope.vars["ticks"] >= 2
-    interp.gui.timer_command("STOP", ["tm"], None)
+    manager.timer_command("STOP", ["tm"], None)
 
 
 def test_gui_canvas_drawing(tmp_path, monkeypatch):
@@ -1635,9 +1636,9 @@ STATUS.SETTEXT "w", "Ready"
     assert (width, height) == (client_w, client_h)
     panel = manager.controls["p"]
     bar = window.statusbar.widget
-    assert panel.y + panel.h <= bar.GetPosition().y + 1, \
-        (panel.y, panel.h, tuple(frame.GetClientSize()))
-    assert abs(panel.h - height) <= 2, (panel.h, height)
+    panel_widget_h = panel.widget.GetSize().y
+    assert panel.widget.GetPosition().y + panel_widget_h <= bar.GetPosition().y + 1, (panel.h, panel_widget_h, tuple(frame.GetClientSize()))
+    assert abs(panel_widget_h - height) <= 2, (panel.h, panel_widget_h, height)
     docked = build('''
 WIN "w" 400 300 "T"
 WCONTROL wPanel 0 0 400 300 0 "p"
