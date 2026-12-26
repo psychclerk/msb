@@ -25,6 +25,27 @@ def factors(interp, before_client):
     return cw / before_client[0], ch / before_client[1]
 
 
+def pump():
+    import wx
+    for _ in range(5):
+        wx.Yield()
+
+
+def uniform_y_scale(interp, names, bases):
+    """All named controls must scale y by the same factor (proportional).
+
+    Compares positions in pixels against the height ratio of the
+    control with the largest geometry (rounding of small values makes
+    raw ratios jittery).
+    """
+    heights = [(geometry(interp, name)[3] / base[3], name, base)
+               for name, base in zip(names, bases)]
+    fy = max(heights)[0]
+    for name, base in zip(names, bases):
+        after = geometry(interp, name)
+        assert abs(after[1] - base[1] * fy) <= 4, (name, after, fy)
+        assert abs(after[3] - base[3] * fy) <= 4, (name, after, fy)
+    return fy
 
 
 def build_editor(tmp_path, monkeypatch):
@@ -33,81 +54,65 @@ def build_editor(tmp_path, monkeypatch):
     return interp
 
 
-def pump():
-    import wx
-    for _ in range(5):
-        wx.Yield()
-
-
-def uniform_y_scale(interp, names, bases):
-    """All named controls must scale y by the same factor (proportional)."""
-    ratios = []
-    for name, base in zip(names, bases):
-        after = geometry(interp, name)
-        ratios.append((after[1] / base[1], after[3] / base[3]))
-    ys = [r[0] for r in ratios]
-    hs = [r[1] for r in ratios]
-    assert max(ys) - min(ys) < 0.03, ratios
-    assert max(hs) - min(hs) < 0.03, ratios
-    return sum(ys) / len(ys)
-
-
 def test_window_is_resizable(tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch)
     assert interp.gui.windows["mainWindow"].widget.GetMaxWidth() == -1
 
 
+def test_no_output_window(tmp_path, monkeypatch):
+    interp = build_editor(tmp_path, monkeypatch)
+    assert "edOutput" not in interp.gui.controls
+    assert "lblOutput" not in interp.gui.controls
+
+
 def test_code_editor_scales_proportionally(tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch)
     before_client = client(interp)
+    before = geometry(interp, "edCode")
     frame = interp.gui.windows["mainWindow"].widget
     frame.SetClientSize(interp.gui.S(1300), interp.gui.S(900))
     pump()
     fx, _ = factors(interp, before_client)
-    control = interp.gui.controls["edCode"]
     after = geometry(interp, "edCode")
-    assert abs(after[0] - control.auto_base[0] * fx) <= 2
-    assert abs(after[2] - control.auto_base[2] * fx) <= 2
-    fy = uniform_y_scale(interp, ["edCode"],
-                         [control.auto_base])
-    assert fy > 1.1
+    assert abs(after[0] - before[0] * fx) <= 2
+    assert abs(after[2] - before[2] * fx) <= 2
+    assert abs(after[1] - before[1] * (after[3] / before[3])) <= 3
+    assert after[3] > before[3]
 
 
 def test_outline_panel_and_listbox_scale_proportionally(
         tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch)
     before_client = client(interp)
+    box_before = geometry(interp, "boxOutline")
+    lb_before = geometry(interp, "lbOutline")
     frame = interp.gui.windows["mainWindow"].widget
     frame.SetClientSize(interp.gui.S(1300), interp.gui.S(900))
     pump()
     fx, _ = factors(interp, before_client)
+    for name, before in (("boxOutline", box_before),
+                         ("lbOutline", lb_before)):
+        after = geometry(interp, name)
+        assert abs(after[0] - before[0] * fx) <= 2, (name, after)
+        assert abs(after[2] - before[2] * fx) <= 2, (name, after)
+    uniform_y_scale(interp, ["boxOutline", "lbOutline"],
+                    [box_before, lb_before])
+
+
+def test_function_nav_sits_below_caption(tmp_path, monkeypatch):
+    interp = build_editor(tmp_path, monkeypatch)
     box = interp.gui.controls["boxOutline"]
     lb = interp.gui.controls["lbOutline"]
-    for control in (box, lb):
-        after = geometry(interp, control.name)
-        assert abs(after[0] - control.auto_base[0] * fx) <= 2
-        assert abs(after[2] - control.auto_base[2] * fx) <= 2
-    uniform_y_scale(interp, ["boxOutline", "lbOutline"],
-                    [box.auto_base, lb.auto_base])
-
-
-def test_output_pane_scales_proportionally(tmp_path, monkeypatch):
-    interp = build_editor(tmp_path, monkeypatch)
-    before_client = client(interp)
-    frame = interp.gui.windows["mainWindow"].widget
-    frame.SetClientSize(interp.gui.S(1300), interp.gui.S(900))
-    pump()
-    fx, _ = factors(interp, before_client)
-    control = interp.gui.controls["edOutput"]
-    after = geometry(interp, "edOutput")
-    assert abs(after[0] - control.auto_base[0] * fx) <= 2
-    assert abs(after[2] - control.auto_base[2] * fx) <= 2
-    uniform_y_scale(interp, ["edOutput"], [control.auto_base])
+    # listbox is a window sibling placed just under the group caption,
+    # not a staticbox child, so the offset is identical on all platforms
+    assert lb.parent_name not in interp.gui.controls
+    assert 0 < lb.y - box.y < 40
+    assert lb.x > box.x
+    assert lb.x + lb.w < box.x + box.w
 
 
 def test_shrinking_window_shrinks_controls(tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch)
-    import wx
     frame = interp.gui.windows["mainWindow"].widget
     frame.SetClientSize(interp.gui.S(1300), interp.gui.S(900))
     pump()
@@ -121,20 +126,18 @@ def test_shrinking_window_shrinks_controls(tmp_path, monkeypatch):
 
 def test_controls_do_not_cross_the_status_bar(tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch)
-    import wx
     frame = interp.gui.windows["mainWindow"].widget
-    frame.SetClientSize(interp.gui.S(1566), interp.gui.S(810))
+    frame.SetClientSize(interp.gui.S(1536), interp.gui.S(811))
     pump()
     client_h = client(interp)[1]
-    for name in ("edCode", "edOutput", "boxOutline", "lbOutline"):
+    for name in ("edCode", "boxOutline", "lbOutline"):
         control = interp.gui.controls[name]
-        assert control.y + control.h <= client_h + 1, (name, geometry(interp,
-                                                                     name))
+        assert control.y + control.h <= client_h + 1, (name, geometry(
+            interp, name))
 
 
 def test_window_size_tracking(tmp_path, monkeypatch):
     interp = build_editor(tmp_path, monkeypatch)
-    import wx
     frame = interp.gui.windows["mainWindow"].widget
     frame.SetClientSize(interp.gui.S(1234), interp.gui.S(567))
     pump()

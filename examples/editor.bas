@@ -8,8 +8,7 @@
 '   - left "SUB.FN.ID Panel" listing SUBID / SUB / FUNCTION entries
 '     (click an entry to jump to its line)
 '   - code editor with line numbers, syntax colors and folding
-'   - output pane showing the Run result
-'   - status bar: Location and Lines
+'   - status bar: Location and Lines; Run output appears in a dialog
 
 WIN "mainWindow" 1000 680 "ABasic:untitled.bas"
 SETWINRESIZABLE "mainWindow", TRUE
@@ -57,13 +56,15 @@ TOOLBAR.ADDBUTTON "tbMain", "btnPaste", "Paste"
 TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run"
 
 ' ---------------------------------------------------------------- SUB.FN.ID panel
+' The listbox is a sibling of the group box (not a child), so it sits
+' directly below the caption on every platform.
 WCONTROL wStaticbox 8 44 210 570 0 "boxOutline"
 SETCONTROLPROP "boxOutline", "BGCOLOR", "#EFEFEF"
 SETTEXT "boxOutline", "SUB.FN.ID Panel"
-WCONTROL wListbox 16 74 194 530 "boxOutline" "lbOutline"
+WCONTROL wListbox 16 78 194 528 0 "lbOutline"
 
 ' ---------------------------------------------------------------- code editor
-WCONTROL wCodeEditor 228 44 760 450 0 "edCode"
+WCONTROL wCodeEditor 228 44 760 570 0 "edCode"
 CODE.SETLANGUAGE "edCode", "ABASIC"
 CODE.SETTHEME "edCode", "DARK"
 CODE.SETFONT "edCode", "Consolas,10"
@@ -72,16 +73,11 @@ CODE.SETAUTINDENT "edCode", TRUE
 CODE.SETFOLDING "edCode", TRUE
 
 ' ---------------------------------------------------------------- output pane
-WCONTROL wStatic 228 500 100 18 0 "lblOutput"
-SETTEXT "lblOutput", "Output"
-WCONTROL wEditarea 228 522 760 103 0 "edOutput"
-SETCONTROLPROP "edOutput", "READONLY", TRUE
-
 ' ---------------------------------------------------------------- resizing
 ' Auto-resize is proportional by default: every control keeps its
-' proportions when the window is resized - the code editor, the outline
-' panel and the output pane all grow and shrink with the window. The
-' status bar is native and the toolbar buttons keep their size.
+' proportions when the window is resized - the function nav and the
+' code editor grow and shrink with the window. The status bar is
+' native and the toolbar buttons keep their size.
 
 ' ---------------------------------------------------------------- status bar
 STATUS.SETTEXT "mainWindow", "Location: untitled.bas"
@@ -191,7 +187,6 @@ SUB loadFile(path AS STRING)
     scanOutline()
     refreshTitle()
     refreshStatus()
-    SETTEXT "edOutput", ""
 ENDSUB
 
 SUB doOpen()
@@ -234,7 +229,6 @@ SUB doNew()
     LISTBOX.CLEAR "lbOutline"
     refreshTitle()
     refreshStatus()
-    SETTEXT "edOutput", ""
     SETFOCUS "edCode"
 ENDSUB
 
@@ -251,13 +245,12 @@ SUB doRun()
     IF filePath = "" THEN
         RETURN
     ENDIF
-    SETTEXT "edOutput", "Running " + baseName(filePath) + " ..."
     out = PROCESS.OUTPUT(pythonCommand(), "-m", "abasic", filePath)
     IF out = "" THEN
-        out = "OK..."
+        STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
+    ELSE
+        MESSAGEBOX out, "Run output"
     ENDIF
-    SETTEXT "edOutput", out
-    STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
 ENDSUB
 
 ' ---------------------------------------------------------------- wiring

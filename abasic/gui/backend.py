@@ -138,8 +138,7 @@ class Control:
         self.anchor_base = None      # parent client size when anchored
         self.anchor_margins = None   # left, right, top, bottom in device px
         self.dock_side = None        # TOP, BOTTOM, LEFT, RIGHT, FILL
-        self.auto_base = None        # geometry snapshot for auto-resize
-        self.auto_base_client = None  # usable client paired with auto_base
+        self.auto_geom = None        # float geometry for auto-resize
         self.var = None          # compatibility with older backends
         self.extra = {}          # per-type state
         self.place_mode = "place"
@@ -159,6 +158,7 @@ class AbasicWindow:
         self.visible = True
         self.min_size = None         # (logical width, height) or None
         self.autoresize = "PROPORTIONAL"   # or NONE
+        self.last_client = None      # last usable client size seen
 
 
 class GuiManager:
@@ -457,6 +457,7 @@ class GuiManager:
                     f"unknown auto-resize mode '{args[1]}' "
                     "(use PROPORTIONAL or NONE)", line)
             window.autoresize = mode
+            window.last_client = list(self._usable_client(window))
         elif cmd == "SETWINONTOP" and len(args) == 2:
             window = self.require_window(name, line)
             style = window.widget.GetWindowStyleFlag()
@@ -1242,9 +1243,6 @@ class GuiManager:
         control = self.require_control(
             self._arg_name(args, line, "SETCONTROLXY"), line)
         control.x, control.y = args[1], args[2]
-        if control.auto_base is not None:
-            control.auto_base = (control.x, control.y,
-                                 control.auto_base[2], control.auto_base[3])
         if getattr(control, "created_geom", None) is not None:
             control.created_geom = (control.x, control.y,
                                     control.created_geom[2],
@@ -1261,9 +1259,6 @@ class GuiManager:
         control = self.require_control(
             self._arg_name(args, line, "SETCONTROLSIZE"), line)
         control.w, control.h = args[1], args[2]
-        if control.auto_base is not None:
-            control.auto_base = (control.auto_base[0], control.auto_base[1],
-                                 control.w, control.h)
         if getattr(control, "created_geom", None) is not None:
             control.created_geom = (control.created_geom[0],
                                     control.created_geom[1],
@@ -1538,8 +1533,9 @@ class GuiManager:
     def apply_initial_layout(self):
         """One deterministic layout pass before the event loop starts.
 
-        Auto-resize snapshots/scales, docks are allocated, and anchors
-        re-recorded so they reflect the final window chrome.
+        Auto-resize syncs its reference client size, docks are
+        allocated, and anchors are re-recorded so they reflect the final
+        window chrome.
         """
         for window in self.windows.values():
             self._apply_autoresize(window)
@@ -1553,18 +1549,27 @@ class GuiManager:
         """Auto-resize: scale plain controls proportionally.
 
         With the default PROPORTIONAL mode, every control of the window
-        that has no dock or anchor keeps its proportions. Each control
-        pairs its snapshot geometry (auto_base) with the usable client
-        size at snapshot time (auto_base_client); on every layout pass
-        its geometry becomes base x usable_now/base_client, so repeated
-        passes never double-scale. Children of a scaled container follow
-        the container.
+        that has no dock or anchor keeps its proportions. The scaling is
+        incremental: each pass multiplies the controls' geometry by the
+        ratio of the current usable client size to the previous one, so
+        it is independent of DPI, window chrome (menu, toolbar, status
+        bar) and however many resize events fired. Creating the status
+        bar shrinks the client, and the same pass compresses controls
+        that were sized before it existed, so nothing ends over the bar.
         """
         if window.autoresize != "PROPORTIONAL":
             return
         cw, ch = self._usable_client(window)
         if cw <= 0 or ch <= 0:
             return
+        if window.last_client is None:
+            window.last_client = [cw, ch]
+            return
+        fx = cw / window.last_client[0]
+        fy = ch / window.last_client[1]
+        if fx == 1.0 and fy == 1.0:
+            return
+        window.last_client = [cw, ch]
         for control in list(self.controls.values()):
             if control.window_name != window.name:
                 continue
@@ -1572,35 +1577,27 @@ class GuiManager:
                 continue  # children are scaled from their container
             if control.dock_side or control.anchor:
                 continue  # managed by the dock/anchor allocators
-            self._scale_control(control, cw, ch)
+            self._scale_control(control, fx, fy)
 
-    def _scale_control(self, control, cw, ch, base_client=None):
-        """Scale one control to the given usable client size.
-
-        ``base_client`` is the client size the control's current
-        geometry corresponds to; for a fresh snapshot it is the size at
-        snapshot time.
-        """
-        if control.widget is None or \
-                control.ctype in ("wToolbar", "wStatusbar", "wTimer",
-                                  "wMenuItem"):
+    def _scale_control(self, control, fx, fy):
+        """Multiply one control's geometry by the resize ratios."""
+        if control.widget is None or fx == 1.0 and fy == 1.0:
             return
-        if control.auto_base is None:
-            control.auto_base = (control.x, control.y, control.w, control.h)
-            control.auto_base_client = base_client if base_client is not None \
-                else (cw, ch)
-        base_w, base_h = control.auto_base_client
-        if base_w <= 0 or base_h <= 0:
+        if control.ctype in ("wToolbar", "wStatusbar", "wTimer",
+                             "wMenuItem"):
             return
-        fx = cw / base_w
-        fy = ch / base_h
-        if fx == 1.0 and fy == 1.0:
-            return
-        bx, by, bw, bh = control.auto_base
-        control.x = int(round(bx * fx))
-        control.y = int(round(by * fy))
-        control.w = max(1, int(round(bw * fx))) if bw else 0
-        control.h = max(1, int(round(bh * fy))) if bh else 0
+        if control.auto_geom is None:
+            control.auto_geom = [float(control.x), float(control.y),
+                                 float(control.w), float(control.h)]
+        geom = control.auto_geom
+        geom[0] *= fx
+        geom[1] *= fy
+        geom[2] *= fx
+        geom[3] *= fy
+        control.x = int(round(geom[0]))
+        control.y = int(round(geom[1]))
+        control.w = max(1, int(round(geom[2]))) if geom[2] else 0
+        control.h = max(1, int(round(geom[3]))) if geom[3] else 0
         control.widget.SetSize(self.S(control.x), self.S(control.y),
                                self.S(control.w), self.S(control.h))
         for child in list(self.controls.values()):
@@ -1609,8 +1606,7 @@ class GuiManager:
             if child.dock_side or child.anchor:
                 self._apply_anchor(child)
             else:
-                self._scale_control(child, cw, ch, base_client=(base_w,
-                                                                base_h))
+                self._scale_control(child, fx, fy)
 
     def _cmd_setanchor(self, args, line):
         control = self.require_control(str(args[0]), line)
@@ -2551,11 +2547,11 @@ class GuiManager:
                                      f"{what}: missing window name", line)
         window = self.require_window(str(args[0]), line)
         if window.statusbar is None:
-            if window.autoresize == "PROPORTIONAL":
-                # Snapshot plain controls against the pre-statusbar
-                # client, so the pass after creation compresses them
-                # into the smaller area instead of ending over the bar.
-                self._apply_autoresize(window)
+            # Record the reference client before creation so the pass
+            # after creation compresses controls sized for the larger
+            # area into the remaining space, instead of ending over the
+            # status bar.
+            self._apply_autoresize(window)
             statusbar = window.widget.CreateStatusBar(1)
             name = f"{window.name}.statusbar"
             control = Control(name, "wStatusbar", statusbar,
@@ -2563,8 +2559,7 @@ class GuiManager:
             control.extra = {"fields": 1}
             window.statusbar = control
             self.controls[name] = control
-            if window.autoresize == "PROPORTIONAL":
-                self._apply_autoresize(window)
+            self._apply_autoresize(window)
             self._apply_window_layout(window)
             self._apply_window_anchors(window)
         return window.statusbar

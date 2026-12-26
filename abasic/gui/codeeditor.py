@@ -118,8 +118,7 @@ class _ControlShim:
         self.anchor_base = None
         self.anchor_margins = None
         self.dock_side = None
-        self.auto_base = None
-        self.auto_base_client = None
+        self.auto_geom = None
         self.extra = {}
 
 
