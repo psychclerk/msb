@@ -47,6 +47,7 @@ MENU.SHORTCUT "mSave", "CTRL+S"
 
 ' ---------------------------------------------------------------- toolbar
 WCONTROL wToolbar 0 0 1000 34 0 "tbMain"
+SETDOCK "tbMain", "TOP"
 TOOLBAR.ADDBUTTON "tbMain", "btnNew", "New"
 TOOLBAR.ADDBUTTON "tbMain", "btnOpen", "Open"
 TOOLBAR.ADDBUTTON "tbMain", "btnSave", "Save"
@@ -76,7 +77,7 @@ WCONTROL wPanel 220 0 780 600 0 "panelMain"
 SETDOCK "panelMain", "FILL"
 
 ' ---------------------------------------------------------------- code editor
-WCONTROL wCodeEditor 8 8 764 470 "panelMain" "edCode"
+WCONTROL wCodeEditor 8 8 764 444 "panelMain" "edCode"
 CODE.SETLANGUAGE "edCode", "ABASIC"
 CODE.SETTHEME "edCode", "DARK"
 CODE.SETFONT "edCode", "Consolas,10"
@@ -86,10 +87,10 @@ CODE.SETFOLDING "edCode", TRUE
 SETANCHOR "edCode", "LEFT", "RIGHT", "TOP", "BOTTOM"
 
 ' ---------------------------------------------------------------- output pane
-WCONTROL wStatic 8 486 100 18 "panelMain" "lblOutput"
+WCONTROL wStatic 8 460 100 18 "panelMain" "lblOutput"
 SETTEXT "lblOutput", "Output"
 SETANCHOR "lblOutput", "BOTTOM"
-WCONTROL wEditarea 8 506 764 108 "panelMain" "edOutput"
+WCONTROL wEditarea 8 484 764 108 "panelMain" "edOutput"
 SETCONTROLPROP "edOutput", "READONLY", TRUE
 SETANCHOR "edOutput", "LEFT", "RIGHT", "BOTTOM"
 
@@ -379,6 +380,10 @@ IF KWARGS.COUNT > 0 THEN
     ELSE
         MESSAGEBOX "File not found: " + KWARGS.GET(0), "ABasic"
     ENDIF
+ELSE
+    refreshTitle()
+    refreshStatus()
+    scanOutline()
 ENDIF
 
 WAIT

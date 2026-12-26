@@ -529,6 +529,7 @@ class GuiManager:
         control = builder(name, container, x, y, w, h, line)
         control.parent_name = parent_name
         control.window_name = window_name
+        control.created_geom = (control.x, control.y, control.w, control.h)
         self.controls[name] = control
         if ctype != "wTimer":
             self._bind_common_events(control)
@@ -1246,6 +1247,10 @@ class GuiManager:
         if control.auto_base is not None:
             control.auto_base = (control.x, control.y,
                                  control.auto_base[2], control.auto_base[3])
+        if getattr(control, "created_geom", None) is not None:
+            control.created_geom = (control.x, control.y,
+                                    control.created_geom[2],
+                                    control.created_geom[3])
         if control.anchor:
             self._apply_anchor(control)
             return
@@ -1261,6 +1266,10 @@ class GuiManager:
         if control.auto_base is not None:
             control.auto_base = (control.auto_base[0], control.auto_base[1],
                                  control.w, control.h)
+        if getattr(control, "created_geom", None) is not None:
+            control.created_geom = (control.created_geom[0],
+                                    control.created_geom[1],
+                                    control.w, control.h)
         if control.widget is not None:
             control.widget.SetSize(
                 wx.Size(self.S(control.w), self.S(control.h)))
@@ -1520,12 +1529,16 @@ class GuiManager:
 
         Docks are allocated, anchors applied, and the auto-resize base
         snapshot taken with the window's final chrome (menu, toolbar,
-        statusbar) already in place.
+        statusbar) already in place. Anchor distances are re-recorded so
+        they reflect the final client size.
         """
         for window in self.windows.values():
             window.autoresize_base = None
             self._apply_autoresize(window)
             self._apply_window_layout(window)
+            for control in self.controls.values():
+                if control.window_name == window.name and control.anchor:
+                    control.anchor_base = None
             self._apply_window_anchors(window)
 
     def _apply_autoresize(self, window):
@@ -1554,6 +1567,8 @@ class GuiManager:
                 continue
             if control.parent_name in self.controls:
                 continue  # children are scaled from their container
+            if control.dock_side or control.anchor:
+                continue  # managed by the dock/anchor allocators
             self._scale_control(control, fx, fy)
 
     def _scale_control(self, control, fx, fy):
@@ -1588,18 +1603,40 @@ class GuiManager:
             if control.window_name == window.name and control.anchor:
                 self._apply_anchor(control)
 
+    def _record_anchor_margins(self, control):
+        """Snapshot the control's edge distances, in device pixels.
+
+        For a control inside a container the distances are taken from the
+        geometry the program gave both controls at creation, so the
+        result does not depend on whether docks or the statusbar have
+        already resized the parent when SETANCHOR runs. For a control
+        parented to the window itself the live client size is used (the
+        window chrome is final by the time anchors are applied).
+        """
+        parent_w, parent_h = control.widget.GetParent().GetClientSize()
+        parent_control = self.controls.get(control.parent_name)
+        created = getattr(control, "created_geom", None)
+        if parent_control is not None and created is not None:
+            parent_created = getattr(parent_control, "created_geom", None)
+            if parent_created is not None:
+                parent_w = self.S(parent_created[2])
+                parent_h = self.S(parent_created[3])
+            x, y, w, h = created
+        else:
+            x, y, w, h = control.x, control.y, control.w, control.h
+        control.anchor_base = (parent_w, parent_h)
+        control.anchor_margins = (
+            self.S(x),
+            parent_w - self.S(x + w),
+            self.S(y),
+            parent_h - self.S(y + h),
+        )
+
     def _apply_anchor(self, control):
         if not control.anchor or control.widget is None:
             return
         if control.anchor_base is None:
-            base_w, base_h = control.widget.GetParent().GetClientSize()
-            control.anchor_base = (base_w, base_h)
-            control.anchor_margins = (
-                self.S(control.x),
-                base_w - self.S(control.x + control.w),
-                self.S(control.y),
-                base_h - self.S(control.y + control.h),
-            )
+            self._record_anchor_margins(control)
         parent_w, parent_h = control.widget.GetParent().GetClientSize()
         base_w, base_h = control.anchor_base
         ml, mr, mt, mb = control.anchor_margins
