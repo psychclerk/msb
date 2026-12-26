@@ -551,7 +551,9 @@ class Parser:
         # expression statement: a call like showMessage("Hello")
         if isinstance(target, (ast.CallExpr, ast.MethodCall, ast.MemberExpr,
                                ast.IndexExpr)):
-            if self.at_end_of_statement():
+            tok = self.peek()
+            if tok.type in ("NEWLINE", "EOF") or (tok.type == ";"
+                                                  and tok.value == ";"):
                 return ast.ExprStmt(expr=target, line=line)
             # e.g. `colors.ADD("x")` already consumed; anything else falls
             # through to the command parser below.
