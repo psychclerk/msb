@@ -57,35 +57,40 @@ TOOLBAR.ADDBUTTON "tbMain", "btnPaste", "Paste"
 TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run"
 
 ' ---------------------------------------------------------------- SUB.FN.ID panel
-WCONTROL wStaticbox 8 44 210 570 0 "boxOutline"
+' The layout uses docked panels: panelLeft keeps a fixed width on the
+' left edge, panelMain takes the rest of the window, and both stretch
+' with the window on every resize (see the dock allocator in the GUI
+' backend). The controls inside each panel anchor to their panel.
+WCONTROL wPanel 0 0 220 600 0 "panelLeft"
+SETDOCK "panelLeft", "LEFT"
+
+WCONTROL wStaticbox 4 4 212 592 "panelLeft" "boxOutline"
 SETCONTROLPROP "boxOutline", "BGCOLOR", "#EFEFEF"
 SETTEXT "boxOutline", "SUB.FN.ID Panel"
-WCONTROL wListbox 16 74 194 530 "boxOutline" "lbOutline"
+SETANCHOR "boxOutline", "LEFT", "RIGHT", "TOP", "BOTTOM"
+WCONTROL wListbox 10 30 200 556 "boxOutline" "lbOutline"
+SETANCHOR "lbOutline", "LEFT", "RIGHT", "TOP", "BOTTOM"
+
+' ---------------------------------------------------------------- main area
+WCONTROL wPanel 220 0 780 600 0 "panelMain"
+SETDOCK "panelMain", "FILL"
 
 ' ---------------------------------------------------------------- code editor
-WCONTROL wCodeEditor 228 44 760 500 0 "edCode"
+WCONTROL wCodeEditor 8 8 764 470 "panelMain" "edCode"
 CODE.SETLANGUAGE "edCode", "ABASIC"
 CODE.SETTHEME "edCode", "DARK"
 CODE.SETFONT "edCode", "Consolas,10"
 CODE.SETLINENUMBERS "edCode", TRUE
 CODE.SETAUTINDENT "edCode", TRUE
 CODE.SETFOLDING "edCode", TRUE
+SETANCHOR "edCode", "LEFT", "RIGHT", "TOP", "BOTTOM"
 
 ' ---------------------------------------------------------------- output pane
-WCONTROL wStatic 228 550 100 18 0 "lblOutput"
+WCONTROL wStatic 8 486 100 18 "panelMain" "lblOutput"
 SETTEXT "lblOutput", "Output"
-WCONTROL wEditarea 228 570 760 92 0 "edOutput"
-SETCONTROLPROP "edOutput", "READONLY", TRUE
-
-' ---------------------------------------------------------------- resizing
-' Stretch the layout with the window: the toolbar and output pane span
-' the width, the outline panel and code editor span the height, and the
-' code editor grows in both directions.
-SETANCHOR "tbMain", "LEFT", "RIGHT"
-SETANCHOR "boxOutline", "TOP", "BOTTOM"
-SETANCHOR "lbOutline", "TOP", "BOTTOM"
-SETANCHOR "edCode", "LEFT", "RIGHT", "TOP", "BOTTOM"
 SETANCHOR "lblOutput", "BOTTOM"
+WCONTROL wEditarea 8 506 764 108 "panelMain" "edOutput"
+SETCONTROLPROP "edOutput", "READONLY", TRUE
 SETANCHOR "edOutput", "LEFT", "RIGHT", "BOTTOM"
 
 ' ---------------------------------------------------------------- status bar

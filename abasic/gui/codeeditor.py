@@ -117,6 +117,7 @@ class _ControlShim:
         self.anchor = ()
         self.anchor_base = None
         self.anchor_margins = None
+        self.dock_side = None
         self.extra = {}
 
 

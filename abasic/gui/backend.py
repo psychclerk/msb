@@ -137,6 +137,7 @@ class Control:
         self.anchor = ()
         self.anchor_base = None      # parent client size when anchored
         self.anchor_margins = None   # left, right, top, bottom in device px
+        self.dock_side = None        # TOP, BOTTOM, LEFT, RIGHT, FILL
         self.var = None          # compatibility with older backends
         self.extra = {}          # per-type state
         self.place_mode = "place"
@@ -315,6 +316,7 @@ class GuiManager:
                 window.height = int(round(height / self.scale))
                 frame.Layout()
                 self.fire(name, "RESIZE", x=width, y=height)
+                self._apply_window_layout(window)
                 self._apply_window_anchors(window)
             elif [position.x, position.y] != previous[2:]:
                 window.extra_geometry = [width, height, position.x,
@@ -1420,7 +1422,6 @@ class GuiManager:
 
     # docking and anchoring
     def _cmd_setdock(self, args, line):
-        import wx
         if len(args) < 2:
             raise RuntimeAbasicError("ArgumentException",
                                      "SETDOCK needs control and side", line)
@@ -1429,37 +1430,60 @@ class GuiManager:
         if side not in ("TOP", "BOTTOM", "LEFT", "RIGHT", "FILL", "NONE"):
             raise RuntimeAbasicError("ValueException",
                                      f"unknown dock side '{side}'", line)
-        if control.widget is None:
-            return
-        parent = control.widget.GetParent()
         if side == "NONE":
-            control.place_mode = "place"
+            control.dock_side = None
             self._place(control, control.x, control.y, control.w, control.h)
             return
-        control.place_mode = "sizer"
-        control.place_options = {"side": side}
-        sizer = parent.GetSizer()
-        if sizer is None:
-            sizer = wx.BoxSizer(wx.VERTICAL)
-            parent.SetSizer(sizer, False)
-        if isinstance(sizer, wx.BoxSizer) \
-                and sizer.GetOrientation() == wx.VERTICAL:
-            if side == "BOTTOM":
-                sizer.Add(control.widget, 0, wx.EXPAND | wx.ALIGN_BOTTOM)
-            elif side in ("LEFT", "RIGHT"):
-                horizontal = wx.BoxSizer(wx.HORIZONTAL)
-                if side == "RIGHT":
-                    horizontal.AddStretchSpacer()
-                horizontal.Add(control.widget, 0, wx.EXPAND)
-                if side == "LEFT":
-                    sizer.Prepend(horizontal)
-                else:
-                    sizer.Add(horizontal)
-            else:
-                sizer.Add(control.widget, 1, wx.EXPAND)
-        else:
-            sizer.Add(control.widget, 1, wx.EXPAND)
-        parent.Layout()
+        control.dock_side = side
+        window = self.windows.get(control.window_name)
+        if window is not None:
+            self._apply_window_layout(window)
+
+    def _apply_window_layout(self, window):
+        """Allocate docked controls around the window's client rectangle.
+
+        Docks are consumed in creation order: LEFT/RIGHT take a
+        full-height strip off the remaining rectangle (the control keeps
+        its width), TOP/BOTTOM take a full-width strip (the control keeps
+        its height), and FILL takes whatever remains. Runs on every
+        window resize and once before the event loop starts.
+        """
+        frame = window.widget
+        rx, ry, rw, rh = 0, 0, *frame.GetClientSize()
+        for control in list(self.controls.values()):
+            if control.window_name != window.name or \
+                    not control.dock_side or control.widget is None:
+                continue
+            side = control.dock_side
+            sw, sh = self.S(control.w), self.S(control.h)
+            if side == "LEFT":
+                dx, dy, dw, dh = rx, ry, sw, rh
+                rx += sw
+                rw -= sw
+            elif side == "RIGHT":
+                dx, dy, dw, dh = rx + rw - sw, ry, sw, rh
+                rw -= sw
+            elif side == "TOP":
+                dx, dy, dw, dh = rx, ry, rw, sh
+                ry += sh
+                rh -= sh
+            elif side == "BOTTOM":
+                dx, dy, dw, dh = rx, ry + rh - sh, rw, sh
+                rh -= sh
+            else:  # FILL
+                dx, dy, dw, dh = rx, ry, rw, rh
+            control.x = int(round(dx / self.scale))
+            control.y = int(round(dy / self.scale))
+            control.w = int(round(dw / self.scale))
+            control.h = int(round(dh / self.scale))
+            control.widget.SetSize(self.S(control.x), self.S(control.y),
+                                   self.S(control.w), self.S(control.h))
+            self._apply_child_anchors(control)
+
+    def _apply_child_anchors(self, control):
+        for child in self.controls.values():
+            if child.parent_name == control.name and child.anchor:
+                self._apply_anchor(child)
 
     def _cmd_setanchor(self, args, line):
         control = self.require_control(str(args[0]), line)
@@ -2466,6 +2490,9 @@ class GuiManager:
         self.interp.run_app_handlers("START")
         if self._ended or not self.windows:
             return
+        for window in self.windows.values():
+            self._apply_window_layout(window)
+            self._apply_window_anchors(window)
         self._loop_running = True
         try:
             self.app.MainLoop()

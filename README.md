@@ -958,8 +958,15 @@ SETANCHOR "btnSave", "RIGHT", "BOTTOM"   ' keeps its distance on resize
 SETANCHOR "edCode", "LEFT", "RIGHT", "TOP", "BOTTOM"   ' stretches both ways
 ```
 
+Docking allocates the window's client area in creation order: each
+`LEFT`/`RIGHT` dock takes a full-height strip (the control keeps its
+width), each `TOP`/`BOTTOM` dock takes a full-width strip (the control
+keeps its height), and `FILL` takes whatever remains. Docked panels
+follow the window on every resize; put your controls inside a docked
+`wPanel` and anchor them to the panel to stretch with it.
+
 Anchoring a control to opposite edges stretches it: `LEFT+RIGHT` resizes
-the width with the window, `TOP+BOTTOM` the height. Anchored children of
+the width with its parent, `TOP+BOTTOM` the height. Anchored children of
 a container follow the container when it is anchored and resized.
 
 ```basic
