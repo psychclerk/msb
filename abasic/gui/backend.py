@@ -309,7 +309,8 @@ class GuiManager:
         frame = window.widget
         name = window.name
 
-        def on_size(_event):
+        def on_size(event):
+            event.Skip()  # let the frame's own resize processing run
             width, height = frame.GetClientSize()
             position = frame.GetPosition()
             previous = window.extra_geometry
@@ -327,8 +328,13 @@ class GuiManager:
                 window.extra_geometry = [width, height, position.x,
                                          position.y]
                 self.fire(name, "MOVE", x=position.x, y=position.y)
+            if window.statusbar is not None and \
+                    window.statusbar.widget is not None:
+                bar = window.statusbar.widget
+                bar.SetSize(wx.Size(width, bar.GetSize().height))
 
-        def on_move(_event):
+        def on_move(event):
+            event.Skip()
             width, height = frame.GetClientSize()
             position = frame.GetPosition()
             previous = window.extra_geometry
@@ -346,6 +352,7 @@ class GuiManager:
             event.Skip()
 
         def on_iconize(event):
+            event.Skip()
             if event.IsIconized():
                 window.was_mapped = False
                 self.fire(name, "MINIMIZE")
@@ -353,7 +360,8 @@ class GuiManager:
                 self.fire(name, "RESTORE")
             window.was_mapped = not event.IsIconized()
 
-        def on_maximize(_event):
+        def on_maximize(event):
+            event.Skip()
             self.fire(name, "MAXIMIZE")
 
         def on_activate(event):
@@ -1583,8 +1591,7 @@ class GuiManager:
         """Multiply one control's geometry by the resize ratios."""
         if control.widget is None or fx == 1.0 and fy == 1.0:
             return
-        if control.ctype in ("wToolbar", "wStatusbar", "wTimer",
-                             "wMenuItem"):
+        if control.ctype in ("wStatusbar", "wTimer", "wMenuItem"):
             return
         if control.auto_geom is None:
             control.auto_geom = [float(control.x), float(control.y),
