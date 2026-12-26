@@ -12,40 +12,45 @@
 '   - status bar: file location, line/column, line count
 '   - menus, F5 to run, debounced outline scanning
 
-WIN "mainWindow" 1000 680 "ABasic:untitled.bas"
+WIN "mainWindow" 1240 700 "ABasic:untitled.bas"
 SETWINRESIZABLE "mainWindow", TRUE
 
 ' ---------------------------------------------------------------- program state
 DEFLIST openPaths
 DEFLIST tabDirty
+DEFLIST tabEditors
 DEFLIST outlineLines
 DEFBOOL loading
 DEFSTR panelMode
+DEFINT bufferCount
 
 ' ---------------------------------------------------------------- toolbar
-WCONTROL wToolbar 0 0 1000 34 0 "tbMain"
+WCONTROL wToolbar 0 0 1240 34 0 "tbMain"
 TOOLBAR.ADDBUTTON "tbMain", "btnNew", "New", ENV.APPDIR + "/icons/new.png", "New file"
 TOOLBAR.ADDBUTTON "tbMain", "btnOpen", "Open", ENV.APPDIR + "/icons/open.png", "Open file"
 TOOLBAR.ADDBUTTON "tbMain", "btnSave", "Save", ENV.APPDIR + "/icons/save.png", "Save file"
+TOOLBAR.ADDBUTTON "tbMain", "btnSaveAs", "Save As", ENV.APPDIR + "/icons/save.png", "Save as a new file"
 TOOLBAR.ADDBUTTON "tbMain", "btnUndo", "Undo", ENV.APPDIR + "/icons/undo.png", "Undo"
 TOOLBAR.ADDBUTTON "tbMain", "btnCut", "Cut", ENV.APPDIR + "/icons/cut.png", "Cut"
 TOOLBAR.ADDBUTTON "tbMain", "btnCopy", "Copy", ENV.APPDIR + "/icons/copy.png", "Copy"
 TOOLBAR.ADDBUTTON "tbMain", "btnPaste", "Paste", ENV.APPDIR + "/icons/paste.png", "Paste"
 TOOLBAR.ADDSEPARATOR "tbMain"
 TOOLBAR.ADDBUTTON "tbMain", "btnFind", "Find", ENV.APPDIR + "/icons/find.png", "Find / Replace"
+TOOLBAR.ADDBUTTON "tbMain", "btnCode", "CODE", ENV.APPDIR + "/icons/code.png", "SUB.FN.ID view"
 TOOLBAR.ADDBUTTON "tbMain", "btnGui", "GUI", ENV.APPDIR + "/icons/gui.png", "List GUI elements"
 TOOLBAR.ADDBUTTON "tbMain", "btnVars", "VARS", ENV.APPDIR + "/icons/vars.png", "List variables"
+TOOLBAR.ADDBUTTON "tbMain", "btnCloseTab", "Close", ENV.APPDIR + "/icons/close.png", "Close the current tab"
 TOOLBAR.ADDSEPARATOR "tbMain"
 TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run", ENV.APPDIR + "/icons/run.png", "Run (F5)"
 
 ' ---------------------------------------------------------------- code navigation
-WCONTROL wStaticbox 8 44 210 570 0 "boxOutline"
+WCONTROL wStaticbox 8 44 210 600 0 "boxOutline"
 SETCONTROLPROP "boxOutline", "BGCOLOR", "#EFEFEF"
 SETTEXT "boxOutline", "Code Navigation"
-WCONTROL wListbox 16 78 194 528 0 "lbOutline"
+WCONTROL wListbox 16 78 194 558 0 "lbOutline"
 
 ' ---------------------------------------------------------------- tabbed editors
-WCONTROL wTabcontrol 228 44 760 570 0 "tabs"
+WCONTROL wTabcontrol 228 44 1004 600 0 "tabs"
 
 ' ---------------------------------------------------------------- find / replace
 WIN "findWin" 380 200 "Find / Replace"
@@ -87,7 +92,10 @@ FUNCTION curIndex() AS INTEGER
 ENDFUNCTION
 
 FUNCTION curEditor() AS STRING
-    RETURN "ed" + STR$(curIndex())
+    IF tabEditors.COUNT = 0 THEN
+        RETURN ""
+    ENDIF
+    RETURN tabEditors[curIndex()]
 ENDFUNCTION
 
 FUNCTION curPath() AS STRING
@@ -190,6 +198,10 @@ SUB refreshStatus()
         where = "untitled.bas"
     ELSE
         where = curPath()
+    ENDIF
+    IF curEditor() = "" THEN
+        STATUS.SETTEXT "mainWindow", "Location: " + where
+        RETURN
     ENDIF
     ln = CODE.GETLINE(curEditor())
     col = CODE.GETCOLUMN(curEditor())
@@ -376,9 +388,10 @@ SUB openBuffer(path AS STRING, title AS STRING)
     loading = TRUE
     i = TAB.COUNT("tabs")
     TAB.ADD "tabs", title
-    parentName = "tabs.tab" + STR$(i)
-    edName = "ed" + STR$(i)
-    WCONTROL wCodeEditor 2 2 750 530 parentName edName
+    parentName = TAB.GETNAME("tabs", i)
+    edName = "ed" + STR$(bufferCount)
+    bufferCount = bufferCount + 1
+    WCONTROL wCodeEditor 2 2 998 566 parentName edName
     CODE.SETLANGUAGE edName, "ABASIC"
     CODE.SETTHEME edName, "DARK"
     CODE.SETFONT edName, "Consolas,10"
@@ -391,6 +404,7 @@ SUB openBuffer(path AS STRING, title AS STRING)
     ENDIF
     openPaths.ADD(path)
     tabDirty.ADD(FALSE)
+    tabEditors.ADD(edName)
     loading = FALSE
     TAB.SELECT "tabs", i
     panelMode = "CODE"
@@ -411,6 +425,47 @@ SUB openPath(path AS STRING)
         i = i + 1
     ENDWHILE
     openBuffer(path, baseName(path))
+ENDSUB
+
+FUNCTION anyDirty() AS BOOLEAN
+    DEFINT i
+    i = 0
+    WHILE i < tabDirty.COUNT
+        IF tabDirty[i] THEN
+            RETURN TRUE
+        ENDIF
+        i = i + 1
+    ENDWHILE
+    RETURN FALSE
+ENDFUNCTION
+
+SUB closeTab()
+    DEFINT i, count
+    count = TAB.COUNT("tabs")
+    IF count = 0 THEN
+        RETURN
+    ENDIF
+    i = curIndex()
+    IF anyDirty() THEN
+        IF CONFIRM("Unsaved changes. Close this tab anyway?") = FALSE THEN
+            RETURN
+        ENDIF
+    ENDIF
+    TAB.DELETE "tabs", i
+    openPaths.REMOVE(i)
+    tabDirty.REMOVE(i)
+    tabEditors.REMOVE(i)
+    count = TAB.COUNT("tabs")
+    IF count = 0 THEN
+        openBuffer("", "untitled.bas")
+        RETURN
+    ENDIF
+    IF i >= count THEN
+        i = count - 1
+    ENDIF
+    TAB.SELECT "tabs", i
+    refreshAll()
+    SETFOCUS curEditor()
 ENDSUB
 
 ' ---------------------------------------------------------------- file actions
@@ -532,6 +587,15 @@ ENDSUB
 SUBID "btnSave" ON CLICK
     doSave()
 ENDSUB
+SUBID "btnSaveAs" ON CLICK
+    doSaveAs()
+ENDSUB
+SUBID "btnCode" ON CLICK
+    scanOutline()
+ENDSUB
+SUBID "btnCloseTab" ON CLICK
+    closeTab()
+ENDSUB
 SUBID "btnUndo" ON CLICK
     CODE.UNDO curEditor()
 ENDSUB
@@ -580,6 +644,9 @@ ENDSUB
 SUBID "mSaveAs" ON CLICK
     doSaveAs()
 ENDSUB
+SUBID "mCloseTab" ON CLICK
+    closeTab()
+ENDSUB
 SUBID "mExit" ON CLICK
     APP.EXIT
 ENDSUB
@@ -606,6 +673,14 @@ SUBID "mRun" ON CLICK
 ENDSUB
 SUBID "mAbout" ON CLICK
     MESSAGEBOX "ABasic code editor - written in ABasic.", "About"
+ENDSUB
+
+SUBID "mainWindow" ON CLOSE
+    IF anyDirty() THEN
+        IF CONFIRM("Some files have unsaved changes. Quit anyway?") = FALSE THEN
+            EVENT.CANCEL = TRUE
+        ENDIF
+    ENDIF
 ENDSUB
 
 HOTKEY "F5", "hkRun"
@@ -650,6 +725,7 @@ ADDMENUITEM "mainMenu", "File", "New", "mNew"
 ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
 ADDMENUITEM "mainMenu", "File", "Save", "mSave"
 ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
+ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
 ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
 ADDMENU "mainMenu", "Edit"
 ADDMENUITEM "mainMenu", "Edit", "Undo", "mUndo"

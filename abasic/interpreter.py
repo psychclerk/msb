@@ -767,6 +767,15 @@ class Interpreter:
             if exc.stack is None:
                 exc.stack = list(self.call_stack)
             self.report_handler_error(exc)
+        except Exception as exc:
+            # non-ABasic runtime failures (e.g. wx "wrapped C/C++ object
+            # has been deleted") get the same report instead of a raw
+            # traceback that kills the handler
+            wrapped = RuntimeAbasicError("GuiException",
+                                         f"{type(exc).__name__}: {exc}",
+                                         None)
+            wrapped.stack = list(self.call_stack)
+            self.report_handler_error(wrapped)
         finally:
             self.current_event = previous
             if self.call_stack:

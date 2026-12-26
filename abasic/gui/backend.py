@@ -429,6 +429,15 @@ class GuiManager:
             if info and info.get("CANCEL"):
                 event.Veto()
                 return
+            if self.interp.event_decls.get((name, "CLOSE")) is None \
+                    and not self._is_main_window(window):
+                # no CLOSE handler and not the main window: closing the
+                # window with its X only hides it, so SHOWWIN can bring
+                # it back later instead of finding a deleted frame
+                window.visible = False
+                window.widget.Hide()
+                event.Veto()
+                return
             self._destroy_window(window)
             event.Skip()
 
@@ -474,6 +483,10 @@ class GuiManager:
         self._track_key(event, event_name == "KEYDOWN")
         self.fire(window.name, event_name, key=_key_name(event.GetKeyCode()))
         event.Skip()
+
+    def _is_main_window(self, window):
+        return bool(self.windows) and \
+            next(iter(self.windows)) == window.name
 
     def _destroy_window(self, window):
         window.widget.Destroy()
@@ -2693,14 +2706,39 @@ class GuiManager:
         if 0 <= index < control.widget.GetPageCount():
             page = control.widget.GetPage(index)
             control.widget.RemovePage(index)
+            page_ctrl = next((c for c in self.controls.values()
+                              if c.widget is page), None)
             page.Destroy()
-            for name, other in list(self.controls.items()):
-                if other.widget is page:
-                    self.controls.pop(name, None)
+            if page_ctrl is not None:
+                self._forget_control_tree(page_ctrl)
+            else:
+                for name, other in list(self.controls.items()):
+                    if other.widget is page:
+                        self.controls.pop(name, None)
+
+    def _forget_control_tree(self, control):
+        """Remove a control and every control created inside it."""
+        for child in list(self.controls.values()):
+            if child.parent_name == control.name:
+                self._forget_control_tree(child)
+        self.controls.pop(control.name, None)
 
     def _tab_count(self, args, line):
         control = self._tab_control(args, line, "TAB.COUNT")
         return control.widget.GetPageCount()
+
+    def _tab_getname(self, args, line):
+        control = self._tab_control(args, line, "TAB.GETNAME")
+        index = int(args[1])
+        if not (0 <= index < control.widget.GetPageCount()):
+            raise RuntimeAbasicError("IndexException",
+                                     f"tab {index} out of range", line)
+        page = control.widget.GetPage(index)
+        for other in self.controls.values():
+            if other.ctype == "wTab" and other.widget is page:
+                return other.name
+        raise RuntimeAbasicError("GuiException",
+                                 f"tab {index} has no page control", line)
 
     def _tab_settitle(self, args, line):
         control = self._tab_control(args, line, "TAB.SETTITLE")
@@ -2792,6 +2830,7 @@ class GuiManager:
             bitmap = load_bitmap(str(args[3]), line)
             button.SetBitmap(bitmap)
             button.SetBitmapPosition(wx.LEFT)
+            button.SetBitmapMargins(self.S(2), self.S(1))
             self.menu_icons.append(bitmap)
         if len(args) > 4 and args[4]:
             button.SetToolTip(str(args[4]))
@@ -2799,7 +2838,7 @@ class GuiManager:
         if sizer is None:
             sizer = wx.BoxSizer(wx.HORIZONTAL)
             control.widget.SetSizer(sizer)
-        sizer.Add(button, 0, wx.ALL, self.S(2))
+        sizer.Add(button, 0, wx.ALL, self.S(1))
         control.widget.Layout()
         self.controls[button_name] = Control(button_name, "wButton", button,
                                              control.name,
@@ -2812,7 +2851,7 @@ class GuiManager:
         if sizer is None:
             sizer = wx.BoxSizer(wx.HORIZONTAL)
             control.widget.SetSizer(sizer)
-        sizer.AddSpacer(self.S(8))
+        sizer.AddSpacer(self.S(6))
         control.widget.Layout()
 
     # -- event loop ------------------------------------------------------------
@@ -2956,6 +2995,7 @@ class GuiManager:
         ("TREE", "GETCHECKED"): _tree_getchecked,
         ("TAB", "COUNT"): _tab_count,
         ("TAB", "GETSELECTED"): _tab_getselected,
+        ("TAB", "GETNAME"): _tab_getname,
         ("LISTBOX", "GETSELECTED"): _lb_getselected,
     }
 
