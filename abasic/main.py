@@ -1,8 +1,13 @@
-"""Command-line entry point for ABasic (the ABasic implementation).
+"""Command-line entry point for ABasic.
 
 Usage:
     abasic program.bas [args...]          run a program
-    abasic --check program.bas            compile (lex, parse) only
+    abasic --check program.bas            compile: lex, parse, semantic check
+    abasic --deps program.bas             list required stdlib modules
+    abasic --build program.bas            build a self-contained executable
+        -o out.pyz                        output path (default: program.pyz)
+        --debug                           debug build (full package + source)
+        --release                         release build (dead code eliminated)
     abasic --tokens program.bas           dump the token stream
     abasic --ast program.bas              dump the AST
 """
@@ -73,14 +78,24 @@ def main(argv: list[str] | None = None) -> int:
     mode = "run"
     path = None
     rest: list[str] = []
-    for index, arg in enumerate(argv):
-        if arg in ("--check", "--tokens", "--ast") and path is None:
+    output_path = None
+    build_mode = "release"
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("--check", "--tokens", "--ast", "--deps", "--build") \
+                and path is None:
             mode = arg[2:]
-            continue
-        if path is None:
+        elif arg == "-o" and index + 1 < len(argv):
+            index += 1
+            output_path = argv[index]
+        elif arg in ("--debug", "--release"):
+            build_mode = arg[2:]
+        elif path is None:
             path = arg
         else:
             rest.append(arg)
+        index += 1
     if path is None:
         print(__doc__)
         return 2
@@ -97,13 +112,27 @@ def main(argv: list[str] | None = None) -> int:
                 if token.type != "NEWLINE":
                     print(f"{token.line:4} {token.type:<10} {token.value!r}")
             return 0
+        from .compiler import (build_executable, required_modules,
+                               semantic_check)
         program = parse(source)
         if mode == "ast":
             for stmt in program.body:
                 print(_pp(stmt))
             return 0
         if mode == "check":
-            print(f"{path}: syntax OK ({len(program.body)} statements)")
+            warnings = semantic_check(program)
+            for warning in warnings:
+                print(f"warning: {warning}")
+            print(f"{path}: compile OK ({len(program.body)} statements, "
+                  f"{len(warnings)} warning(s))")
+            return 0
+        if mode == "deps":
+            modules = required_modules(program)
+            print("\n".join(modules) if modules else "(no stdlib modules)")
+            return 0
+        if mode == "build":
+            output = output_path or os.path.splitext(path)[0] + ".pyz"
+            build_executable(path, output, mode=build_mode)
             return 0
         interpreter = Interpreter(program, script_path=path,
                                   program_args=[path] + rest)

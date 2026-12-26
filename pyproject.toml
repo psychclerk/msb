@@ -12,6 +12,9 @@ license = { text = "MIT" }
 authors = [{ name = "ABasic contributors" }]
 keywords = ["basic", "interpreter", "gui", "language", "abasic"]
 
+[project.optional-dependencies]
+browser = ["tkinterweb>=4.0"]
+
 [project.scripts]
 abasic = "abasic.main:main"
 

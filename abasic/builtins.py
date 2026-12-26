@@ -73,6 +73,18 @@ def to_string(value, line=None):
 
 BUILTIN_CONSTANTS = {"PI": _math.pi, "E": _math.e}
 
+# Names resolvable as global built-in calls (for the semantic checker).
+BUILTIN_NAMES = {
+    "RND", "SIN", "COS", "TAN", "SQR", "INT", "LN", "LOG", "EXP", "ABS",
+    "SGN", "MIN", "MAX",
+    "STRLEN", "LEFT$", "RIGHT$", "MID$", "INSTR", "CHR$", "STR$", "VAL",
+    "TRIM$", "UPPER$", "LOWER$", "REPLACE$", "SPLIT$", "JOIN$",
+    "CONVERT", "TYPEOF", "ISNULL", "ISNUMBER", "ISSTRING", "ISBOOLEAN",
+    "ISLIST", "ISDICT",
+    "DATE", "TIME", "DATETIME", "NOW", "TODAY", "DATEADD", "DATEDIFF",
+    "FORMATDATE", "FORMATTIME",
+}
+
 
 def call_builtin(name: str, args: list, line: int | None = None):
     """Dispatch a global built-in call. ``args`` are positional ABasic values."""

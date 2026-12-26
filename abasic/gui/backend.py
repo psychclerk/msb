@@ -51,7 +51,7 @@ CONTROL_TYPES = {
     "wRadiobutton", "wCombobox", "wListbox", "wProgressbar", "wSlider",
     "wDatepicker", "wImage", "wListview", "wTreeview", "wTabcontrol",
     "wPanel", "wStaticbox", "wSplitter", "wToolbar", "wStatusbar",
-    "wCodeEditor", "wCanvas", "wTimer",
+    "wCodeEditor", "wCanvas", "wBrowser", "wTimer",
 }
 
 EVENTS_WITH_VALUE = {"CHANGE", "INPUT", "SELECT", "TICK"}
@@ -97,6 +97,8 @@ class GuiManager:
         self.windows: dict[str, AbasicWindow] = {}
         self.controls: dict[str, Control] = {}
         self.menus: dict[str, dict] = {}
+        self.menu_items: dict[str, tuple] = {}
+        self.menu_icons: list = []
         self.current_fill = "black"
         self.draw_color = "black"
         self._key_state = set()
@@ -173,7 +175,54 @@ class GuiManager:
                         lambda: self.close_window(name, None))
         window = AbasicWindow(name, widget, width, height, str(title))
         self.windows[name] = window
+        self._bind_window_events(window)
+        widget.after_idle(lambda: self.fire(name, "CREATE"))
         return window
+
+    def _bind_window_events(self, window):
+        widget = window.widget
+        name = window.name
+        window.extra_geometry = [widget.winfo_width(), widget.winfo_height(),
+                                 widget.winfo_x(), widget.winfo_y()]
+
+        def on_configure(_event):
+            width = widget.winfo_width()
+            height = widget.winfo_height()
+            x = widget.winfo_x()
+            y = widget.winfo_y()
+            previous = window.extra_geometry
+            if [width, height, x, y] == previous:
+                return
+            window.extra_geometry = [width, height, x, y]
+            if [width, height] != previous[:2]:
+                self.fire(name, "RESIZE", x=width, y=height)
+            if [x, y] != previous[2:]:
+                self.fire(name, "MOVE", x=x, y=y)
+
+        widget.bind("<Configure>", on_configure, add="+")
+        widget.bind("<FocusIn>", lambda _e: self.fire(name, "FOCUS"), add="+")
+        widget.bind("<FocusOut>", lambda _e: self.fire(name, "BLUR"), add="+")
+        widget.bind("<KeyPress>", lambda e: self.fire(
+            name, "KEYDOWN", key=e.keysym), add="+")
+        widget.bind("<KeyRelease>", lambda e: self.fire(
+            name, "KEYUP", key=e.keysym), add="+")
+        widget.bind("<Unmap>", lambda _e: self._window_state_change(
+            window, unmapped=True), add="+")
+        widget.bind("<Map>", lambda _e: self._window_state_change(
+            window, unmapped=False), add="+")
+
+    def _window_state_change(self, window, unmapped):
+        try:
+            state = window.widget.state()
+        except Exception:
+            return
+        if unmapped and state == "iconified":
+            self.fire(window.name, "MINIMIZE")
+        elif not unmapped:
+            if state == "zoomed":
+                self.fire(window.name, "MAXIMIZE")
+            else:
+                self.fire(window.name, "RESTORE")
 
     def close_window(self, name, line=None):
         window = self.require_window(name, line)
@@ -203,9 +252,12 @@ class GuiManager:
             self.require_window(name, line).widget.deiconify()
         elif cmd == "HIDEWIN":
             self.require_window(name, line).widget.withdraw()
-        elif cmd == "MAXIMIZEWIN":
-            self.require_window(name, line).widget.state("zoomed")
-        elif cmd == "MINIMIZEWIN":
+        elif cmd == "MAXIMIZEWIN" or cmd == "SETWINMAXIMIZE":
+            try:
+                self.require_window(name, line).widget.state("zoomed")
+            except Exception:
+                pass  # no window manager (e.g. X11 without WM)
+        elif cmd == "MINIMIZEWIN" or cmd == "SETWINMINIMIZE":
             self.require_window(name, line).widget.iconify()
         elif cmd == "RESTOREWIN":
             self.require_window(name, line).widget.deiconify()
@@ -294,10 +346,42 @@ class GuiManager:
         control.parent_name = parent_name
         control.window_name = window_name
         self.controls[name] = control
+        if ctype != "wTimer":
+            self._bind_common_events(control)
         parent_control = self.controls.get(parent_name)
         if parent_control is not None and parent_control.extra.get("layout"):
             self._pack_managed(control, parent_control)
         return control
+
+    def _bind_common_events(self, control):
+        widget = control.widget
+        if widget is None:
+            return
+        name = control.name
+
+        def event_name(key):
+            return name, key
+
+        widget.bind("<Enter>", lambda _e: self.fire(name, "ENTER"), add="+")
+        widget.bind("<Leave>", lambda _e: self.fire(name, "LEAVE"), add="+")
+        widget.bind("<FocusIn>", lambda _e: self.fire(name, "FOCUS"), add="+")
+        widget.bind("<FocusOut>", lambda _e: self.fire(name, "BLUR"), add="+")
+        widget.bind("<Button-1>", lambda e: self.fire(
+            name, "MOUSEDOWN", x=e.x, y=e.y), add="+")
+        widget.bind("<ButtonRelease-1>", lambda e: self.fire(
+            name, "MOUSEUP", x=e.x, y=e.y), add="+")
+        widget.bind("<Motion>", lambda e: self.fire(
+            name, "MOUSEMOVE", x=e.x, y=e.y), add="+")
+        widget.bind("<MouseWheel>", lambda e: self.fire(
+            name, "SCROLL", value=e.delta), add="+")
+        widget.bind("<Button-4>", lambda _e: self.fire(
+            name, "SCROLL", value=-1), add="+")
+        widget.bind("<Button-5>", lambda _e: self.fire(
+            name, "SCROLL", value=1), add="+")
+        widget.bind("<KeyPress>", lambda e: self.fire(
+            name, "KEYDOWN", key=e.keysym), add="+")
+        widget.bind("<KeyRelease>", lambda e: self.fire(
+            name, "KEYUP", key=e.keysym), add="+")
 
     def _pack_managed(self, control, parent):
         mode = parent.extra["layout"]
@@ -351,8 +435,9 @@ class GuiManager:
     def _build_editbox(self, name, container, x, y, w, h, line):
         var = self._make_var("s")
         widget = self.tk.Entry(container, textvariable=var)
-        var.trace_add("write", lambda *_a: self.fire(name, "CHANGE",
-                                                     value=var.get()))
+        var.trace_add("write", lambda *_a: (
+            self.fire(name, "CHANGE", value=var.get()),
+            self.fire(name, "INPUT", value=var.get())))
         control = Control(name, "wEditbox", widget, "", "", x, y, w, h)
         control.var = var
         self._place(control, x, y, w, h)
@@ -408,15 +493,23 @@ class GuiManager:
         return value if isinstance(value, int) else None
 
     def _build_listbox(self, name, container, x, y, w, h, line):
-        widget = self.tk.Listbox(container, exportselection=False)
-        widget.bind("<<ListboxSelect>>", lambda _e: self.fire(
-            name, "SELECT", index=self._selection_index(widget),
-            value=self._selected_text(widget)))
+        widget = self.tk.Listbox(container, exportselection=False,
+                                 selectmode="browse")
+        widget.bind("<<ListboxSelect>>", lambda _e: self._listbox_selection(
+            name, widget))
         widget.bind("<Double-Button-1>", lambda _e: self.fire(
             name, "DOUBLECLICK", index=self._selection_index(widget)))
         control = Control(name, "wListbox", widget, "", "", x, y, w, h)
         self._place(control, x, y, w, h)
         return control
+
+    def _listbox_selection(self, name, widget):
+        index = self._selection_index(widget)
+        if index is None:
+            self.fire(name, "DESELECT", value=None)
+        else:
+            self.fire(name, "SELECT", index=index,
+                      value=widget.get(index))
 
     @staticmethod
     def _selection_index(widget):
@@ -462,6 +555,7 @@ class GuiManager:
     def _build_listview(self, name, container, x, y, w, h, line):
         from tkinter import ttk
         widget = ttk.Treeview(container, show="headings", columns=())
+        widget.tag_configure("stripe", background="#F2F2F2")
         widget.bind("<<TreeviewSelect>>", lambda _e: self.fire(
             name, "SELECT", index=self._listview_row_index(widget)))
         widget.bind("<Double-Button-1>", lambda _e: self.fire(
@@ -470,14 +564,89 @@ class GuiManager:
                     add="+")
         control = Control(name, "wListview", widget, "", "", x, y, w, h)
         control.extra["columns"] = []
+        control.extra["stripes"] = False
+        control.extra["checkboxes"] = False
+        control.extra["checked"] = set()
         self._place(control, x, y, w, h)
         return control
 
-    def _listview_row_index(self, widget):
+    @staticmethod
+    def _listview_row_index(widget):
         selection = widget.selection()
         if not selection:
             return None
         return widget.index(selection[0])
+
+    def _listview_retint(self, control):
+        widget = control.widget
+        for position, iid in enumerate(widget.get_children()):
+            tags = [t for t in widget.item(iid, "tags")
+                    if t != "stripe"]
+            if control.extra.get("stripes") and position % 2 == 1:
+                tags.append("stripe")
+            widget.item(iid, tags=tags)
+
+    def _lv_selectmode(self, args, line):
+        control = self._listview(args, line, "LISTVIEW.SELECTMODE")
+        mode = str(args[1]).upper() if len(args) > 1 else "SINGLE"
+        modes = {"SINGLE": "browse", "MULTI": "extended",
+                 "EXTENDED": "extended", "NONE": "none"}
+        if mode not in modes:
+            raise RuntimeAbasicError(
+                "ValueException",
+                f"unknown select mode '{args[1]}' (use SINGLE, MULTI, "
+                "EXTENDED, NONE)", line)
+        control.widget.config(selectmode=modes[mode])
+
+    def _lv_getselectedrows(self, args, line):
+        control = self._listview(args, line, "LISTVIEW.GETSELECTEDROWS")
+        widget = control.widget
+        return AbasicList([widget.index(iid)
+                           for iid in widget.selection()])
+
+    def _lv_setstripes(self, args, line):
+        control = self._listview(args, line, "LISTVIEW.STRIPES")
+        control.extra["stripes"] = bool(args[1])
+        self._listview_retint(control)
+
+    def _lv_setcheckboxes(self, args, line):
+        control = self._listview(args, line, "LISTVIEW.CHECKBOXES")
+        control.extra["checkboxes"] = bool(args[1])
+        if control.extra["checkboxes"]:
+            control.widget.bind("<Button-1>",
+                                self._listview_checkbox_click(control),
+                                add="+")
+
+    def _listview_checkbox_click(self, control):
+        def handler(event):
+            if not control.extra.get("checkboxes"):
+                return
+            if event.x > self.S(24):
+                return
+            iid = control.widget.identify_row(event.y)
+            if not iid:
+                return
+            index = control.widget.index(iid)
+            checked = control.extra["checked"]
+            if index in checked:
+                checked.discard(index)
+            else:
+                checked.add(index)
+            self._listview_repaint_check(control, iid, index in checked)
+            self.fire(control.name, "CHECK", index=index,
+                      value=index in checked)
+        return handler
+
+    def _listview_repaint_check(self, control, iid, checked):
+        values = list(control.widget.item(iid, "values"))
+        if values:
+            text = values[0]
+            for glyph in ("☑ ", "☐ "):
+                if text.startswith(glyph):
+                    text = text[len(glyph):]
+                    break
+            values[0] = ("☑ " if checked else "☐ ") + text
+            control.widget.item(iid, values=values)
 
     def _listview_header_click(self, widget, name):
         def handler(event):
@@ -500,9 +669,55 @@ class GuiManager:
             name, "EXPAND", value=self._tree_selected(widget)))
         widget.bind("<<TreeviewClose>>", lambda _e: self.fire(
             name, "COLLAPSE", value=self._tree_selected(widget)))
+        widget.bind("<Button-1>", self._tree_click(widget, name), add="+")
         control = Control(name, "wTreeview", widget, "", "", x, y, w, h)
+        control.extra["check_state"] = {}
+        control.extra["base_text"] = {}
         self._place(control, x, y, w, h)
         return control
+
+    def _tree_click(self, widget, name):
+        def handler(event):
+            control = self.controls.get(name)
+            iid = widget.identify_row(event.y)
+            if not iid or control is None:
+                return
+            if event.x <= self.S(20) and iid in control.extra["base_text"]:
+                checked = not control.extra["check_state"].get(iid, False)
+                control.extra["check_state"][iid] = checked
+                self._tree_repaint_check(control, iid)
+                self.fire(name, "CHECK", value=iid)
+        return handler
+
+    def _tree_repaint_check(self, control, iid):
+        widget = control.widget
+        base = control.extra["base_text"].get(iid, "")
+        checked = control.extra["check_state"].get(iid, False)
+        widget.item(iid, text=("☑ " if checked else "☐ ") + base)
+
+    def _tree_setchecked(self, args, line):
+        control = self._tree(args, line, "TREE.SETCHECKED")
+        if len(args) < 3:
+            raise RuntimeAbasicError(
+                "ArgumentException", "TREE.SETCHECKED needs control, node, "
+                "state", line)
+        node = str(args[1])
+        if not control.widget.exists(node):
+            raise RuntimeAbasicError("GuiException",
+                                     f"unknown node '{node}'", line)
+        checked = bool(args[2])
+        control.extra["base_text"].setdefault(
+            node, control.widget.item(node, "text"))
+        control.extra["check_state"][node] = checked
+        self._tree_repaint_check(control, node)
+
+    def _tree_getchecked(self, args, line):
+        control = self._tree(args, line, "TREE.GETCHECKED")
+        node = str(args[1])
+        if not control.widget.exists(node):
+            raise RuntimeAbasicError("GuiException",
+                                     f"unknown node '{node}'", line)
+        return bool(control.extra["check_state"].get(node, False))
 
     @staticmethod
     def _tree_selected(widget):
@@ -569,6 +784,49 @@ class GuiManager:
         control = Control(name, "wCanvas", widget, "", "", x, y, w, h)
         self._place(control, x, y, w, h)
         return control
+
+    def _build_browser(self, name, container, x, y, w, h, line):
+        try:
+            from tkinterweb import HtmlFrame  # type: ignore
+            widget = HtmlFrame(container)
+            control = Control(name, "wBrowser", widget, "", "", x, y, w, h)
+            control.extra = {"engine": "tkinterweb", "url": ""}
+        except ImportError:
+            frame = self.tk.Frame(container, bg="white")
+            text = self.tk.Text(frame, wrap="word", bg="white", fg="#202020",
+                                state="disabled")
+            scroll = self.tk.Scrollbar(frame, command=text.yview)
+            text.config(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            text.pack(side="left", fill="both", expand=True)
+            control = Control(name, "wBrowser", frame, "", "", x, y, w, h)
+            control.extra = {"engine": "text", "url": "", "text": text}
+        self._place(control, x, y, w, h)
+        return control
+
+    def _browser_navigate(self, control, url, line=None):
+        control.extra["url"] = str(url)
+        engine = control.extra["engine"]
+        if engine == "tkinterweb":
+            control.widget.load_url(str(url))
+            return
+        import re as _re
+        import urllib.request as _request
+        try:
+            with _request.urlopen(str(url), timeout=15) as response:
+                html = response.read().decode("utf-8", "replace")
+        except Exception as exc:
+            html = f"error loading {url}: {exc}"
+        text = _re.sub(r"<script.*?</script>|<style.*?</style>", "", html,
+                       flags=_re.S | _re.I)
+        text = _re.sub(r"<[^>]+>", " ", text)
+        import html as _html
+        text = _html.unescape(_re.sub(r"[ \t]+", " ", text))
+        widget = control.extra["text"]
+        widget.config(state="normal")
+        widget.delete("1.0", "end")
+        widget.insert("1.0", text.strip())
+        widget.config(state="disabled")
 
     def _build_timer(self, name, container, x, y, w, h, line):
         control = Control(name, "wTimer", None, "", "", 0, 0, 0, 0)
@@ -830,6 +1088,12 @@ class GuiManager:
                     line)
             control.extra["photo"] = PhotoImage(file=str(value))
             widget.config(image=control.extra["photo"])
+        elif prop == "URL":
+            if control.ctype != "wBrowser":
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no URL property",
+                    line)
+            self._browser_navigate(control, value, line)
         elif prop == "ITEMS":
             if control.ctype == "wCombobox":
                 items = [str(v) for v in _to_list(value, line)]
@@ -883,6 +1147,12 @@ class GuiManager:
                 return widget.cget("to")
             raise RuntimeAbasicError(
                 "GuiException", f"{control.ctype} has no MAX property", line)
+        if prop == "URL":
+            if control.ctype != "wBrowser":
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no URL property",
+                    line)
+            return control.extra.get("url")
         if prop == "ITEMS":
             if control.ctype == "wCombobox":
                 return AbasicList(list(widget.cget("values")))
@@ -1192,6 +1462,7 @@ class GuiManager:
                 command=lambda: self.fire(item_name, "CLICK"))
             self.controls[item_name] = Control(item_name, "wMenuItem", None,
                                                "", "")
+            self.menu_items[item_name] = (parent, label)
             return
         if cmd == "ADDMENUCHECK" and len(args) == 4:
             parent = self._require_menu(f"{args[0]}.{args[1]}", line)
@@ -1204,6 +1475,7 @@ class GuiManager:
             control = Control(item_name, "wMenuItem", None, "", "")
             control.var = var
             self.controls[item_name] = control
+            self.menu_items[item_name] = (parent, label)
             return
         if cmd == "ADDMENUSEPARATOR" and len(args) == 2:
             parent = self._require_menu(f"{args[0]}.{args[1]}", line)
@@ -1223,6 +1495,35 @@ class GuiManager:
             return
         raise RuntimeAbasicError("GuiException",
                                 f"unknown menu command {cmd}", line)
+
+    def _menu_entry_index(self, item_name, line):
+        entry = self.menu_items.get(item_name)
+        if entry is None:
+            raise RuntimeAbasicError("GuiException",
+                                     f"unknown menu item '{item_name}'",
+                                     line)
+        menu, label = entry
+        end = menu["menu"].index("end")
+        for index in range((end + 1) if end is not None else 0):
+            if menu["menu"].entrycget(index, "label") == label:
+                return menu, index
+        raise RuntimeAbasicError("GuiException",
+                                 f"menu item '{item_name}' not found", line)
+
+    def _menu_enable(self, args, line):
+        menu, index = self._menu_entry_index(str(args[0]), line)
+        menu["menu"].entryconfig(index, state="normal")
+
+    def _menu_disable(self, args, line):
+        menu, index = self._menu_entry_index(str(args[0]), line)
+        menu["menu"].entryconfig(index, state="disabled")
+
+    def _menu_seticon(self, args, line):
+        from tkinter import PhotoImage
+        menu, index = self._menu_entry_index(str(args[0]), line)
+        photo = PhotoImage(file=str(args[1]))
+        menu["menu"].entryconfig(index, image=photo)
+        self.menu_icons.append(photo)  # keep a reference alive
 
     def _require_menu(self, path, line):
         menu = self.menus.get(str(path))
@@ -1382,6 +1683,8 @@ class GuiManager:
         display = [abasic_repr(v) if not isinstance(v, str) else v
                    for v in values]
         control.widget.insert("", "end", values=display)
+        self._listview_retint(control)
+        self.fire(control.name, "CHANGE")
 
     def _lv_rowcount(self, args, line):
         control = self._listview(args, line, "LISTVIEW.ROWCOUNT")
@@ -1438,10 +1741,15 @@ class GuiManager:
             raise RuntimeAbasicError("IndexException",
                                     f"row {row} out of range", line)
         control.widget.delete(children[row])
+        control.extra.get("checked", set()).discard(row)
+        self._listview_retint(control)
+        self.fire(control.name, "CHANGE")
 
     def _lv_clear(self, args, line):
         control = self._listview(args, line, "LISTVIEW.CLEAR")
         control.widget.delete(*control.widget.get_children())
+        control.extra.get("checked", set()).clear()
+        self.fire(control.name, "CHANGE")
 
     def _lv_sort(self, args, line):
         control = self._listview(args, line, "LISTVIEW.SORT")
@@ -1488,6 +1796,7 @@ class GuiManager:
         except Exception as exc:
             raise RuntimeAbasicError(
                 "GuiException", f"TREE.ADD failed: {exc}", line) from None
+        control.extra["base_text"][node_name] = text
 
     def _tree_delete(self, args, line):
         control = self._tree(args, line, "TREE.DELETE")
@@ -1627,10 +1936,40 @@ class GuiManager:
         button_name, label = str(args[1]), str(args[2])
         button = self.tk.Button(control.widget, text=label,
                                 command=lambda: self.fire(button_name, "CLICK"))
+        if len(args) > 3 and args[3]:
+            from tkinter import PhotoImage
+            photo = PhotoImage(file=str(args[3]))
+            button.config(image=photo, compound="left")
+            self.menu_icons.append(photo)
+        if len(args) > 4 and args[4]:
+            self._attach_tooltip(button, str(args[4]))
         button.pack(side="left", padx=self.S(2), pady=self.S(2))
         control2 = Control(button_name, "wButton", button, control.name,
                            control.window_name)
         self.controls[button_name] = control2
+
+    def _attach_tooltip(self, widget, text):
+        tip = {"window": None}
+
+        def show(_event):
+            if tip["window"] is not None:
+                return
+            window = self.tk.Toplevel(widget)
+            window.wm_overrideredirect(True)
+            x = widget.winfo_rootx() + self.S(10)
+            y = widget.winfo_rooty() + widget.winfo_height() + self.S(4)
+            window.wm_geometry(f"+{x}+{y}")
+            self.tk.Label(window, text=text, bg="#FFFFE1", relief="solid",
+                          borderwidth=1, padx=self.S(4), pady=self.S(1)).pack()
+            tip["window"] = window
+
+        def hide(_event):
+            if tip["window"] is not None:
+                tip["window"].destroy()
+                tip["window"] = None
+
+        widget.bind("<Enter>", show, add="+")
+        widget.bind("<Leave>", hide, add="+")
 
     def _toolbar_addseparator(self, args, line):
         control = self._toolbar(args, line, "TOOLBAR.ADDSEPARATOR")
@@ -1728,6 +2067,13 @@ class GuiManager:
         ("LISTVIEW", "CLEAR"): _lv_clear,
         ("LISTVIEW", "SORT"): _lv_sort,
         ("LISTVIEW", "SETCELL"): _lv_setcell,
+        ("LISTVIEW", "SELECTMODE"): _lv_selectmode,
+        ("LISTVIEW", "STRIPES"): _lv_setstripes,
+        ("LISTVIEW", "CHECKBOXES"): _lv_setcheckboxes,
+        ("TREE", "SETCHECKED"): _tree_setchecked,
+        ("MENU", "ENABLE"): _menu_enable,
+        ("MENU", "DISABLE"): _menu_disable,
+        ("MENU", "SETICON"): _menu_seticon,
         ("TREE", "ADD"): _tree_add,
         ("TREE", "DELETE"): _tree_delete,
         ("TREE", "EXPAND"): _tree_expand,
@@ -1756,7 +2102,9 @@ class GuiManager:
         ("LISTVIEW", "COLUMNCOUNT"): _lv_columncount,
         ("LISTVIEW", "GETCELL"): _lv_getcell,
         ("LISTVIEW", "GETSELECTEDROW"): _lv_getselectedrow,
+        ("LISTVIEW", "GETSELECTEDROWS"): _lv_getselectedrows,
         ("TREE", "GETSELECTED"): _tree_getselected,
+        ("TREE", "GETCHECKED"): _tree_getchecked,
         ("TAB", "COUNT"): _tab_count,
         ("TAB", "GETSELECTED"): _tab_getselected,
         ("LISTBOX", "GETSELECTED"): _lb_getselected,

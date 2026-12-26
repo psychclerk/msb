@@ -77,32 +77,73 @@ logical pixel on a 96-dpi grid.** On startup the backend:
    100 %, 125 %, 150 % and 200 % scaling and stay crisp (no bitmap
    stretching).
 
-Implemented: `WIN`, all 23 `WCONTROL` control types, named controls and
-`SUBID ... ON ...` handlers, the generic control API (`SETTEXT`, `GETTEXT`,
-`SETCONTROLPROP`, `SETDOCK`, `SETANCHOR`, ...), window API with
-cancellable `CLOSE`, menus with checkable items and shortcuts, dialogs
+Implemented: `WIN`, all 24 `WCONTROL` control types (including `wBrowser`),
+named controls and `SUBID ... ON ...` handlers, the generic control API
+(`SETTEXT`, `GETTEXT`, `SETCONTROLPROP`, `SETDOCK`, `SETANCHOR`, ...),
+the full window API (`SETWINCAPTION`, `MAXIMIZEWIN`, `SETWINMINIMIZE`,
+`SETWINMAXIMIZE`, ...) with cancellable `CLOSE` and window events
+(`CREATE`, `RESIZE`, `MOVE`, `FOCUS`, `BLUR`, `MINIMIZE`, `MAXIMIZE`,
+`RESTORE`, `KEYDOWN`, `KEYUP`), the standard event vocabulary on controls
+(`CLICK`, `DOUBLECLICK`, `CHANGE`, `INPUT`, `SELECT`, `DESELECT`, `FOCUS`,
+`BLUR`, `KEYDOWN`, `KEYUP`, `MOUSEDOWN`, `MOUSEUP`, `MOUSEMOVE`, `SCROLL`,
+`ENTER`, `LEAVE`, `TICK`, `CHECK`, `HEADERCLICK`, ...), menus with
+checkable items, shortcuts, enable/disable states and icons, dialogs
 (`MESSAGEBOX`, `CONFIRM`, `INPUTBOX`, `FILEDIALOG`, `COLORDIALOG`,
-`FONTDIALOG`), ListView, TreeView, TabControl, StatusBar, Toolbar,
-non-blocking `wTimer` (`TIMER.SETINTERVAL/START/STOP`, `TICK`),
-canvas drawing (`PSET/LINE/RECT/CIRCLE/ELLIPSE/FILLCOLOR/...`),
-clipboard, `HOTKEY`, `THEME.SET`, layout managers
+`FONTDIALOG`), ListView (multi-select, sort, stripes, optional checkboxes,
+`CHANGE`/`HEADERCLICK` events), TreeView (named nodes, optional checkbox
+glyphs with `TREE.SETCHECKED`/`GETCHECKED` and the `CHECK` event),
+TabControl, StatusBar, Toolbar (icons and hover tooltips), non-blocking
+`wTimer` (`TIMER.SETINTERVAL/START/STOP`, `TICK`), canvas drawing
+(`PSET/LINE/RECT/CIRCLE/ELLIPSE/FILLCOLOR/...`), clipboard, `HOTKEY`,
+`THEME.SET`, layout managers
 (`LAYOUT.SET "panel", "VERTICAL|HORIZONTAL|GRID"`, `LAYOUT.SPACING`),
 `WAIT`, `SUBAPP ON START/EXIT`, `END`, `APP.TITLE/VERSION/EXIT/SETICON`,
 and `EVENT.*` (with `EVENT.CANCEL` for cancellable events).
 
-`wCodeEditor` ships with line numbers, ABASIC/other syntax highlighting,
-light/dark themes, cursor/selection/line APIs and `CODE.*` commands; the
-ABasic API is independent of the editing widget.
+`wBrowser` renders web pages through the optional
+[`tkinterweb`](https://pypi.org/project/tkinterweb/) engine
+(`pip install abasic[browser]`); without it, a built-in fallback pane loads
+URLs and shows the page text. Navigate with
+`SETCONTROLPROP "wb", "URL", "https://..."` and read it back with
+`GETCONTROLPROP`.
+
+`wCodeEditor` ships with line numbers, syntax highlighting for all 14
+language modes, light/dark themes, bracket matching, auto-pair brackets,
+auto-indent, cursor/selection/line APIs, `FIND`/`REPLACE`/`REPLACEALL`
+with case, whole-word and regex options, and the editor events `CHANGE`,
+`CURSORCHANGE`, `SELECTIONCHANGE`, `SCROLL`, `SAVE`, `GOTFOCUS`,
+`LOSTFOCUS`, `KEYDOWN`, `KEYUP`. The ABasic API is independent of the
+editing widget.
+
+### Compiler and packaging (section 33)
+
+`abasic --check` runs the full static pipeline: parse, **semantic
+analysis** (undeclared variables, unknown functions/SUBs/modules, call
+arity, keyword-argument names, control types, `RETURN`/loop-control
+placement) plus warnings for unused callables and unreachable statements.
+
+`abasic --deps program.bas` lists the standard-library modules a program
+requires (dependency analysis).
+
+`abasic --build program.bas [-o app.pyz] [--release|--debug]` produces a
+**self-contained executable** (a zipapp): the runtime package, the
+compiled program, and a manifest in one file, launched with
+`python app.pyz [args]` (or `./app.pyz` on Unix). `--release` applies
+**dead-code elimination** (unreferenced FUNCTIONs/SUBs are removed) and
+restricts the packaged runtime to the analyzed module dependencies;
+`--debug` keeps the full package and embeds the original source.
 
 ## Deviations from the spec (documented decisions)
 
 | Spec point | Decision here |
 | --- | --- |
 | §11 example uses `DEFDB result` for a QUERY result | `QUERY` returns a `LIST` of `DICT`s, so the result variable is declared `DEFLIST` — otherwise static typing would be violated. |
-| §13 retains numeric parent `0` | `0` means “the most recently created window”; named parents (`"mainWindow"`, tab frames `"tc.tab0"`) are also accepted. |
+| §13 retains numeric parent `0` | `0` means “the most recently created window”; named parents (`"mainWindow"`, tab frames `\"tc.tab0\"`) are also accepted. |
 | §20 error propagation from handlers | Handler errors are reported on stderr and do not crash the GUI loop (open decision in §35). |
-| `wBrowser` | Not implemented (spec phase 7 “Later”) — raises a clear `GuiException`. |
-| Code folding | `CODE.FOLD*` are accepted no-ops in the Tk backend. |
+| §21 folding/minimap | `CODE.FOLD*`/`SETMINIMAP` are accepted no-ops in the Tk backend (Scintilla would provide them). |
+| §22/§23 checkboxes | Rendered as `☑`/`☐` glyphs in the row text with click-to-toggle in the left gutter of the control. |
+| `wBrowser` engine | Optional `tkinterweb` (Tkhtml); falls back to a text-extraction pane when it is not installed. |
+| Source extension | Programs are plain text saved as `.bas` or `.txt`. |
 
 ## Tests
 
@@ -112,7 +153,8 @@ python -m pytest tests -q                    # core: no display needed
 xvfb-run -a python -m pytest tests -q        # full suite incl. GUI backend
 ```
 
-83 tests cover the lexer, parser, type system, control flow, functions,
-collections, exceptions, standard library, SQLite, and — under a display —
-the DPI-aware GUI backend (controls, events, menus, timers, listview,
-tree, tabs, canvas, code editor, dialogs).
+151 tests cover the lexer, parser, type system, control flow, functions,
+collections, exceptions, standard library, SQLite, the semantic checker,
+dead-code elimination, dependency analysis, packaged executables, and —
+under a display — the DPI-aware GUI backend (controls, events, menus,
+timers, listview, tree, tabs, canvas, code editor, browser, dialogs).
