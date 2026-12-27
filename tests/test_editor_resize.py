@@ -30,8 +30,15 @@ def factors(interp, before_client):
 def pump():
     from abasic.gui.backend import get_gui_manager
     manager = get_gui_manager()
-    if manager is not None:
-        manager.process_events(0.1)
+    if manager is None:
+        return
+    previous = None
+    for _ in range(20):
+        manager.process_events(0.03)
+        state = (manager.windows["mainWindow"].last_client,)
+        if state == previous:
+            break
+        previous = state
 
 
 def uniform_y_scale(interp, names, bases):
@@ -84,7 +91,11 @@ def test_code_editor_scales_proportionally(tmp_path, monkeypatch):
     assert abs(after[0] - before[0] * fx) <= 2
     assert abs(after[2] - before[2] * fx) <= 2
     assert abs(after[1] - before[1] * (after[3] / before[3])) <= 3
-    assert after[3] > before[3]
+    assert after[3] > before[3], (
+        "ed0 height did not grow: "
+        f"before={before} after={after} "
+        f"last_client={interp.gui.windows['mainWindow'].last_client} "
+        f"client_now={client(interp)}")
 
 
 def test_outline_panel_and_listbox_scale_proportionally(
