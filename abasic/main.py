@@ -49,6 +49,17 @@ def _pp(node, indent=0) -> str:
     return f"{pad}{name}({', '.join(fields)}) @ line {node.line}"
 
 
+def _preserve_import_path():
+    """Keep the abasic package importable for child processes even after
+    the cwd moves to the script's folder (PROCESS.START / editor Run)."""
+    package_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    existing = os.environ.get("PYTHONPATH")
+    parts = [p for p in (existing or "").split(os.pathsep) if p]
+    if package_parent not in parts:
+        os.environ["PYTHONPATH"] = (
+            package_parent + (os.pathsep + existing if existing else ""))
+
+
 def run(path: str, user_args: list[str], out=None) -> int:
     global _script_dir
     try:
@@ -59,6 +70,7 @@ def run(path: str, user_args: list[str], out=None) -> int:
         return 1
     _script_dir = os.path.dirname(os.path.abspath(path))
     prev_cwd = os.getcwd()
+    _preserve_import_path()
     os.chdir(_script_dir)
     try:
         program = parse(source)
@@ -113,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     _script_dir = os.path.dirname(os.path.abspath(path))
     prev_cwd = os.getcwd()
+    _preserve_import_path()
     os.chdir(_script_dir)
     try:
         if mode == "tokens":
