@@ -2881,6 +2881,36 @@ class GuiManager:
         control.widget.InsertColumn(index, title, format=wx.LIST_FORMAT_LEFT,
                                     width=self.S(width))
 
+    def _lv_setgrid(self, args, line):
+        import sys
+        control = self._listview(args, line, "LISTVIEW.GRID")
+        control.extra["grid"] = bool(args[1])
+        if sys.platform == "win32":
+            import ctypes
+            lvm_set_extended_style = 0x1036
+            lvs_ex_gridlines = 0x0001
+            hwnd = control.widget.GetHandle()
+            ctypes.windll.user32.SendMessageW(
+                hwnd, lvm_set_extended_style, lvs_ex_gridlines,
+                lvs_ex_gridlines if control.extra["grid"] else 0)
+            control.widget.Refresh()
+
+    def _lv_setcolumnwidth(self, args, line):
+        control = self._listview(args, line, "LISTVIEW.SETCOLUMNWIDTH")
+        index = int(args[1])
+        if not (0 <= index < control.widget.GetColumnCount()):
+            raise RuntimeAbasicError(
+                "IndexException", f"column {index} out of range", line)
+        control.widget.SetColumnWidth(index, self.S(int(args[2])))
+
+    def _lv_getcolumnwidth(self, args, line):
+        control = self._listview(args, line, "LISTVIEW.GETCOLUMNWIDTH")
+        index = int(args[1])
+        if not (0 <= index < control.widget.GetColumnCount()):
+            raise RuntimeAbasicError(
+                "IndexException", f"column {index} out of range", line)
+        return int(round(control.widget.GetColumnWidth(index) / self.scale))
+
     def _lv_addrow(self, args, line):
         control = self._listview(args, line, "LISTVIEW.ADDROW")
         values = _to_list(args[1] if len(args) > 1 else None, line)
@@ -3377,6 +3407,8 @@ class GuiManager:
     _MODULE_COMMANDS = {
         ("LISTVIEW", "ADDCOLUMN"): _lv_addcolumn,
         ("LISTVIEW", "ADDROW"): _lv_addrow,
+        ("LISTVIEW", "SETCOLUMNWIDTH"): _lv_setcolumnwidth,
+        ("LISTVIEW", "GRID"): _lv_setgrid,
         ("LISTVIEW", "SELECTROW"): _lv_selectrow,
         ("LISTVIEW", "DELETEROW"): _lv_deleterow,
         ("LISTVIEW", "CLEAR"): _lv_clear,
@@ -3419,6 +3451,7 @@ class GuiManager:
         ("LISTVIEW", "ROWCOUNT"): _lv_rowcount,
         ("LISTVIEW", "COLUMNCOUNT"): _lv_columncount,
         ("LISTVIEW", "GETCELL"): _lv_getcell,
+        ("LISTVIEW", "GETCOLUMNWIDTH"): _lv_getcolumnwidth,
         ("LISTVIEW", "GETSELECTEDROW"): _lv_getselectedrow,
         ("LISTVIEW", "GETSELECTEDROWS"): _lv_getselectedrows,
         ("TREE", "GETSELECTED"): _tree_getselected,

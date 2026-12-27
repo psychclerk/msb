@@ -738,3 +738,28 @@ WCONTROL wProgressbar 10 10 200 24 0 "pbWork"
     interp.gui.set_theme("LIGHT", 1)
     assert gauge.GetForegroundColour() == before
     assert gauge.GetValue() == 70
+
+
+def test_listview_grid_and_column_widths(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 500 400 "Demo"
+WCONTROL wListview 10 10 400 300 0 "lv"
+LISTVIEW.ADDCOLUMN "lv", "Name", 120
+LISTVIEW.ADDCOLUMN "lv", "Age", 60
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.module_command("LISTVIEW", "GRID", ["lv", True], 1)
+    assert manager.controls["lv"].extra["grid"] is True
+    manager.module_command("LISTVIEW", "GRID", ["lv", False], 1)
+    assert manager.controls["lv"].extra["grid"] is False
+    manager.module_command("LISTVIEW", "SETCOLUMNWIDTH", ["lv", 0, 180], 1)
+    assert manager.module_function("LISTVIEW", "GETCOLUMNWIDTH",
+                                   ["lv", 0], 1) == 180
+    assert manager.module_function("LISTVIEW", "GETCOLUMNWIDTH",
+                                   ["lv", 1], 1) == 60
+    from abasic.errors import AbasicError
+    try:
+        manager.module_command("LISTVIEW", "SETCOLUMNWIDTH", ["lv", 5, 100], 1)
+        assert False, "column index should be range-checked"
+    except AbasicError:
+        pass

@@ -106,6 +106,10 @@ LISTVIEW.ADDCOLUMN "lvUsers", "Age", 80
 LISTVIEW.ADDROW "lvUsers", ["Amit", 25]
 LISTVIEW.ADDROW "lvUsers", ["Neha", 30]
 LISTVIEW.ADDROW "lvUsers", ["Sam", 41]
+LISTVIEW.GRID "lvUsers", TRUE
+LISTVIEW.SETCOLUMNWIDTH "lvUsers", 0, 120
+LISTVIEW.SETCOLUMNWIDTH "lvUsers", 1, 60
+SETTOOLTIP "lvUsers", "Grid lines on; columns sized via LISTVIEW.SETCOLUMNWIDTH"
 
 ' -- page 2: canvas, context menu, tree
 WCONTROL wCanvas 16 16 420 350 pg2 "cvDemo"
