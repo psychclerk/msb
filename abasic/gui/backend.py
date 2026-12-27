@@ -1109,7 +1109,10 @@ class GuiManager:
         return control
 
     def _build_statusbar(self, name, container, x, y, w, h, line):
-        control = Control(name, "wStatusbar", container.GetStatusBar(),
+        statusbar = container.GetStatusBar()
+        if statusbar is None:
+            statusbar = container.CreateStatusBar(1)
+        control = Control(name, "wStatusbar", statusbar,
                           "", "", x, y, w, h)
         control.extra = {"fields": 1}
         return control
@@ -2316,6 +2319,15 @@ class GuiManager:
             menu = self._require_menu(str(args[1]), line)
             window.widget.SetMenuBar(menu["menubar"])
             window.menubar = menu
+            root_path = menu["path"]
+            for item_name, (parent, _label, _item_id) in \
+                    self.menu_items.items():
+                if parent["path"] == root_path or \
+                        parent["path"].startswith(root_path + "."):
+                    item = self.controls.get(item_name)
+                    if item is not None:
+                        item.window_name = window.name
+                        item.parent_name = parent["path"]
             return
         if cmd == "SHORTCUT" and len(args) == 2:
             self.hotkey(str(args[0]), str(args[1]), line)
@@ -2861,7 +2873,11 @@ class GuiManager:
         if not args:
             raise RuntimeAbasicError("ArgumentException",
                                      f"{what}: missing window name", line)
-        window = self.require_window(str(args[0]), line)
+        key = str(args[0])
+        declared = self.controls.get(key)
+        if declared is not None and declared.ctype == "wStatusbar":
+            return declared
+        window = self.require_window(key, line)
         if window.statusbar is None:
             # Record the reference client before creation so the pass
             # after creation compresses controls sized for the larger

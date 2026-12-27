@@ -532,3 +532,29 @@ WCONTROL wPanel 10 10 200 100 "mainWindow" "panel"
         assert False, "unknown owner should be rejected"
     except AbasicError:
         pass
+
+
+def test_declared_statusbar_belongs_to_its_window(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wStatusbar 0 0 0 24 0 "sbMain" "mainWindow"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    sb = manager.controls["sbMain"]
+    assert sb.window_name == "mainWindow"
+    assert sb.widget is not None
+    manager.module_command("STATUS", "SETTEXT", ["sbMain", "hello"], 1)
+    manager.process_events(0.05)
+    assert sb.widget.GetStatusText(0) == "hello"
+
+
+def test_menu_items_get_the_window_on_setmenu(tmp_path, monkeypatch):
+    interp = build("""
+CREATEMENU "mainMenu"
+ADDMENU "mainMenu", "File"
+ADDMENUITEM "mainMenu", "File", "Quit", "mQuit"
+WIN "mainWindow" 400 300 "Demo"
+SETMENU "mainWindow", "mainMenu"
+""", tmp_path, monkeypatch)
+    item = interp.gui.controls["mQuit"]
+    assert item.window_name == "mainWindow"

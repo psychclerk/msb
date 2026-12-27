@@ -31,7 +31,7 @@ SETMENU "mainWindow", "mainMenu"
 SETMENUCHECKED "mLight", TRUE
 
 ' ---------------------------------------------------------------- toolbar
-WCONTROL wToolbar 0 0 900 36 0 "tbMain"
+WCONTROL wToolbar 0 0 900 36 0 "tbMain" "mainWindow"
 TOOLBAR.ADDBUTTON "tbMain", "tbHello", "Hello", ENV.APPDIR + "/icons/new.png", "Say hello"
 TOOLBAR.ADDBUTTON "tbMain", "tbOpen", "Open", ENV.APPDIR + "/icons/open.png", "Open a file"
 TOOLBAR.ADDBUTTON "tbMain", "tbCopy", "Copy", ENV.APPDIR + "/icons/copy.png", "Copy a note"
