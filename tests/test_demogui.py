@@ -35,9 +35,9 @@ def test_demogui_builds_with_four_tabs(tmp_path, monkeypatch):
     interp = build_demogui(tmp_path, monkeypatch)
     manager = interp.gui
     tabs = manager.controls["tabs"]
-    assert tabs.widget.GetPageCount() == 4
+    assert tabs.widget.GetPageCount() == 6
     assert "txtLog" in manager.controls
-    assert manager.controls["txtLog"].parent_name == "tabs.tab3"
+    assert manager.controls["txtLog"].parent_name == "tabs.tab5"
     assert manager.controls["tbMain"].window_name == "mainWindow"
 
 

@@ -63,8 +63,8 @@ def set_gui_manager(manager) -> None:
 CONTROL_TYPES = {
     "wButton", "wStatic", "wEditbox", "wEditarea", "wCheckbox",
     "wRadiobutton", "wCombobox", "wListbox", "wProgressbar", "wSlider",
-    "wDatepicker", "wTimepicker", "wImage", "wListview", "wTreeview",
-    "wTabcontrol",
+    "wDatepicker", "wTimepicker", "wImage", "wListview",
+    "wTreeview", "wTabcontrol", "wMarkdown", "wSpinner", "wToggle", "wHyperlink", "wColorPicker", "wFilePicker",
     "wPanel", "wStaticbox", "wSplitter", "wToolbar", "wStatusbar",
     "wCodeEditor", "wCanvas", "wBrowser", "wTimer",
 }
@@ -912,6 +912,81 @@ class GuiManager:
         self._place(control, x, y, w, h)
         return control
 
+    def _build_markdown(self, name, container, x, y, w, h, line):
+        import wx
+        control = Control(name, "wMarkdown", None, "", "", x, y, w, h)
+        control.extra = {"engine": "text", "source": ""}
+        try:
+            from wx.html2 import WebView
+            widget = WebView.New(container)
+            control.extra["engine"] = "webview"
+        except Exception:
+            try:
+                import wx.html
+                widget = wx.html.HtmlWindow(container)
+                control.extra["engine"] = "html"
+            except Exception:
+                widget = wx.TextCtrl(
+                    container, style=wx.TE_MULTILINE | wx.TE_READONLY
+                    | wx.TE_WORDWRAP)
+        control.widget = widget
+        self._place(control, x, y, w, h)
+        return control
+
+    def _markdown_render(self, control):
+        from .markdown import markdown_to_html
+        source = control.extra.get("source", "")
+        engine = control.extra.get("engine", "text")
+        if engine == "text":
+            control.widget.SetValue(source)
+        else:
+            control.widget.SetPage(markdown_to_html(source))
+
+    def _build_spinner(self, name, container, x, y, w, h, line):
+        import wx
+        widget = wx.SpinCtrl(container, min=0, max=100, initial=0)
+        widget.Bind(wx.EVT_SPINCTRL, lambda e: self.fire(
+            name, "CHANGE", value=widget.GetValue()))
+        control = Control(name, "wSpinner", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_toggle(self, name, container, x, y, w, h, line):
+        import wx
+        widget = wx.ToggleButton(container)
+        widget.Bind(wx.EVT_TOGGLEBUTTON, lambda e: self.fire(
+            name, "CLICK", value=widget.GetValue()))
+        control = Control(name, "wToggle", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_hyperlink(self, name, container, x, y, w, h, line):
+        import wx
+        import wx.adv
+        widget = wx.adv.HyperlinkCtrl(container, label=name, url="")
+        widget.Bind(wx.adv.EVT_HYPERLINK, lambda e: self.fire(name, "CLICK"))
+        control = Control(name, "wHyperlink", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_colorpicker(self, name, container, x, y, w, h, line):
+        import wx
+        widget = wx.ColourPickerCtrl(container)
+        widget.Bind(wx.EVT_COLOURPICKER_CHANGED, lambda e: self.fire(
+            name, "CHANGE", value=_colour_to_hex(widget.GetColour())))
+        control = Control(name, "wColorPicker", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_filepicker(self, name, container, x, y, w, h, line):
+        import wx
+        widget = wx.FilePickerCtrl(container)
+        widget.Bind(wx.EVT_FILEPICKER_CHANGED, lambda e: self.fire(
+            name, "CHANGE", value=widget.GetPath()))
+        control = Control(name, "wFilePicker", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
     def _build_image(self, name, container, x, y, w, h, line):
         import wx
         widget = wx.StaticBitmap(container)
@@ -1209,8 +1284,11 @@ class GuiManager:
         import wx
         control = Control(name, "wBrowser", None, "", "", x, y, w, h)
         try:
+            from wx import html2
             from wx.html2 import WebView
             widget = WebView.New(container)
+            widget.Bind(html2.EVT_WEBVIEW_LOADED, lambda e: self.fire(
+                name, "LOADED"))
             control.extra = {"engine": "webview", "url": ""}
         except Exception:
             try:
@@ -1249,6 +1327,7 @@ class GuiManager:
             control.widget.SetPage(html)
         else:
             control.extra["text"].ChangeValue(text.strip())
+        self.fire(control.name, "LOADED")
 
     def _build_timer(self, name, container, x, y, w, h, line):
         import wx
@@ -1278,6 +1357,16 @@ class GuiManager:
                                          f"{func}: missing window name", line)
             return self.window_function(func, args, line)
         return _NOT_HANDLED
+
+    def _cmd_settooltip(self, args, line):
+        control = self.require_control(str(args[0]), line)
+        text = str(args[1])
+        entry = self.menu_items.get(control.name)
+        if entry is not None:
+            entry[0]["wx_menu"].FindItemById(entry[2]).SetHelp(text)
+            return
+        if control.widget is not None:
+            control.widget.SetToolTip(text)
 
     def _cmd_setcontextmenu(self, args, line):
         import wx
@@ -1319,8 +1408,14 @@ class GuiManager:
         elif control.ctype == "wCodeEditor":
             from . import codeeditor
             codeeditor.set_text(self, control, text)
+        elif control.ctype == "wMarkdown":
+            control.extra["source"] = text
+            self._markdown_render(control)
+        elif control.ctype == "wSpinner":
+            control.widget.SetValue(int(float(text or 0)))
         elif control.ctype in ("wStatic", "wButton", "wCheckbox",
-                               "wRadiobutton", "wStaticbox"):
+                               "wRadiobutton", "wStaticbox", "wToggle",
+                               "wHyperlink"):
             control.widget.SetLabel(text)
         elif control.ctype == "wCombobox":
             control.widget.SetStringSelection(text)
@@ -1350,8 +1445,13 @@ class GuiManager:
         if control.ctype == "wCodeEditor":
             return control.widget.GetText()
         if control.ctype in ("wStatic", "wButton", "wCheckbox",
-                             "wRadiobutton", "wStaticbox"):
+                             "wRadiobutton", "wStaticbox", "wToggle",
+                             "wHyperlink"):
             return control.widget.GetLabel()
+        if control.ctype == "wSpinner":
+            return control.widget.GetValue()
+        if control.ctype == "wMarkdown":
+            return control.extra.get("source", "")
         if control.ctype == "wCombobox":
             return control.widget.GetStringSelection()
         if control.ctype == "wListbox":
@@ -1378,6 +1478,11 @@ class GuiManager:
         elif control.ctype == "wCodeEditor":
             from . import codeeditor
             codeeditor.set_text(self, control, "")
+        elif control.ctype == "wMarkdown":
+            control.extra["source"] = ""
+            self._markdown_render(control)
+        elif control.ctype == "wSpinner":
+            control.widget.SetValue(0)
         elif control.ctype == "wListbox":
             control.widget.Clear()
         elif control.ctype == "wListview":
@@ -1395,6 +1500,9 @@ class GuiManager:
         text = "" if value is None else str(value)
         if control.ctype in ("wEditarea", "wEditbox"):
             control.widget.AppendText(text)
+        elif control.ctype == "wMarkdown":
+            control.extra["source"] = control.extra.get("source", "") + text
+            self._markdown_render(control)
         elif control.ctype == "wCodeEditor":
             from . import codeeditor
             codeeditor.append_text(self, control, text)
@@ -1545,7 +1653,7 @@ class GuiManager:
         elif prop == "TEXT":
             self._cmd_settext([control.name, value], line)
         elif prop == "CHECKED":
-            if control.ctype in ("wCheckbox", "wRadiobutton"):
+            if control.ctype in ("wCheckbox", "wRadiobutton", "wToggle"):
                 widget.SetValue(bool(value))
             else:
                 raise RuntimeAbasicError(
@@ -1556,6 +1664,12 @@ class GuiManager:
                 widget.SetValue(min(int(float(value)), widget.GetRange()))
             elif control.ctype == "wSlider":
                 widget.SetValue(int(float(value)))
+            elif control.ctype == "wSpinner":
+                widget.SetValue(int(float(value)))
+            elif control.ctype == "wColorPicker":
+                widget.SetColour(str(value))
+            elif control.ctype == "wFilePicker":
+                widget.SetPath(str(value))
             elif control.ctype == "wDatepicker":
                 control.widget.SetValue(_date_from_str(str(value), line))
                 self.fire(control.name, "CHANGE",
@@ -1568,11 +1682,22 @@ class GuiManager:
                 raise RuntimeAbasicError(
                     "GuiException", f"{control.ctype} has no VALUE property",
                     line)
+        elif prop == "MIN":
+            if control.ctype == "wSlider":
+                widget.SetRange(int(float(value)), widget.GetMax())
+            elif control.ctype == "wSpinner":
+                widget.SetRange(int(float(value)), widget.GetMax())
+            else:
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no MIN property",
+                    line)
         elif prop == "MAX":
             if control.ctype == "wProgressbar":
                 widget.SetRange(int(float(value)))
             elif control.ctype == "wSlider":
                 widget.SetRange(0, int(float(value)))
+            elif control.ctype == "wSpinner":
+                widget.SetRange(widget.GetMin(), int(float(value)))
             else:
                 raise RuntimeAbasicError(
                     "GuiException", f"{control.ctype} has no MAX property",
@@ -1592,11 +1717,28 @@ class GuiManager:
                     ["IMAGE", 0, 0, str(value), self.draw_color])
                 widget.Refresh()
         elif prop == "URL":
-            if control.ctype != "wBrowser":
+            if control.ctype == "wBrowser":
+                self._browser_navigate(control, value, line)
+            elif control.ctype == "wHyperlink":
+                widget.SetURL(str(value))
+            else:
                 raise RuntimeAbasicError(
                     "GuiException", f"{control.ctype} has no URL property",
                     line)
-            self._browser_navigate(control, value, line)
+        elif prop == "PLACEHOLDER":
+            if control.ctype in ("wEditbox", "wEditarea"):
+                widget.SetHint(str(value))
+            else:
+                raise RuntimeAbasicError(
+                    "GuiException",
+                    f"{control.ctype} has no PLACEHOLDER property", line)
+        elif prop == "PULSE":
+            if control.ctype == "wProgressbar":
+                widget.Pulse()
+            else:
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no PULSE property",
+                    line)
         elif prop == "ITEMS":
             if control.ctype == "wCombobox":
                 widget.Set([str(v) for v in _to_list(value, line)])
@@ -1638,7 +1780,7 @@ class GuiManager:
         if prop == "TEXT":
             return self._fn_gettext([control.name], line)
         if prop == "CHECKED":
-            if control.ctype in ("wCheckbox", "wRadiobutton"):
+            if control.ctype in ("wCheckbox", "wRadiobutton", "wToggle"):
                 return widget.GetValue()
             raise RuntimeAbasicError(
                 "GuiException", f"{control.ctype} has no CHECKED property",
@@ -1648,16 +1790,34 @@ class GuiManager:
                 return widget.GetValue()
             if control.ctype == "wSlider":
                 return widget.GetValue()
+            if control.ctype == "wSpinner":
+                return widget.GetValue()
+            if control.ctype == "wColorPicker":
+                return _colour_to_hex(widget.GetColour())
+            if control.ctype == "wFilePicker":
+                return widget.GetPath()
             if control.ctype == "wDatepicker":
                 return _date_to_str(widget.GetValue())
             if control.ctype == "wTimepicker":
                 return _time_to_str(widget.GetTime())
             raise RuntimeAbasicError(
                 "GuiException", f"{control.ctype} has no VALUE property", line)
+        if prop == "MIN":
+            if control.ctype == "wSlider":
+                return widget.GetMin()
+            if control.ctype == "wSpinner":
+                return widget.GetMin()
+            raise RuntimeAbasicError(
+                "GuiException", f"{control.ctype} has no MIN property", line)
+        if prop == "URL":
+            if control.ctype == "wHyperlink":
+                return widget.GetURL()
         if prop == "MAX":
             if control.ctype == "wProgressbar":
                 return widget.GetRange()
             if control.ctype == "wSlider":
+                return widget.GetMax()
+            if control.ctype == "wSpinner":
                 return widget.GetMax()
             raise RuntimeAbasicError(
                 "GuiException", f"{control.ctype} has no MAX property", line)
@@ -2421,6 +2581,21 @@ class GuiManager:
         raise RuntimeAbasicError("GuiException",
                                  f"unknown menu command {cmd}", line)
 
+    def _browser_nav(self, control, action):
+        widget = control.widget
+        engine = control.extra.get("engine")
+        if engine == "webview":
+            if action == "BACK":
+                widget.GoBack()
+            elif action == "FORWARD":
+                widget.GoForward()
+            elif action == "RELOAD":
+                widget.Reload()
+            elif action == "STOP":
+                widget.Stop()
+        elif action == "RELOAD" and control.extra.get("url"):
+            self._browser_navigate(control, control.extra["url"])
+
     def _menu_remove_item(self, item_name):
         entry = self.menu_items.pop(item_name, None)
         if entry is None:
@@ -2983,6 +3158,13 @@ class GuiManager:
         control.widget.SetStatusText(str(args[2]) if len(args) > 2 else "",
                                      index)
 
+    def _browser(self, args, line):
+        control = self.require_control(str(args[0]), line)
+        if control.ctype != "wBrowser":
+            raise RuntimeAbasicError(
+                "GuiException", f"'{control.name}' is not a wBrowser", line)
+        return control
+
     def _toolbar(self, args, line, what):
         if not args:
             raise RuntimeAbasicError("ArgumentException",
@@ -3117,6 +3299,7 @@ class GuiManager:
         "SETDOCK": _cmd_setdock,
         "SETANCHOR": _cmd_setanchor,
         "SETCONTEXTMENU": _cmd_setcontextmenu,
+        "SETTOOLTIP": _cmd_settooltip,
         "HOTKEY": lambda self, args, line: self.hotkey(args[0], args[1], line),
     }
 
@@ -3181,6 +3364,14 @@ class GuiManager:
         ("TAB", "COUNT"): _tab_count,
         ("TAB", "GETSELECTED"): _tab_getselected,
         ("TAB", "GETNAME"): _tab_getname,
+        ("BROWSER", "BACK"): lambda self, args, line: self._browser_nav(
+            self._browser(args, line), "BACK"),
+        ("BROWSER", "FORWARD"): lambda self, args, line: self._browser_nav(
+            self._browser(args, line), "FORWARD"),
+        ("BROWSER", "RELOAD"): lambda self, args, line: self._browser_nav(
+            self._browser(args, line), "RELOAD"),
+        ("BROWSER", "STOP"): lambda self, args, line: self._browser_nav(
+            self._browser(args, line), "STOP"),
         ("LISTBOX", "GETSELECTED"): _lb_getselected,
     }
 
@@ -3199,6 +3390,10 @@ def _time_to_str(t):
         return ""
     hour, minute, second = t
     return f"{hour:02d}:{minute:02d}:{second:02d}"
+
+
+def _colour_to_hex(colour):
+    return f"#{colour.Red():02X}{colour.Green():02X}{colour.Blue():02X}"
 
 
 def _date_from_str(text, line):

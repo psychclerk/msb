@@ -37,8 +37,8 @@ KEYWORDS = {
 CONTROL_TYPES = {
     "wButton", "wStatic", "wEditbox", "wEditarea", "wCheckbox",
     "wRadiobutton", "wCombobox", "wListbox", "wProgressbar", "wSlider",
-    "wDatepicker", "wTimepicker", "wImage", "wListview", "wTreeview",
-    "wTabcontrol",
+    "wDatepicker", "wTimepicker", "wImage", "wListview",
+    "wTreeview", "wTabcontrol", "wMarkdown", "wSpinner", "wToggle", "wHyperlink", "wColorPicker", "wFilePicker",
     "wPanel", "wStaticbox", "wSplitter", "wToolbar", "wStatusbar",
     "wCodeEditor", "wCanvas", "wBrowser", "wTimer",
 }

@@ -44,19 +44,24 @@ WCONTROL wTabcontrol 16 44 868 556 0 "tabs"
 TAB.ADD "tabs", "Controls"
 TAB.ADD "tabs", "Canvas/Tree"
 TAB.ADD "tabs", "Dialogs/Windows"
+TAB.ADD "tabs", "More"
+TAB.ADD "tabs", "Web"
 TAB.ADD "tabs", "Log"
 
-DEFSTR pg1, pg2, pg3, pg4
+DEFSTR pg1, pg2, pg3, pg4, pg5, pg6
 pg1 = TAB.GETNAME("tabs", 0)
 pg2 = TAB.GETNAME("tabs", 1)
 pg3 = TAB.GETNAME("tabs", 2)
 pg4 = TAB.GETNAME("tabs", 3)
+pg5 = TAB.GETNAME("tabs", 4)
+pg6 = TAB.GETNAME("tabs", 5)
 
 ' -- page 1: plain controls
 WCONTROL wEditbox 16 16 200 26 pg1 "txtName"
 SETTEXT "txtName", "world"
 WCONTROL wButton 232 14 100 28 pg1 "btnGreet"
 SETTEXT "btnGreet", "Greet"
+SETTOOLTIP "btnGreet", "Greets the name typed on the left"
 WCONTROL wImage 700 10 48 48 pg1 "imgLogo"
 SETCONTROLPROP "imgLogo", "IMAGE", ENV.APPDIR + "/icons/run.png"
 
@@ -145,8 +150,33 @@ WCONTROL wEditbox 16 192 400 26 pg3 "txtPasteTarget"
 WCONTROL wStatic 16 236 700 60 pg3 "lblInfo"
 SETTEXT "lblInfo", "Drop files onto the window, press F1, right-click the canvas,\nresize the window - everything is logged on the Log tab."
 
+' -- page 4: spinner, toggle, hyperlink, pickers
+WCONTROL wStatic 16 20 110 22 pg4 "lblSpin"
+SETTEXT "lblSpin", "Spinner:"
+WCONTROL wSpinner 130 16 110 28 pg4 "spCount"
+WCONTROL wToggle 270 16 150 28 pg4 "tbToggle"
+SETTEXT "tbToggle", "Toggle me"
+WCONTROL wHyperlink 16 60 320 26 pg4 "hlDocs"
+SETTEXT "hlDocs", "ABasic on GitHub"
+SETCONTROLPROP "hlDocs", "URL", "https://github.com/psychclerk/msb"
+WCONTROL wStatic 16 104 110 22 pg4 "lblColor"
+SETTEXT "lblColor", "Color:"
+WCONTROL wColorPicker 130 100 110 28 pg4 "cpColor"
+WCONTROL wStatic 16 148 110 22 pg4 "lblFile"
+SETTEXT "lblFile", "File:"
+WCONTROL wFilePicker 130 144 320 28 pg4 "fpFile"
+
+' -- page 5: browser and markdown viewer
+WCONTROL wEditbox 16 16 700 26 pg5 "txtUrl"
+SETCONTROLPROP "txtUrl", "PLACEHOLDER", "https://example.com"
+WCONTROL wButton 724 14 80 28 pg5 "btnGo"
+SETTEXT "btnGo", "Go"
+WCONTROL wBrowser 16 52 836 210 pg5 "brView"
+WCONTROL wMarkdown 16 276 836 226 pg5 "mdView"
+SETTEXT "mdView", "# Markdown viewer\n\nThis is **bold**, this is *italic*, this is `code`.\n\n- first bullet\n- second bullet\n\n1. numbered one\n2. numbered two\n\nA [link](https://www.example.com)."
+
 ' ---------------------------------------------------------------- log + status
-WCONTROL wEditarea 16 16 836 512 pg4 "txtLog"
+WCONTROL wEditarea 16 16 836 512 pg6 "txtLog"
 SETTEXT "txtLog", "=== log ==="
 STATUS.SETTEXT "mainWindow", "Ready"
 STATUS.ADDPANEL "mainWindow", 220
@@ -350,6 +380,34 @@ ENDSUB
 
 SUBID "mAbout" ON CLICK
     showAbout()
+ENDSUB
+
+SUBID "spCount" ON CHANGE
+    logLine("spinner: " + STR$(EVENT.VALUE))
+ENDSUB
+
+SUBID "tbToggle" ON CLICK
+    logLine("toggle: " + STR$(GETCONTROLPROP("tbToggle", "CHECKED")))
+ENDSUB
+
+SUBID "hlDocs" ON CLICK
+    logLine("hyperlink clicked")
+ENDSUB
+
+SUBID "cpColor" ON CHANGE
+    logLine("color picked: " + GETCONTROLPROP("cpColor", "VALUE"))
+ENDSUB
+
+SUBID "fpFile" ON CHANGE
+    logLine("file picked: " + GETCONTROLPROP("fpFile", "VALUE"))
+ENDSUB
+
+SUBID "btnGo" ON CLICK
+    SETCONTROLPROP "brView", "URL", GETTEXT("txtUrl")
+ENDSUB
+
+SUBID "brView" ON LOADED
+    logLine("page loaded")
 ENDSUB
 
 SUBID "tmDemo" ON TICK

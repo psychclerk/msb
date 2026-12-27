@@ -606,3 +606,87 @@ ENDSUB
         assert False, "invalid date should be rejected"
     except AbasicError:
         pass
+
+
+def test_new_widgets_props_and_events(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 500 400 "Demo"
+WCONTROL wSpinner 10 10 120 28 0 "spCount"
+WCONTROL wToggle 10 50 140 30 0 "tbToggle"
+SETTEXT "tbToggle", "Toggle me"
+WCONTROL wHyperlink 10 90 200 26 0 "hlDocs"
+WCONTROL wColorPicker 10 130 120 28 0 "cpColor"
+WCONTROL wMarkdown 10 170 300 150 0 "mdView"
+DEFSTR seen
+SUBID "spCount" ON CHANGE
+    seen = "spin:" + STR$(EVENT.VALUE)
+ENDSUB
+SUBID "tbToggle" ON CLICK
+    seen = "toggle:" + STR$(GETCONTROLPROP("tbToggle", "CHECKED"))
+ENDSUB
+SUBID "hlDocs" ON CLICK
+    seen = "link"
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+
+    manager.control_command("SETCONTROLPROP", ["spCount", "VALUE", 7], 1)
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["spCount", "VALUE"], 1) == 7
+    manager.control_command("SETCONTROLPROP", ["spCount", "MIN", 5], 1)
+    manager.control_command("SETCONTROLPROP", ["spCount", "MAX", 20], 1)
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["spCount", "MIN"], 1) == 5
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["spCount", "MAX"], 1) == 20
+
+    manager.controls["tbToggle"].widget.SetValue(True)
+    manager.controls["tbToggle"].widget.ProcessEvent(wx.CommandEvent(
+        wx.wxEVT_COMMAND_TOGGLEBUTTON_CLICKED,
+        manager.controls["tbToggle"].widget.GetId()))
+    manager.process_events(0.05)
+    assert interp.global_scope.vars["seen"] == "toggle:TRUE"
+
+    manager.control_command("SETCONTROLPROP",
+                            ["hlDocs", "URL", "https://x.example"], 1)
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["hlDocs", "URL"], 1) == "https://x.example"
+
+    manager.control_command("SETCONTROLPROP",
+                            ["cpColor", "VALUE", "#3366CC"], 1)
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["cpColor", "VALUE"], 1) == "#3366CC"
+
+    manager.control_command("SETTEXT", ["mdView", "# Head\n- item"], 1)
+    assert manager.control_function("GETTEXT", ["mdView"], 1) == "# Head\n- item"
+
+
+def test_settooltip_and_placeholder(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wButton 10 10 100 30 0 "btnX"
+WCONTROL wEditbox 10 50 200 28 0 "txtX"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.control_command("SETTOOLTIP", ["btnX", "helpful hint"], 1)
+    manager.control_command("SETCONTROLPROP",
+                            ["txtX", "PLACEHOLDER", "type here"], 1)
+    manager.process_events(0.05)
+    assert manager.controls["txtX"].widget.GetHint() == "type here"
+
+
+def test_browser_url_and_module_commands(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 500 400 "Demo"
+WCONTROL wBrowser 10 10 400 300 0 "brView"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.control_command("SETCONTROLPROP",
+                            ["brView", "URL", "http://127.0.0.1:1/x"], 1)
+    manager.process_events(0.1)
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["brView", "URL"], 1) == "http://127.0.0.1:1/x"
+    manager.module_command("BROWSER", "BACK", ["brView"], 1)
+    manager.module_command("BROWSER", "FORWARD", ["brView"], 1)
+    manager.module_command("BROWSER", "STOP", ["brView"], 1)
+    manager.module_command("BROWSER", "RELOAD", ["brView"], 1)
