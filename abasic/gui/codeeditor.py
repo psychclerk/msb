@@ -213,6 +213,35 @@ def _style_span(editor, start, length, style_id):
     editor.SetStyling(length, style_id)
 
 
+_INDIC_MARKS = 0
+_INDIC_CURRENT = 1
+
+
+def _setup_indicators(editor):
+    import wx.stc
+    editor.IndicatorSetStyle(_INDIC_MARKS, wx.stc.STC_INDIC_FULLBOX)
+    editor.IndicatorSetForeground(_INDIC_MARKS, wx.Colour(230, 180, 40, 70))
+    editor.IndicatorSetUnder(_INDIC_MARKS, True)
+    editor.IndicatorSetStyle(_INDIC_CURRENT, wx.stc.STC_INDIC_FULLBOX)
+    editor.IndicatorSetForeground(_INDIC_CURRENT, wx.Colour(255, 150, 40, 110))
+    editor.IndicatorSetUnder(_INDIC_CURRENT, True)
+
+
+def _clear_marks(editor):
+    for indicator in (_INDIC_MARKS, _INDIC_CURRENT):
+        editor.SetIndicatorCurrent(indicator)
+        editor.IndicatorClearRange(0, editor.GetLength())
+
+
+def _mark_all_matches(editor, pattern, current_start):
+    _clear_marks(editor)
+    content = editor.GetText()
+    for match in pattern.finditer(content):
+        editor.SetIndicatorCurrent(
+            _INDIC_CURRENT if match.start() == current_start else _INDIC_MARKS)
+        editor.IndicatorFillRange(match.start(), match.end() - match.start())
+
+
 def _on_modified(manager, control):
     import wx.stc
 
@@ -222,6 +251,7 @@ def _on_modified(manager, control):
             mtype & (wx.stc.STC_MOD_INSERTTEXT | wx.stc.STC_MOD_DELETETEXT))
         if text_change:
             control.extra["modified"] = True
+            _clear_marks(control.widget)
         if text_change and not control.extra.get("suppress"):
             highlight(manager, control)
 
@@ -519,6 +549,8 @@ def command(manager, cmd, args, line=None):
     elif cmd == "DELETELINE" and len(rest) == 1:
         _replace_lines(manager, control, rest[0], lambda lines:
                        lines.__delitem__(int(rest[0])))
+    elif cmd == "CLEARMARKS":
+        _clear_marks(editor)
     elif cmd == "UNDO":
         if editor.CanUndo():
             editor.Undo()
@@ -576,10 +608,14 @@ def _find(manager, control, rest):
     match = pattern.search(content, start_offset) or \
         pattern.search(content, 0)
     if match:
+        _setup_indicators(editor)
+        _mark_all_matches(editor, pattern, match.start())
         editor.SetSelection(match.start(), match.end())
         editor.EnsureCaretVisible()
         manager.fire(control.name, "SELECTIONCHANGE")
         manager.fire(control.name, "CURSORCHANGE")
+    else:
+        _clear_marks(editor)
 
 
 def _flat_offset(content, position):

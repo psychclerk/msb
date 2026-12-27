@@ -856,10 +856,12 @@ SUB findNext()
     DEFSTR needle
     needle = GETTEXT("txtFind")
     IF needle = "" THEN
+        CODE.CLEARMARKS curEditor()
         RETURN
     ENDIF
     CODE.FIND curEditor(), needle, findCase(), FALSE, findRegex()
 ENDSUB
+
 
 SUB replaceOne()
     DEFSTR needle, replacement
