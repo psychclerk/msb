@@ -184,6 +184,7 @@ WCONTROL wEditarea 16 16 836 512 pg6 "txtLog"
 SETTEXT "txtLog", "=== log ==="
 STATUS.SETTEXT "mainWindow", "Ready"
 STATUS.ADDPANEL "mainWindow", 220
+STATUS.SETPANELTEXT "mainWindow", 0, "ticks: 0"
 
 ' ---------------------------------------------------------------- events
 SUBID "mainWindow" ON CLOSE
@@ -221,6 +222,18 @@ ENDSUB
 
 SUBID "rbGreen" ON CLICK
     logLine("picked green")
+ENDSUB
+
+SUBID "chkBold" ON CLICK
+    logLine("bold: " + STR$(GETCONTROLPROP("chkBold", "CHECKED")))
+ENDSUB
+
+SUBID "tvFiles" ON SELECT
+    logLine("tree node picked")
+ENDSUB
+
+SUBID "cvDemo" ON CLICK
+    logLine("canvas clicked")
 ENDSUB
 
 SUBID "lbItems" ON SELECT
@@ -337,10 +350,12 @@ SUBID "btnDisable" ON CLICK
         DISABLECONTROL "btnGreet"
         SETTEXT "btnDisable", "Enable greet"
         greetOn = FALSE
+        logLine("greet disabled")
     ELSE
         ENABLECONTROL "btnGreet"
         SETTEXT "btnDisable", "Disable greet"
         greetOn = TRUE
+        logLine("greet enabled")
     ENDIF
 ENDSUB
 
@@ -430,13 +445,15 @@ ENDSUB
 
 SUBID "tmDemo" ON TICK
     ticks = ticks + 1
-    STATUS.SETPANELTEXT "mainWindow", 1, "ticks: " + STR$(ticks)
+    STATUS.SETPANELTEXT "mainWindow", 0, "ticks: " + STR$(ticks)
+    SETCONTROLPROP "pbWork", "VALUE", GETCONTROLPROP("slVolume", "VALUE")
     SETTEXT "lblVol", "volume: " + STR$(GETCONTROLPROP("slVolume", "VALUE"))
 ENDSUB
 
 ' ---------------------------------------------------------------- helpers
 SUB logLine(message AS STRING)
     APPENDTEXT "txtLog", message + "\n"
+    STATUS.SETPANELTEXT "mainWindow", 1, message
 ENDSUB
 
 SUB pickFile()
@@ -453,7 +470,10 @@ SUB copyNote()
 ENDSUB
 
 SUB pasteNote()
-    SETTEXT "txtPasteTarget", CLIPBOARD.GETTEXT()
+    DEFSTR text
+    text = CLIPBOARD.GETTEXT()
+    SETTEXT "txtPasteTarget", text
+    logLine("pasted: " + text)
 ENDSUB
 
 SUB showAbout()
@@ -487,6 +507,8 @@ ENDSUB
 ' ---------------------------------------------------------------- start
 DEFINT ticks
 DEFBOOL buttonsOn, greetOn, dynAdded
+buttonsOn = TRUE
+greetOn = TRUE
 SETTEXT "dpWhen", DATE.FORMAT(DATE.TODAY, "%Y-%m-%d")
 SETTEXT "tpWhen", TIME.FORMAT(TIME.NOW, "%H:%M:%S")
 WCONTROL wTimer 0 0 0 0 0 "tmDemo"

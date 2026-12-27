@@ -89,3 +89,30 @@ def test_modal_subwindow_x_close_releases_the_main_window(tmp_path,
     assert "subWin" not in manager.windows
     assert main_frame.IsEnabled()
     assert not manager._modal_blocked
+
+
+def test_slider_drives_progressbar_and_status_mirror(tmp_path, monkeypatch):
+    interp = build_demogui(tmp_path, monkeypatch)
+    manager = interp.gui
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["pbWork", "VALUE"], 1) == 0
+    manager.control_command("SETCONTROLPROP", ["slVolume", "VALUE", 60], 1)
+    manager.process_events(1.3)
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["pbWork", "VALUE"], 1) == 60
+    manager.fire("btnGreet", "CLICK")
+    manager.process_events(0.05)
+    status = manager.controls["mainWindow.statusbar"].widget.GetStatusText(1)
+    assert status == "hello world"
+
+
+def test_toggle_buttons_start_in_the_enabled_branch(tmp_path, monkeypatch):
+    interp = build_demogui(tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.fire("btnDisable", "CLICK")
+    manager.process_events(0.05)
+    assert not manager.control_function("GETCONTROLENABLED",
+                                        ["btnGreet"], 1)
+    manager.fire("btnDisable", "CLICK")
+    manager.process_events(0.05)
+    assert manager.control_function("GETCONTROLENABLED", ["btnGreet"], 1)
