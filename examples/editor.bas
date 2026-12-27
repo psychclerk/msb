@@ -15,12 +15,39 @@
 WIN "mainWindow" 1240 700 "ABasic:untitled.bas"
 SETWINRESIZABLE "mainWindow", TRUE
 
+' ---------------------------------------------------------------- status bar
+STATUS.SETTEXT "mainWindow", "Location: untitled.bas"
+STATUS.ADDPANEL "mainWindow", 220
+
+' ---------------------------------------------------------------- menus
+CREATEMENU "mainMenu"
+ADDMENU "mainMenu", "File"
+ADDMENUITEM "mainMenu", "File", "New", "mNew"
+ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
+ADDMENUITEM "mainMenu", "File", "Save", "mSave"
+ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
+ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
+ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
+ADDMENU "mainMenu", "Edit"
+ADDMENUITEM "mainMenu", "Edit", "Undo", "mUndo"
+ADDMENUITEM "mainMenu", "Edit", "Cut", "mCut"
+ADDMENUITEM "mainMenu", "Edit", "Copy", "mCopy"
+ADDMENUITEM "mainMenu", "Edit", "Paste", "mPaste"
+ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
+ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
+ADDMENU "mainMenu", "Execute"
+ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
+ADDMENU "mainMenu", "Help"
+ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
+SETMENU "mainWindow", "mainMenu"
+
 ' ---------------------------------------------------------------- program state
 DEFLIST openPaths
 DEFLIST tabDirty
 DEFLIST tabEditors
 DEFLIST outlineLines
 DEFBOOL loading
+DEFBOOL findBuilt
 DEFSTR panelMode
 DEFINT bufferCount
 
@@ -52,58 +79,11 @@ WCONTROL wListbox 16 78 194 558 0 "lbOutline"
 ' ---------------------------------------------------------------- tabbed editors
 WCONTROL wTabcontrol 228 44 1004 600 0 "tabs"
 
-' ---------------------------------------------------------------- find / replace
-WIN "findWin" 380 200 "Find / Replace"
-WCONTROL wStatic 12 14 80 24 0 "lblFind"
-SETTEXT "lblFind", "Find:"
-WCONTROL wEditbox 100 12 260 26 0 "txtFind"
-WCONTROL wStatic 12 52 80 24 0 "lblReplace"
-SETTEXT "lblReplace", "Replace:"
-WCONTROL wEditbox 100 50 260 26 0 "txtReplace"
-WCONTROL wCheckbox 100 84 140 24 0 "chkCase"
-SETTEXT "chkCase", "Match case"
-WCONTROL wCheckbox 248 84 120 24 0 "chkRegex"
-SETTEXT "chkRegex", "Regex"
-WCONTROL wButton 24 140 104 30 0 "btnFindNext"
-SETTEXT "btnFindNext", "Find Next"
-WCONTROL wButton 136 140 104 30 0 "btnReplaceOne"
-SETTEXT "btnReplaceOne", "Replace"
-WCONTROL wButton 248 140 112 30 0 "btnReplaceAll"
-SETTEXT "btnReplaceAll", "Replace All"
-HIDEWIN "findWin"
-
-' ---------------------------------------------------------------- status bar
-STATUS.SETTEXT "mainWindow", "Location: untitled.bas"
-STATUS.ADDPANEL "mainWindow", 220
-
 ' ---------------------------------------------------------------- resizing
 ' Auto-resize is proportional by default: the toolbar, the navigation
 ' panel and the tabbed editors keep their proportions when the window
-' is resized. The status bar is native.
-
-' ---------------------------------------------------------------- menus
-CREATEMENU "mainMenu"
-ADDMENU "mainMenu", "File"
-ADDMENUITEM "mainMenu", "File", "New", "mNew"
-ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
-ADDMENUITEM "mainMenu", "File", "Save", "mSave"
-ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
-ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
-ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
-ADDMENU "mainMenu", "Edit"
-ADDMENUITEM "mainMenu", "Edit", "Undo", "mUndo"
-ADDMENUITEM "mainMenu", "Edit", "Cut", "mCut"
-ADDMENUITEM "mainMenu", "Edit", "Copy", "mCopy"
-ADDMENUITEM "mainMenu", "Edit", "Paste", "mPaste"
-ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
-ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
-ADDMENU "mainMenu", "Execute"
-ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
-ADDMENU "mainMenu", "Help"
-ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
-SETMENU "mainWindow", "mainMenu"
-
-
+' is resized. The status bar is native. The Find / Replace window is
+' built on first use inside showFind(), with hoisted helpers below.
 
 ' ---------------------------------------------------------------- wiring
 SUBID "btnNew" ON CLICK
@@ -137,8 +117,7 @@ SUBID "btnPaste" ON CLICK
     CODE.PASTE curEditor()
 ENDSUB
 SUBID "btnFind" ON CLICK
-    SHOWWIN "findWin"
-    SETFOCUS "txtFind"
+    showFind()
 ENDSUB
 SUBID "btnGui" ON CLICK
     scanGuiElements()
@@ -191,7 +170,7 @@ SUBID "mPaste" ON CLICK
     CODE.PASTE curEditor()
 ENDSUB
 SUBID "mFind" ON CLICK
-    SHOWWIN "findWin"
+    showFind()
 ENDSUB
 SUBID "mSelAll" ON CLICK
     CODE.SELECTALL curEditor()
@@ -702,6 +681,36 @@ SUB doRun()
 ENDSUB
 
 ' ---------------------------------------------------------------- find / replace logic
+' The Find / Replace window and its controls are declared here, inside
+' showFind(), and built once on first use.
+SUB showFind()
+    IF findBuilt THEN
+        SHOWWIN "findWin"
+        SETFOCUS "txtFind"
+        RETURN
+    ENDIF
+    findBuilt = TRUE
+    WIN "findWin" 380 200 "Find / Replace"
+    WCONTROL wStatic 12 14 80 24 0 "lblFind"
+    SETTEXT "lblFind", "Find:"
+    WCONTROL wEditbox 100 12 260 26 0 "txtFind"
+    WCONTROL wStatic 12 52 80 24 0 "lblReplace"
+    SETTEXT "lblReplace", "Replace:"
+    WCONTROL wEditbox 100 50 260 26 0 "txtReplace"
+    WCONTROL wCheckbox 100 84 140 24 0 "chkCase"
+    SETTEXT "chkCase", "Match case"
+    WCONTROL wCheckbox 248 84 120 24 0 "chkRegex"
+    SETTEXT "chkRegex", "Regex"
+    WCONTROL wButton 24 140 104 30 0 "btnFindNext"
+    SETTEXT "btnFindNext", "Find Next"
+    WCONTROL wButton 136 140 104 30 0 "btnReplaceOne"
+    SETTEXT "btnReplaceOne", "Replace"
+    WCONTROL wButton 248 140 112 30 0 "btnReplaceAll"
+    SETTEXT "btnReplaceAll", "Replace All"
+    SHOWWIN "findWin"
+    SETFOCUS "txtFind"
+ENDSUB
+
 FUNCTION findCase() AS BOOLEAN
     RETURN GETCONTROLPROP("chkCase", "CHECKED")
 ENDFUNCTION
