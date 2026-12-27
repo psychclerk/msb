@@ -1,116 +1,172 @@
-' demogui.bas - a guided tour of the ABasic GUI API.
+' demogui.bas - the comprehensive tour of the ABasic GUI API.
 ' Run:  python -m abasic examples/demogui.bas
 '
-' Showcases: windows, menus, toolbar-free layouts, buttons, edit boxes,
-' checkboxes and radio buttons, sliders and progress bars, list boxes,
-' list views, tree views, canvases, timers, hotkeys, context menus,
-' file dialogs, the clipboard, and the drag-and-drop and close events.
-' Every action logs into the scrolling area at the bottom.
+' Page "Controls":      edit boxes, buttons, static box, radio group, checkbox,
+'                       slider, progress bar, date picker, image, combobox,
+'                       list box, list view, live status polling
+' Page "Canvas/Tree":   canvas drawing, right-click context menu, tree view
+' Page "Dialogs/Windows": file/color/font dialogs, input box, modal window,
+'                       dynamic menu items, enable/disable/show/hide, clipboard
+' Plus: toolbar with icons, menu bar with checkable items and dynamic items,
+'       themes, hotkey, drag-and-drop, close veto, timer, status bar.
 
-WIN "mainWindow" 900 600 "ABasic GUI Demo"
+WIN "mainWindow" 900 640 "ABasic GUI Demo"
 SETWINRESIZABLE "mainWindow", TRUE
-
-DEFINT ticks
-DEFBOOL buttonsOn
 
 ' ---------------------------------------------------------------- menus
 CREATEMENU "mainMenu"
 ADDMENU "mainMenu", "File"
-ADDMENUITEM "mainMenu", "File", "Log a note", "mNote"
+ADDMENUITEM "mainMenu", "File", "Say hello", "mHello"
 ADDMENUITEM "mainMenu", "File", "Clear log", "mClear"
+ADDMENUSEPARATOR "mainMenu", "File"
 ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
 ADDMENU "mainMenu", "View"
+ADDMENUCHECK "mainMenu", "View", "Dark theme", "mDark"
+ADDMENUCHECK "mainMenu", "View", "Light theme", "mLight"
+ADDMENUSEPARATOR "mainMenu", "View"
 ADDMENUITEM "mainMenu", "View", "Toggle buttons", "mToggle"
-ADDMENUCHECK "mainMenu", "View", "Auto log", "mAutoLog"
 ADDMENU "mainMenu", "Help"
 ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
 SETMENU "mainWindow", "mainMenu"
+SETMENUCHECKED "mLight", TRUE
 
-' ---------------------------------------------------------------- controls
-WCONTROL wStatic 20 16 860 24 0 "lblTitle"
-SETTEXT "lblTitle", "Type, click, drag, right-click - everything logs below."
+' ---------------------------------------------------------------- toolbar
+WCONTROL wToolbar 0 0 900 36 0 "tbMain"
+TOOLBAR.ADDBUTTON "tbMain", "tbHello", "Hello", ENV.APPDIR + "/icons/new.png", "Say hello"
+TOOLBAR.ADDBUTTON "tbMain", "tbOpen", "Open", ENV.APPDIR + "/icons/open.png", "Open a file"
+TOOLBAR.ADDBUTTON "tbMain", "tbCopy", "Copy", ENV.APPDIR + "/icons/copy.png", "Copy a note"
+TOOLBAR.ADDBUTTON "tbMain", "tbPaste", "Paste", ENV.APPDIR + "/icons/paste.png", "Paste below"
+TOOLBAR.ADDSEPARATOR "tbMain"
+TOOLBAR.ADDBUTTON "tbMain", "tbAbout", "About", ENV.APPDIR + "/icons/gui.png", "About"
 
-WCONTROL wEditbox 20 48 220 26 0 "txtName"
+' ---------------------------------------------------------------- tabbed pages
+WCONTROL wTabcontrol 16 44 868 392 0 "tabs"
+TAB.ADD "tabs", "Controls"
+TAB.ADD "tabs", "Canvas/Tree"
+TAB.ADD "tabs", "Dialogs/Windows"
+
+DEFSTR pg1, pg2, pg3
+pg1 = TAB.GETNAME("tabs", 0)
+pg2 = TAB.GETNAME("tabs", 1)
+pg3 = TAB.GETNAME("tabs", 2)
+
+' -- page 1: plain controls
+WCONTROL wEditbox 16 16 200 26 pg1 "txtName"
 SETTEXT "txtName", "world"
-WCONTROL wButton 260 46 110 28 0 "btnGreet"
+WCONTROL wButton 232 14 100 28 pg1 "btnGreet"
 SETTEXT "btnGreet", "Greet"
+WCONTROL wImage 700 10 48 48 pg1 "imgLogo"
+SETCONTROLPROP "imgLogo", "IMAGE", ENV.APPDIR + "/icons/run.png"
 
-WCONTROL wCheckbox 20 86 150 24 0 "chkBold"
-SETTEXT "chkBold", "Bold title"
-WCONTROL wRadiobutton 190 86 80 24 0 "rbRed"
+WCONTROL wStaticbox 16 56 300 48 pg1 "sbPick"
+WCONTROL wRadiobutton 12 16 80 24 "sbPick" "rbRed"
 SETTEXT "rbRed", "Red"
-WCONTROL wRadiobutton 280 86 90 24 0 "rbGreen"
+WCONTROL wRadiobutton 100 16 90 24 "sbPick" "rbGreen"
 SETTEXT "rbGreen", "Green"
+WCONTROL wCheckbox 340 68 170 24 pg1 "chkBold"
+SETTEXT "chkBold", "Bold title"
 
-WCONTROL wSlider 20 130 220 34 0 "slVolume"
+WCONTROL wSlider 16 120 220 34 pg1 "slVolume"
 SETCONTROLPROP "slVolume", "MAX", 100
-WCONTROL wProgressbar 260 134 200 22 0 "pbWork"
+WCONTROL wProgressbar 252 124 180 22 pg1 "pbWork"
+WCONTROL wStatic 450 124 140 22 pg1 "lblVol"
+SETTEXT "lblVol", "volume: 0"
 
-WCONTROL wStatic 20 176 200 22 0 "lblPick"
-SETTEXT "lblPick", "Pick an item:"
-WCONTROL wListbox 20 202 200 150 0 "lbItems"
+WCONTROL wStatic 16 166 120 22 pg1 "lblDate"
+SETTEXT "lblDate", "A date picker:"
+WCONTROL wDatepicker 140 164 160 26 pg1 "dpWhen"
+WCONTROL wStatic 320 166 120 22 pg1 "lblCombo"
+SETTEXT "lblCombo", "A combo box:"
+WCONTROL wCombobox 440 164 180 26 pg1 "cbColor"
+COMBO.ADD "cbColor", "Red"
+COMBO.ADD "cbColor", "Green"
+COMBO.ADD "cbColor", "Blue"
+
+WCONTROL wStatic 16 202 180 22 pg1 "lblList"
+SETTEXT "lblList", "List box:"
+WCONTROL wListbox 16 226 180 150 pg1 "lbItems"
 LISTBOX.ADD "lbItems", "Red"
 LISTBOX.ADD "lbItems", "Green"
 LISTBOX.ADD "lbItems", "Blue"
-
-WCONTROL wStatic 240 176 200 22 0 "lblLv"
-SETTEXT "lblLv", "Users:"
-WCONTROL wListview 240 202 200 150 0 "lvUsers"
-LISTVIEW.ADDCOLUMN "lvUsers", "Name", 110
-LISTVIEW.ADDCOLUMN "lvUsers", "Age", 60
+WCONTROL wStatic 210 202 300 22 pg1 "lblLv"
+SETTEXT "lblLv", "List view:"
+WCONTROL wListview 210 226 300 150 pg1 "lvUsers"
+LISTVIEW.ADDCOLUMN "lvUsers", "Name", 150
+LISTVIEW.ADDCOLUMN "lvUsers", "Age", 80
 LISTVIEW.ADDROW "lvUsers", ["Amit", 25]
 LISTVIEW.ADDROW "lvUsers", ["Neha", 30]
 LISTVIEW.ADDROW "lvUsers", ["Sam", 41]
 
-WCONTROL wEditarea 480 48 400 150 0 "txtLog"
-SETTEXT "txtLog", "=== log ==="
-WCONTROL wButton 480 210 190 28 0 "btnClipboard"
-SETTEXT "btnClipboard", "Copy to clipboard"
-WCONTROL wButton 690 210 190 28 0 "btnPaste"
-SETTEXT "btnPaste", "Paste below"
-WCONTROL wEditbox 480 248 400 26 0 "txtPasteTarget"
-
-WCONTROL wButton 480 286 190 28 0 "btnDialog"
-SETTEXT "btnDialog", "Open a file..."
-WCONTROL wButton 690 286 190 28 0 "btnModal"
-SETTEXT "btnModal", "Modal sub-window"
-WCONTROL wButton 480 324 190 28 0 "btnDisable"
-SETTEXT "btnDisable", "Disable greet"
-WCONTROL wButton 690 324 190 28 0 "btnHide"
-SETTEXT "btnHide", "Hide tree"
-
-WCONTROL wStatic 20 364 220 22 0 "lblCanvas"
-SETTEXT "lblCanvas", "Canvas (right-click for the menu):"
-WCONTROL wCanvas 20 390 420 150 0 "cvDemo"
+' -- page 2: canvas, context menu, tree
+WCONTROL wCanvas 16 16 420 350 pg2 "cvDemo"
 RECT "cvDemo", 10, 10, 120, 80
 CIRCLE "cvDemo", 200, 60, 40
-
-WCONTROL wStatic 480 364 220 22 0 "lblTree"
-SETTEXT "lblTree", "Project tree:"
-WCONTROL wTreeview 480 390 400 150 0 "tvFiles"
+WCONTROL wTreeview 460 16 380 350 pg2 "tvFiles"
 TREE.ADD "tvFiles", "NULL", "nodeRoot", "project"
 TREE.ADD "tvFiles", "nodeRoot", "nodeSrc", "src"
 TREE.ADD "tvFiles", "nodeRoot", "nodeDoc", "docs"
 
-' ---------------------------------------------------------------- status bar
+CREATEMENU "ctxMenu"
+ADDMENUITEM "ctxMenu", "Redraw shapes", "ctxRedraw"
+ADDMENUITEM "ctxMenu", "Log a line", "ctxLog"
+SETCONTEXTMENU "cvDemo", "ctxMenu"
+
+' -- page 3: dialogs, windows, clipboard, dynamic state
+WCONTROL wButton 16 16 190 28 pg3 "btnFileDialog"
+SETTEXT "btnFileDialog", "File dialog..."
+WCONTROL wButton 222 16 190 28 pg3 "btnColorDialog"
+SETTEXT "btnColorDialog", "Color dialog..."
+WCONTROL wButton 428 16 190 28 pg3 "btnFontDialog"
+SETTEXT "btnFontDialog", "Font dialog..."
+WCONTROL wButton 16 60 190 28 pg3 "btnInput"
+SETTEXT "btnInput", "Input box..."
+WCONTROL wButton 222 60 190 28 pg3 "btnModal"
+SETTEXT "btnModal", "Modal window..."
+WCONTROL wButton 428 60 190 28 pg3 "btnDynMenu"
+SETTEXT "btnDynMenu", "Add menu item"
+
+WCONTROL wButton 16 104 190 28 pg3 "btnDisable"
+SETTEXT "btnDisable", "Disable greet"
+WCONTROL wButton 222 104 190 28 pg3 "btnHide"
+SETTEXT "btnHide", "Hide tree"
+WCONTROL wButton 428 104 190 28 pg3 "btnShow"
+SETTEXT "btnShow", "Show tree"
+
+WCONTROL wButton 16 148 190 28 pg3 "btnCopy"
+SETTEXT "btnCopy", "Copy to clipboard"
+WCONTROL wButton 222 148 190 28 pg3 "btnPaste"
+SETTEXT "btnPaste", "Paste below"
+WCONTROL wEditbox 16 192 400 26 pg3 "txtPasteTarget"
+WCONTROL wStatic 16 236 700 60 pg3 "lblInfo"
+SETTEXT "lblInfo", "Drop files onto the window, press F1, right-click the canvas,\nresize the window - everything is logged at the bottom."
+
+' ---------------------------------------------------------------- log + status
+WCONTROL wEditarea 16 444 868 140 0 "txtLog"
+SETTEXT "txtLog", "=== log ==="
 STATUS.SETTEXT "mainWindow", "Ready"
-STATUS.ADDPANEL "mainWindow", 200
+STATUS.ADDPANEL "mainWindow", 220
 
-' ---------------------------------------------------------------- start view
-SUBID "mainWindow" ON LOAD
-    STATUS.SETPANELTEXT "mainWindow", 1, "demo started"
-ENDSUB
-
+' ---------------------------------------------------------------- events
 SUBID "mainWindow" ON CLOSE
-    EVENT.CANCEL = FALSE
+    IF CONFIRM("Quit the demo?") = FALSE THEN
+        EVENT.CANCEL = TRUE
+    ENDIF
 ENDSUB
 
 SUBID "mainWindow" ON RESIZE
-    APPENDTEXT "txtLog", "resized\n"
+    ' fires while the user drags the frame; keeps the log busy
+ENDSUB
+
+SUBID "mainWindow" ON DROPFILES
+    logLine("files dropped onto the window")
+ENDSUB
+
+HOTKEY "F1", "hkHelp"
+SUBID "hkHelp" ON HOTKEY
+    MESSAGEBOX "ABasic GUI demo - the full API tour.", "Help"
 ENDSUB
 
 SUBID "txtName" ON KEYDOWN
-    ' fires for every key; the key name arrives in EVENT.KEY
     IF EVENT.KEY = "RETURN" THEN
         logLine("greet: " + GETTEXT("txtName"))
     ENDIF
@@ -118,10 +174,6 @@ ENDSUB
 
 SUBID "btnGreet" ON CLICK
     logLine("hello " + GETTEXT("txtName"))
-ENDSUB
-
-SUBID "chkBold" ON CLICK
-    logLine("bold: " + GETTEXT("chkBold"))
 ENDSUB
 
 SUBID "rbRed" ON CLICK
@@ -133,79 +185,164 @@ SUBID "rbGreen" ON CLICK
 ENDSUB
 
 SUBID "lbItems" ON SELECT
-    logLine("selected: " + EVENT.VALUE)
+    logLine("list picked: " + EVENT.VALUE)
 ENDSUB
 
-SUBID "btnClipboard" ON CLICK
-    CLIPBOARD.SETTEXT "copied at " + STR$(ticks)
-    logLine("clipboard set")
+SUBID "cbColor" ON SELECT
+    logLine("combo picked: " + EVENT.VALUE)
 ENDSUB
 
-SUBID "btnPaste" ON CLICK
-    SETTEXT "txtPasteTarget", CLIPBOARD.GETTEXT()
+SUBID "ctxRedraw" ON CLICK
+    RECT "cvDemo", 10, 10, 120, 80
+    CIRCLE "cvDemo", 200, 60, 40
+    logLine("redrawn")
 ENDSUB
 
-SUBID "btnDialog" ON CLICK
-    DEFSTR path
-    path = FILEDIALOG.OPEN("*.bas")
-    IF path <> "" THEN
-        logLine("picked " + path)
+SUBID "ctxLog" ON CLICK
+    logLine("context menu click")
+ENDSUB
+
+SUBID "tbHello" ON CLICK
+    logLine("hello from the toolbar")
+ENDSUB
+
+SUBID "tbOpen" ON CLICK
+    pickFile()
+ENDSUB
+
+SUBID "tbCopy" ON CLICK
+    copyNote()
+ENDSUB
+
+SUBID "tbPaste" ON CLICK
+    pasteNote()
+ENDSUB
+
+SUBID "tbAbout" ON CLICK
+    showAbout()
+ENDSUB
+
+SUBID "btnFileDialog" ON CLICK
+    pickFile()
+ENDSUB
+
+SUBID "btnColorDialog" ON CLICK
+    DEFSTR color
+    color = COLORDIALOG.CHOOSE()
+    IF ISNULL(color) = FALSE THEN
+        SETCONTROLPROP "txtLog", "BGCOLOR", color
+        logLine("log background: " + color)
+    ENDIF
+ENDSUB
+
+SUBID "btnFontDialog" ON CLICK
+    DEFSTR font
+    font = FONTDIALOG.CHOOSE()
+    IF ISNULL(font) = FALSE THEN
+        SETCONTROLPROP "txtLog", "FONT", font
+        logLine("log font: " + font)
+    ENDIF
+ENDSUB
+
+SUBID "btnInput" ON CLICK
+    DEFSTR note
+    note = INPUTBOX("Type a note:", "Input box")
+    IF ISNULL(note) = FALSE THEN
+        logLine("note: " + note)
     ENDIF
 ENDSUB
 
 SUBID "btnModal" ON CLICK
-    logLine("modal would open here")
+    openSubWindow()
+ENDSUB
+
+SUBID "btnDynMenu" ON CLICK
+    IF dynAdded THEN
+        RETURN
+    ENDIF
+    INSERTMENUITEM "mainMenu.File", 0, "Dynamic item", "mDynamic"
+    dynAdded = TRUE
+    logLine("dynamic File item added")
+ENDSUB
+
+SUBID "mDynamic" ON CLICK
+    logLine("dynamic item clicked - removing it again")
+    REMOVEMENUITEM "mDynamic"
+    dynAdded = FALSE
 ENDSUB
 
 SUBID "btnDisable" ON CLICK
-    DISABLECONTROL "btnGreet"
-    logLine("greet disabled - use View > Toggle buttons")
+    IF greetOn THEN
+        DISABLECONTROL "btnGreet"
+        SETTEXT "btnDisable", "Enable greet"
+        greetOn = FALSE
+    ELSE
+        ENABLECONTROL "btnGreet"
+        SETTEXT "btnDisable", "Disable greet"
+        greetOn = TRUE
+    ENDIF
 ENDSUB
 
 SUBID "btnHide" ON CLICK
     HIDECONTROL "tvFiles"
-    logLine("tree hidden - View menu can restore")
+    logLine("tree hidden")
 ENDSUB
 
-SUBID "cvDemo" ON CLICK
-    logLine("canvas clicked")
+SUBID "btnShow" ON CLICK
+    SHOWCONTROL "tvFiles"
+    logLine("tree shown")
 ENDSUB
 
-SUBID "tvFiles" ON SELECT
-    logLine("tree node picked")
+SUBID "btnCopy" ON CLICK
+    copyNote()
 ENDSUB
 
-SUBID "mNote" ON CLICK
-    logLine("note from the File menu")
+SUBID "btnPaste" ON CLICK
+    pasteNote()
+ENDSUB
+
+SUBID "mHello" ON CLICK
+    logLine("hello from the File menu")
 ENDSUB
 
 SUBID "mClear" ON CLICK
     SETTEXT "txtLog", "=== log ==="
 ENDSUB
 
+SUBID "mDark" ON CLICK
+    THEME.SET "DARK"
+    SETMENUCHECKED "mDark", TRUE
+    SETMENUCHECKED "mLight", FALSE
+    logLine("dark theme")
+ENDSUB
+
+SUBID "mLight" ON CLICK
+    THEME.SET "LIGHT"
+    SETMENUCHECKED "mDark", FALSE
+    SETMENUCHECKED "mLight", TRUE
+    logLine("light theme")
+ENDSUB
+
 SUBID "mToggle" ON CLICK
-    IF buttonsOn = TRUE THEN
+    IF buttonsOn THEN
         DISABLECONTROL "btnGreet"
-        DISABLECONTROL "btnDialog"
+        DISABLECONTROL "btnFileDialog"
         buttonsOn = FALSE
     ELSE
         ENABLECONTROL "btnGreet"
-        ENABLECONTROL "btnDialog"
+        ENABLECONTROL "btnFileDialog"
         buttonsOn = TRUE
     ENDIF
 ENDSUB
 
-SUBID "mAutoLog" ON CLICK
-    logLine("auto log toggled")
-ENDSUB
-
 SUBID "mAbout" ON CLICK
-    MESSAGEBOX "ABasic GUI demo - showcases windows, menus, events.", "About"
+    showAbout()
 ENDSUB
 
 SUBID "tmDemo" ON TICK
     ticks = ticks + 1
     STATUS.SETPANELTEXT "mainWindow", 1, "ticks: " + STR$(ticks)
+    SETTEXT "lblVol", "volume: " + STR$(GETCONTROLPROP("slVolume", "VALUE"))
 ENDSUB
 
 ' ---------------------------------------------------------------- helpers
@@ -213,8 +350,47 @@ SUB logLine(message AS STRING)
     APPENDTEXT "txtLog", message + "\n"
 ENDSUB
 
+SUB pickFile()
+    DEFSTR path
+    path = FILEDIALOG.OPEN("*.bas")
+    IF path <> "" THEN
+        logLine("picked " + path)
+    ENDIF
+ENDSUB
+
+SUB copyNote()
+    CLIPBOARD.SETTEXT "copied at tick " + STR$(ticks)
+    logLine("clipboard set")
+ENDSUB
+
+SUB pasteNote()
+    SETTEXT "txtPasteTarget", CLIPBOARD.GETTEXT()
+ENDSUB
+
+SUB showAbout()
+    MESSAGEBOX "ABasic GUI demo - the full API tour.", "About"
+ENDSUB
+
+SUB openSubWindow()
+    WIN "subWin" 300 160 "Modal sub-window"
+    WCONTROL wButton 20 60 120 28 0 "btnCloseSub"
+    SETTEXT "btnCloseSub", "Close me"
+    SETWINMODAL "subWin", TRUE
+    SHOWWIN "subWin"
+    CENTERWIN "subWin"
+ENDSUB
+
+SUBID "btnCloseSub" ON CLICK
+    SETWINMODAL "subWin", FALSE
+    CLOSEWIN "subWin"
+    logLine("modal sub-window closed")
+ENDSUB
+
 ' ---------------------------------------------------------------- start
+DEFINT ticks
+DEFBOOL buttonsOn, greetOn, dynAdded
 WCONTROL wTimer 0 0 0 0 0 "tmDemo"
 TIMER.SETINTERVAL "tmDemo", 1000
 TIMER.START "tmDemo"
+SETWINDROP "mainWindow", TRUE
 WAIT

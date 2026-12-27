@@ -582,7 +582,7 @@ class GuiManager:
             window = self.require_window(name, line)
             if args[1]:
                 window.widget.SetDropTarget(
-                    _FileDropTarget(self, window.name))
+                    make_file_drop_target(self, window.name))
             else:
                 window.widget.SetDropTarget(None)
         else:
@@ -3082,18 +3082,21 @@ class GuiManager:
 _BITMAP_CACHE: dict = {}
 
 
-class _FileDropTarget:
-    """Accept files dropped on a window and fire the DROPFILES event."""
+def make_file_drop_target(manager, window_name):
+    import wx
 
-    def __init__(self, manager, window_name):
-        import wx
-        self.manager = manager
-        self.window_name = window_name
-        wx.FileDropTarget.__init__(self)
+    class _Target(wx.FileDropTarget):
+        def __init__(self):
+            super().__init__()
+            self.manager = manager
+            self.window_name = window_name
 
-    def OnDropFiles(self, x, y, paths):
-        self.manager.fire(self.window_name, "DROPFILES", value=list(paths))
-        return True
+        def OnDropFiles(self, x, y, paths):
+            self.manager.fire(self.window_name, "DROPFILES",
+                              value=list(paths))
+            return True
+
+    return _Target()
 
 
 def load_bitmap(path, line=None):
