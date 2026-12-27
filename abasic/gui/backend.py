@@ -940,7 +940,7 @@ class GuiManager:
         if engine == "text":
             control.widget.SetValue(source)
         else:
-            control.widget.SetPage(markdown_to_html(source))
+            control.widget.SetPage(markdown_to_html(source), "")
 
     def _build_spinner(self, name, container, x, y, w, h, line):
         import wx
