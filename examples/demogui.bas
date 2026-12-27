@@ -374,12 +374,21 @@ SUB showAbout()
 ENDSUB
 
 SUB openSubWindow()
-    WIN "subWin" 300 160 "Modal sub-window"
-    WCONTROL wButton 20 60 120 28 0 "btnCloseSub" "subWin"
-    SETTEXT "btnCloseSub", "Close me"
+    WIN "subWin" 340 200 "Modal sub-window"
+    WCONTROL wStatic 16 16 300 24 "subWin" "lblSub"
+    SETTEXT "lblSub", "Type a note, then Apply:"
+    WCONTROL wEditbox 16 44 300 26 "subWin" "txtSub"
+    WCONTROL wButton 16 84 130 28 "subWin" "btnApply"
+    SETTEXT "btnApply", "Apply"
+    WCONTROL wButton 186 84 130 28 "subWin" "btnCloseSub"
+    SETTEXT "btnCloseSub", "Close"
     SETWINMODAL "subWin", TRUE
     SHOWWIN "subWin"
     CENTERWIN "subWin"
+ENDSUB
+
+SUBID "btnApply" ON CLICK
+    logLine("sub-window note: " + GETTEXT("txtSub"))
 ENDSUB
 
 SUBID "btnCloseSub" ON CLICK

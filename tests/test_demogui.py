@@ -1,0 +1,74 @@
+import os
+
+from abasic import main as main_mod
+from abasic.parser import parse
+from abasic.interpreter import Interpreter
+
+DEMOGUI_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "examples", "demogui.bas"))
+
+
+def build_demogui(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    main_mod._script_dir = os.path.dirname(DEMOGUI_PATH)
+    program = parse(open(DEMOGUI_PATH, "r", encoding="utf-8").read())
+    interp = Interpreter(program, script_path=DEMOGUI_PATH,
+                         program_args=["demogui.bas"])
+    interp.hoist(program.body)
+    for stmt in program.body:
+        if type(stmt).__name__ == "WaitStmt":
+            break
+        interp.exec_stmt(stmt, interp.global_scope)
+    interp.gui.process_events(0.3)
+    return interp
+
+
+def teardown_function(function):
+    from abasic.gui.backend import get_gui_manager, set_gui_manager
+    manager = get_gui_manager()
+    if manager is not None:
+        manager.shutdown()
+        set_gui_manager(None)
+
+
+def test_demogui_builds_with_four_tabs(tmp_path, monkeypatch):
+    interp = build_demogui(tmp_path, monkeypatch)
+    manager = interp.gui
+    tabs = manager.controls["tabs"]
+    assert tabs.widget.GetPageCount() == 4
+    assert "txtLog" in manager.controls
+    assert manager.controls["txtLog"].parent_name == "tabs.tab3"
+    assert manager.controls["tbMain"].window_name == "mainWindow"
+
+
+def test_subwindow_opens_modal_and_closes_clean(tmp_path, monkeypatch):
+    interp = build_demogui(tmp_path, monkeypatch)
+    manager = interp.gui
+    interp.call_sub("openSubWindow", [], interp.global_scope)
+    manager.process_events(0.1)
+    assert "subWin" in manager.windows
+    for name in ("lblSub", "txtSub", "btnApply", "btnCloseSub"):
+        assert manager.controls[name].window_name == "subWin", name
+    manager.controls["txtSub"].widget.SetValue("hello sub")
+    manager.fire("btnApply", "CLICK")
+    manager.process_events(0.1)
+    log_text = manager.controls["txtLog"].widget.GetValue()
+    assert "hello sub" in log_text
+    manager.fire("btnCloseSub", "CLICK")
+    manager.process_events(0.1)
+    assert "subWin" not in manager.windows
+    for name in ("lblSub", "txtSub", "btnApply", "btnCloseSub"):
+        assert name not in manager.controls, name
+
+
+def test_subwindow_can_reopen_after_close(tmp_path, monkeypatch):
+    interp = build_demogui(tmp_path, monkeypatch)
+    manager = interp.gui
+    interp.call_sub("openSubWindow", [], interp.global_scope)
+    manager.process_events(0.1)
+    manager.fire("btnCloseSub", "CLICK")
+    manager.process_events(0.1)
+    interp.call_sub("openSubWindow", [], interp.global_scope)
+    manager.process_events(0.1)
+    assert "subWin" in manager.windows
+    assert "txtSub" in manager.controls

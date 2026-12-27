@@ -185,6 +185,7 @@ class GuiManager:
         self._ended = False
         self._loop_running = False
         self._hotkeys: list[dict] = []
+        self._modal_blocked: dict[str, list[str]] = {}
 
     # -- infrastructure -----------------------------------------------------
 
@@ -492,6 +493,9 @@ class GuiManager:
         window.widget.Destroy()
         window.visible = False
         self.windows.pop(window.name, None)
+        for other_name in self._modal_blocked.pop(window.name, []):
+            if other_name in self.windows:
+                self.windows[other_name].widget.Enable(True)
         for name in [n for n, c in self.controls.items()
                      if c.window_name == window.name]:
             self.controls.pop(name, None)
@@ -581,7 +585,19 @@ class GuiManager:
             window = self.require_window(name, line)
             window.widget.SetIcon(wx.Icon(str(args[1]), wx.BITMAP_TYPE_ANY))
         elif cmd == "SETWINMODAL" and len(args) == 2:
-            self.require_window(name, line).widget.MakeModal(bool(args[1]))
+            window = self.require_window(name, line)
+            if args[1]:
+                if name not in self._modal_blocked:
+                    self._modal_blocked[name] = [
+                        other.name for other in self.windows.values()
+                        if other.name != name and other.visible
+                        and other.widget.IsEnabled()]
+                    for other_name in self._modal_blocked[name]:
+                        self.windows[other_name].widget.Disable()
+            else:
+                for other_name in self._modal_blocked.pop(name, []):
+                    if other_name in self.windows:
+                        self.windows[other_name].widget.Enable(True)
         elif cmd == "SETWINDROP" and len(args) == 2:
             window = self.require_window(name, line)
             if args[1]:
