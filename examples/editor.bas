@@ -765,14 +765,17 @@ SUB doRun()
 ENDSUB
 
 SUB checkRun()
+    DEFSTR out
     IF runActive = FALSE THEN
         RETURN
     ENDIF
     IF PROCESS.DONE(runJob) = FALSE THEN
         RETURN
     ENDIF
-    IF PROCESS.RESULT(runJob) <> "" THEN
-        MESSAGEBOX PROCESS.RESULT(runJob), "Run output"
+    runActive = FALSE
+    out = PROCESS.RESULT(runJob)
+    IF out <> "" THEN
+        MESSAGEBOX out, "Run output"
     ENDIF
     STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
 ENDSUB
