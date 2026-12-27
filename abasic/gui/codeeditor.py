@@ -140,7 +140,7 @@ def build(manager, name, container, x, y, w, h):
     # displays where the 1-pixel default is nearly invisible
     editor.SetCaretPeriod(530)
     editor.SetCaretWidth(max(manager.S(2), 1))
-    editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_LINE)
+    editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_BLOCK)
     editor.SetCaretLineVisible(True)
     editor.SetCaretLineBackground(wx.Colour(0xFF, 0xFF, 0xE0))
     # on Windows the caret only shows while the control holds key focus;
@@ -150,6 +150,9 @@ def build(manager, name, container, x, y, w, h):
     def _apply_caret():
         editor.SetCaretPeriod(530)
         editor.SetCaretWidth(max(manager.S(2), 1))
+        editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_BLOCK
+                             if control.extra.get("caretstyle") == "BLOCK"
+                             else wx.stc.STC_CARETSTYLE_LINE)
         editor.SetFocus()
         editor.EnsureCaretVisible()
 
@@ -167,7 +170,7 @@ def build(manager, name, container, x, y, w, h):
                      "autoindent": True, "autopair": True,
                      "bracketmatch": True, "tabwidth": 4,
                      "whitespace": False, "fold": True, "suppress": 0,
-                     "last_sel": (0, 0)}
+                     "caretstyle": "BLOCK", "last_sel": (0, 0)}
     _configure_theme(manager, control, THEMES["LIGHT"])
 
     editor.Bind(wx.stc.EVT_STC_MODIFIED, _on_modified(manager, control))
@@ -322,6 +325,8 @@ def _on_char_added(manager, control):
     import wx.stc
 
     def handler(event):
+        if control.extra.get("inserting"):
+            return
         char = chr(event.GetKey())
         editor = control.widget
         if char == "\r" or char == "\n":
@@ -344,6 +349,27 @@ def _on_char_added(manager, control):
     return handler
 
 
+def _editor_eol(editor):
+    import wx.stc
+    if editor.GetEOLMode() == wx.stc.STC_EOL_CRLF:
+        return "\r\n"
+    return "\n"
+
+
+def _insert_indented_newline(manager, control):
+    editor = control.widget
+    position = editor.GetCurrentPos()
+    line = editor.LineFromPosition(position)
+    previous = editor.GetLine(max(line - 1, 0))
+    previous = previous.rstrip("\r\n")
+    indent = previous[:len(previous) - len(previous.lstrip())]
+    control.extra["inserting"] = True
+    try:
+        editor.AddText(_editor_eol(editor) + indent)
+    finally:
+        control.extra["inserting"] = False
+
+
 def _on_key_down(manager, control):
     import wx
 
@@ -353,6 +379,19 @@ def _on_key_down(manager, control):
             manager.fire(control.name, "SAVE")
             return  # do not skip: the editor does not insert an "s"
         manager.fire(control.name, "KEYDOWN", key=backend_key_name(keycode))
+        if keycode in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) \
+                and not event.ShiftDown() and not event.ControlDown():
+            # one deterministic insertion of newline + indent; the native
+            # Enter is swallowed so it can never double-fire
+            if control.extra.get("autoindent"):
+                _insert_indented_newline(manager, control)
+            else:
+                control.extra["inserting"] = True
+                try:
+                    control.widget.AddText(_editor_eol(control.widget))
+                finally:
+                    control.extra["inserting"] = False
+            return
         event.Skip()
     return handler
 
@@ -564,6 +603,16 @@ def command(manager, cmd, args, line=None):
                        lines.__delitem__(int(rest[0])))
     elif cmd == "CLEARMARKS":
         _clear_marks(editor)
+    elif cmd == "SETCARET" and rest:
+        style = str(rest[0]).upper()
+        if style not in ("BLOCK", "LINE"):
+            raise RuntimeAbasicError(
+                "ValueException",
+                f"CODE.SETCARET: unknown caret style '{rest[0]}' "
+                "(use BLOCK or LINE)", line)
+        control.extra["caretstyle"] = style
+        editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_BLOCK if style == "BLOCK"
+                             else wx.stc.STC_CARETSTYLE_LINE)
     elif cmd == "UNDO":
         if editor.CanUndo():
             editor.Undo()

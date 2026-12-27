@@ -49,10 +49,13 @@ ADDMENUSEPARATOR "mainMenu", "Options"
 ADDMENUITEM "mainMenu", "Options", "Choose font...", "mOptFont"
 ADDMENUITEM "mainMenu", "Options", "Increase font size", "mOptBigger"
 ADDMENUITEM "mainMenu", "Options", "Decrease font size", "mOptSmaller"
+ADDMENUSEPARATOR "mainMenu", "Options"
+ADDMENUCHECK "mainMenu", "Options", "Block caret", "mOptBlock"
 ADDMENU "mainMenu", "Help"
 ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
 SETMENU "mainWindow", "mainMenu"
 SETMENUCHECKED "mOptDark", TRUE
+SETMENUCHECKED "mOptBlock", TRUE
 MENU.SHORTCUT "CTRL+N", "mNew"
 MENU.SHORTCUT "CTRL+O", "mOpen"
 MENU.SHORTCUT "CTRL+S", "mSave"
@@ -76,9 +79,11 @@ DEFSTR panelMode
 DEFSTR editorTheme
 DEFSTR editorFont
 DEFINT editorSize
+DEFBOOL caretBlock
 editorTheme = "DARK"
 editorFont = "Consolas,10"
 editorSize = 10
+caretBlock = TRUE
 DEFLIST recentPaths
 DEFINT bufferCount
 DEFINT runJob
@@ -255,6 +260,23 @@ ENDSUB
 
 SUBID "mOptSmaller" ON CLICK
     bumpFontSize(-1)
+ENDSUB
+
+SUBID "mOptBlock" ON CLICK
+    DEFINT i
+    IF caretBlock THEN
+        caretBlock = FALSE
+        FOR i = 0 TO tabEditors.COUNT - 1
+            CODE.SETCARET tabEditors[i], "LINE"
+        NEXT
+        SETMENUCHECKED "mOptBlock", FALSE
+    ELSE
+        caretBlock = TRUE
+        FOR i = 0 TO tabEditors.COUNT - 1
+            CODE.SETCARET tabEditors[i], "BLOCK"
+        NEXT
+        SETMENUCHECKED "mOptBlock", TRUE
+    ENDIF
 ENDSUB
 
 SUBID "mainWindow" ON CLOSE
