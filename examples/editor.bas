@@ -81,6 +81,30 @@ STATUS.ADDPANEL "mainWindow", 220
 ' panel and the tabbed editors keep their proportions when the window
 ' is resized. The status bar is native.
 
+' ---------------------------------------------------------------- menus
+CREATEMENU "mainMenu"
+ADDMENU "mainMenu", "File"
+ADDMENUITEM "mainMenu", "File", "New", "mNew"
+ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
+ADDMENUITEM "mainMenu", "File", "Save", "mSave"
+ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
+ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
+ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
+ADDMENU "mainMenu", "Edit"
+ADDMENUITEM "mainMenu", "Edit", "Undo", "mUndo"
+ADDMENUITEM "mainMenu", "Edit", "Cut", "mCut"
+ADDMENUITEM "mainMenu", "Edit", "Copy", "mCopy"
+ADDMENUITEM "mainMenu", "Edit", "Paste", "mPaste"
+ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
+ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
+ADDMENU "mainMenu", "Execute"
+ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
+ADDMENU "mainMenu", "Help"
+ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
+SETMENU "mainWindow", "mainMenu"
+
+
+
 ' ---------------------------------------------------------------- wiring
 SUBID "btnNew" ON CLICK
     doNew()
@@ -221,29 +245,6 @@ SUBID "lbOutline" ON SELECT
         SETFOCUS curEditor()
     ENDIF
 ENDSUB
-
-
-' ---------------------------------------------------------------- menus
-CREATEMENU "mainMenu"
-ADDMENU "mainMenu", "File"
-ADDMENUITEM "mainMenu", "File", "New", "mNew"
-ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
-ADDMENUITEM "mainMenu", "File", "Save", "mSave"
-ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
-ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
-ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
-ADDMENU "mainMenu", "Edit"
-ADDMENUITEM "mainMenu", "Edit", "Undo", "mUndo"
-ADDMENUITEM "mainMenu", "Edit", "Cut", "mCut"
-ADDMENUITEM "mainMenu", "Edit", "Copy", "mCopy"
-ADDMENUITEM "mainMenu", "Edit", "Paste", "mPaste"
-ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
-ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
-ADDMENU "mainMenu", "Execute"
-ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
-ADDMENU "mainMenu", "Help"
-ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
-SETMENU "mainWindow", "mainMenu"
 
 
 ' ---------------------------------------------------------------- helpers
