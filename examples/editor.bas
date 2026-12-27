@@ -45,6 +45,16 @@ ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
 ADDMENU "mainMenu", "Help"
 ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
 SETMENU "mainWindow", "mainMenu"
+MENU.SHORTCUT "CTRL+N", "mNew"
+MENU.SHORTCUT "CTRL+O", "mOpen"
+MENU.SHORTCUT "CTRL+S", "mSave"
+MENU.SHORTCUT "CTRL+W", "mCloseTab"
+MENU.SHORTCUT "CTRL+Z", "mUndo"
+MENU.SHORTCUT "CTRL+X", "mCut"
+MENU.SHORTCUT "CTRL+C", "mCopy"
+MENU.SHORTCUT "CTRL+V", "mPaste"
+MENU.SHORTCUT "CTRL+F", "mFind"
+MENU.SHORTCUT "CTRL+A", "mSelAll"
 
 ' ---------------------------------------------------------------- program state
 DEFLIST openPaths

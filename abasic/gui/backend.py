@@ -2299,7 +2299,7 @@ class GuiManager:
             window.menubar = menu
             return
         if cmd == "SHORTCUT" and len(args) == 2:
-            self.hotkey(args[1], str(args[0]), line)
+            self.hotkey(str(args[0]), str(args[1]), line)
             self._hotkeys[-1]["event"] = "CLICK"
             return
         if cmd == "SETMENULABEL" and len(args) == 2:
