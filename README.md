@@ -617,6 +617,42 @@ programs the same way as console programs:
 `python -m abasic myapp.bas`. The window is created immediately by
 `WIN`; `WAIT` keeps the app open until it exits.
 
+### GUI-first layout
+
+You can declare every window, control, menu, toolbar and event handler
+at the top of the file and put the SUBs and FUNCTIONs they call later —
+calls are resolved by name (hoisting), never by position. This keeps the
+whole user interface in one place:
+
+```basic
+' --- the interface -----------------------------------------------
+WIN "mainWindow" 600 400 "GUI First"
+WCONTROL wButton 20 20 120 32 0 "btnGo"
+WCONTROL wEditbox 20 70 200 30 0 "txtName"
+SETTEXT "txtName", "Amit"
+STATUS.SETTEXT "mainWindow", "Ready"
+SUBID "btnGo" ON CLICK
+    doWork(EVENT.VALUE)
+ENDSUB
+SUBAPP ON START
+    boot()
+ENDSUB
+WAIT
+
+' --- the logic ----------------------------------------------------
+SUB boot()
+    SETTEXT "txtName", "Ready to go"
+    APP.EXIT                     ' ends the app from the START handler
+ENDSUB
+
+SUB doWork(msg AS STRING)
+    PRINT msg + ":" + GETTEXT("txtName")
+ENDSUB
+```
+
+The one rule that is *not* relaxed: variables must still be declared
+(`DEF*`/`CONST`) before the statements that use them.
+
 ### Windows
 
 ```basic

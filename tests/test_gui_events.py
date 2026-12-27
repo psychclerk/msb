@@ -946,3 +946,74 @@ ENDSUB
     interp.fire_handler("mainWindow", "KEYDOWN", key="a")
     assert interp.global_scope.vars["lastKey"] == "a"
     assert interp.fire_handler("mainWindow", "BLUR") is None  # no handler
+
+
+GUI_FIRST = """
+WIN "mainWindow" 600 400 "GUI First"
+WCONTROL wButton 20 20 120 32 0 "btnGo"
+WCONTROL wEditbox 20 70 200 30 0 "txtName"
+SETTEXT "txtName", "Amit"
+STATUS.SETTEXT "mainWindow", "Ready"
+SUBID "btnGo" ON CLICK
+    doWork(EVENT.VALUE)
+ENDSUB
+SUBAPP ON START
+    boot()
+ENDSUB
+SUBAPP ON EXIT
+    PRINT "bye"
+ENDSUB
+WAIT
+PRINT "after wait"
+
+FUNCTION anyName() AS STRING
+    RETURN GETTEXT("txtName")
+ENDFUNCTION
+
+SUB boot()
+    PRINT "booted"
+    doWork("from start")
+    APP.EXIT
+ENDSUB
+
+SUB doWork(msg AS STRING)
+    PRINT msg + ":" + anyName()
+ENDSUB
+"""
+
+
+def test_gui_first_layout_subs_after_gui(tmp_path, monkeypatch, capsys):
+    """Every GUI element is declared at the top; the subs and functions
+    the handlers call come later in the file (hoisting makes the calls
+    order-independent)."""
+    interp = build(GUI_FIRST, tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.fire("btnGo", "CLICK", value="CLICK")
+    captured = capsys.readouterr().out
+    assert "CLICK:Amit" in captured
+    manager.run_event_loop()
+    captured = capsys.readouterr().out
+    assert "booted" in captured
+    assert "from start:Amit" in captured
+    assert "bye" in captured
+
+
+def test_app_exit_in_start_terminates_program(tmp_path):
+    """APP.EXIT inside the START handler must end the program: the exit
+    request is recorded before the main loop starts and must not be
+    lost (this hung forever before the fix)."""
+    import os
+    import subprocess
+    import sys
+    prog = tmp_path / "boot.bas"
+    prog.write_text(GUI_FIRST)
+    result = subprocess.run(
+        [sys.executable, "-m", "abasic", str(prog)],
+        capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PYTHONUNBUFFERED="1"))
+    if result.returncode != 0 and "cannot open display" in result.stderr:
+        pytest.skip("no display for the subprocess")
+    assert result.returncode == 0, (result.returncode,
+                                    result.stderr[-400:])
+    assert "booted" in result.stdout
+    assert "bye" in result.stdout

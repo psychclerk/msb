@@ -2874,11 +2874,15 @@ class GuiManager:
         if self._ended or not self.windows:
             return
         self.apply_initial_layout()
-        self._loop_running = True
-        try:
-            self.app.MainLoop()
-        finally:
-            self._loop_running = False
+        # APP.EXIT or END inside a START handler must take effect even
+        # though the loop never ran: the exit request was recorded
+        # before _loop_running was set, so check it here as well.
+        if not self._exit_requested:
+            self._loop_running = True
+            try:
+                self.app.MainLoop()
+            finally:
+                self._loop_running = False
         if not self._ended:
             self.interp.run_app_handlers("EXIT")
             if self._exit_requested:
