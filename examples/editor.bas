@@ -836,8 +836,10 @@ SUB replaceOne()
         RETURN
     ENDIF
     CODE.REPLACE curEditor(), needle, replacement, findCase(), findRegex()
-    tabDirty[curIndex()] = TRUE
-    refreshTitle()
+    IF CODE.ISMODIFIED(curEditor()) THEN
+        tabDirty[curIndex()] = TRUE
+        refreshTitle()
+    ENDIF
 ENDSUB
 
 SUB replaceAll()
@@ -848,8 +850,10 @@ SUB replaceAll()
         RETURN
     ENDIF
     CODE.REPLACEALL curEditor(), needle, replacement, findCase(), findRegex()
-    tabDirty[curIndex()] = TRUE
-    refreshTitle()
+    IF CODE.ISMODIFIED(curEditor()) THEN
+        tabDirty[curIndex()] = TRUE
+        refreshTitle()
+    ENDIF
 ENDSUB
 
 ' ---------------------------------------------------------------- start

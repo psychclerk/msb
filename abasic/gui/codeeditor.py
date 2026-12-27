@@ -206,9 +206,18 @@ def _style_span(editor, start, length, style_id):
 
 
 def _on_modified(manager, control):
-    control.extra["modified"] = True
-    if not control.extra.get("suppress"):
-        highlight(manager, control)
+    import wx.stc
+
+    def handler(event):
+        mtype = event.GetModificationType()
+        text_change = bool(
+            mtype & (wx.stc.STC_MOD_INSERTTEXT | wx.stc.STC_MOD_DELETETEXT))
+        if text_change:
+            control.extra["modified"] = True
+        if text_change and not control.extra.get("suppress"):
+            highlight(manager, control)
+
+    return handler
 
 
 def after_text_change(manager, control):
