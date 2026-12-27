@@ -1,10 +1,13 @@
 ' calculator.bas - DPI-aware GUI calculator
 ' Run: abasic calculator.bas
 '
-' The window is laid out in logical pixels on a 96-dpi grid; the backend
-' scales everything for the display, so this looks right at 100%, 125%,
-' 150% and 200% scaling.
+' GUI-first layout: the window, the controls and every event handler
+' are declared at the top; the subs and functions they call come after
+' WAIT. The window is laid out in logical pixels on a 96-dpi grid; the
+' backend scales everything for the display, so this looks right at
+' 100%, 125%, 150% and 200% scaling.
 
+' ---------------------------------------------------------------- interface
 WIN "mainWindow" 300 400 "ABasic Calculator"
 THEME.SET "LIGHT"
 
@@ -12,6 +15,110 @@ WCONTROL wEditbox 20 20 250 40 0 "txtDisplay"
 SETCONTROLPROP "txtDisplay", "BGCOLOR", "#FFFFFF"
 SETCONTROLPROP "txtDisplay", "FONT", "Consolas,14"
 
+' Buttons: 7 8 9 /  |  4 5 6 *  |  1 2 3 -  |  0 C + =
+WCONTROL wButton 20 80 55 45 0 "btn7"
+WCONTROL wButton 85 80 55 45 0 "btn8"
+WCONTROL wButton 150 80 55 45 0 "btn9"
+WCONTROL wButton 215 80 55 45 0 "btnDiv"
+
+WCONTROL wButton 20 135 55 45 0 "btn4"
+WCONTROL wButton 85 135 55 45 0 "btn5"
+WCONTROL wButton 150 135 55 45 0 "btn6"
+WCONTROL wButton 215 135 55 45 0 "btnMul"
+
+WCONTROL wButton 20 190 55 45 0 "btn1"
+WCONTROL wButton 85 190 55 45 0 "btn2"
+WCONTROL wButton 150 190 55 45 0 "btn3"
+WCONTROL wButton 215 190 55 45 0 "btnSub"
+
+WCONTROL wButton 20 245 55 45 0 "btn0"
+WCONTROL wButton 85 245 55 45 0 "btnC"
+WCONTROL wButton 150 245 55 45 0 "btnPlus"
+WCONTROL wButton 215 245 55 45 0 "btnEq"
+
+SETTEXT "btn7", "7"
+SETTEXT "btn8", "8"
+SETTEXT "btn9", "9"
+SETTEXT "btnDiv", "/"
+SETTEXT "btn4", "4"
+SETTEXT "btn5", "5"
+SETTEXT "btn6", "6"
+SETTEXT "btnMul", "*"
+SETTEXT "btn1", "1"
+SETTEXT "btn2", "2"
+SETTEXT "btn3", "3"
+SETTEXT "btnSub", "-"
+SETTEXT "btn0", "0"
+SETTEXT "btnC", "C"
+SETTEXT "btnPlus", "+"
+SETTEXT "btnEq", "="
+
+' ---------------------------------------------------------------- events
+SUBID "btn7" ON CLICK
+    addDigit("7")
+ENDSUB
+SUBID "btn8" ON CLICK
+    addDigit("8")
+ENDSUB
+SUBID "btn9" ON CLICK
+    addDigit("9")
+ENDSUB
+SUBID "btnDiv" ON CLICK
+    storeOperator("/")
+ENDSUB
+SUBID "btn4" ON CLICK
+    addDigit("4")
+ENDSUB
+SUBID "btn5" ON CLICK
+    addDigit("5")
+ENDSUB
+SUBID "btn6" ON CLICK
+    addDigit("6")
+ENDSUB
+SUBID "btnMul" ON CLICK
+    storeOperator("*")
+ENDSUB
+SUBID "btn1" ON CLICK
+    addDigit("1")
+ENDSUB
+SUBID "btn2" ON CLICK
+    addDigit("2")
+ENDSUB
+SUBID "btn3" ON CLICK
+    addDigit("3")
+ENDSUB
+SUBID "btnSub" ON CLICK
+    storeOperator("-")
+ENDSUB
+SUBID "btn0" ON CLICK
+    addDigit("0")
+ENDSUB
+SUBID "btnC" ON CLICK
+    clearAll()
+ENDSUB
+SUBID "btnPlus" ON CLICK
+    storeOperator("+")
+ENDSUB
+SUBID "btnEq" ON CLICK
+    evaluate()
+ENDSUB
+
+' Keyboard: Enter evaluates too.
+HOTKEY "RETURN", "keyEnter"
+SUBID "keyEnter" ON HOTKEY
+    evaluate()
+ENDSUB
+
+' Window lifecycle: confirm before closing.
+SUBID "mainWindow" ON CLOSE
+    IF CONFIRM("Really quit the calculator?") = FALSE THEN
+        EVENT.CANCEL = TRUE
+    ENDIF
+ENDSUB
+
+WAIT
+
+' ---------------------------------------------------------------- logic
 DEFSTR firstNumber
 DEFSTR pendingOp
 DEFSTR currentInput
@@ -91,105 +198,3 @@ SUB clearAll()
     lastResult = ""
     SETTEXT "txtDisplay", ""
 ENDSUB
-
-' Buttons: 7 8 9 /  |  4 5 6 *  |  1 2 3 -  |  0 C + =
-WCONTROL wButton 20 80 55 45 0 "btn7"
-WCONTROL wButton 85 80 55 45 0 "btn8"
-WCONTROL wButton 150 80 55 45 0 "btn9"
-WCONTROL wButton 215 80 55 45 0 "btnDiv"
-
-WCONTROL wButton 20 135 55 45 0 "btn4"
-WCONTROL wButton 85 135 55 45 0 "btn5"
-WCONTROL wButton 150 135 55 45 0 "btn6"
-WCONTROL wButton 215 135 55 45 0 "btnMul"
-
-WCONTROL wButton 20 190 55 45 0 "btn1"
-WCONTROL wButton 85 190 55 45 0 "btn2"
-WCONTROL wButton 150 190 55 45 0 "btn3"
-WCONTROL wButton 215 190 55 45 0 "btnSub"
-
-WCONTROL wButton 20 245 55 45 0 "btn0"
-WCONTROL wButton 85 245 55 45 0 "btnC"
-WCONTROL wButton 150 245 55 45 0 "btnPlus"
-WCONTROL wButton 215 245 55 45 0 "btnEq"
-
-SETTEXT "btn7", "7"
-SETTEXT "btn8", "8"
-SETTEXT "btn9", "9"
-SETTEXT "btnDiv", "/"
-SETTEXT "btn4", "4"
-SETTEXT "btn5", "5"
-SETTEXT "btn6", "6"
-SETTEXT "btnMul", "*"
-SETTEXT "btn1", "1"
-SETTEXT "btn2", "2"
-SETTEXT "btn3", "3"
-SETTEXT "btnSub", "-"
-SETTEXT "btn0", "0"
-SETTEXT "btnC", "C"
-SETTEXT "btnPlus", "+"
-SETTEXT "btnEq", "="
-
-SUBID "btn7" ON CLICK
-    addDigit("7")
-ENDSUB
-SUBID "btn8" ON CLICK
-    addDigit("8")
-ENDSUB
-SUBID "btn9" ON CLICK
-    addDigit("9")
-ENDSUB
-SUBID "btnDiv" ON CLICK
-    storeOperator("/")
-ENDSUB
-SUBID "btn4" ON CLICK
-    addDigit("4")
-ENDSUB
-SUBID "btn5" ON CLICK
-    addDigit("5")
-ENDSUB
-SUBID "btn6" ON CLICK
-    addDigit("6")
-ENDSUB
-SUBID "btnMul" ON CLICK
-    storeOperator("*")
-ENDSUB
-SUBID "btn1" ON CLICK
-    addDigit("1")
-ENDSUB
-SUBID "btn2" ON CLICK
-    addDigit("2")
-ENDSUB
-SUBID "btn3" ON CLICK
-    addDigit("3")
-ENDSUB
-SUBID "btnSub" ON CLICK
-    storeOperator("-")
-ENDSUB
-SUBID "btn0" ON CLICK
-    addDigit("0")
-ENDSUB
-SUBID "btnC" ON CLICK
-    clearAll()
-ENDSUB
-SUBID "btnPlus" ON CLICK
-    storeOperator("+")
-ENDSUB
-SUBID "btnEq" ON CLICK
-    evaluate()
-ENDSUB
-
-' Keyboard: digits and Enter work too.
-HOTKEY "RETURN", "keyEnter"
-SUBID "keyEnter" ON HOTKEY
-    evaluate()
-ENDSUB
-
-' Window lifecycle: confirm before closing.
-SUBID "mainWindow" ON CLOSE
-    IF CONFIRM("Really quit the calculator?") = FALSE THEN
-        EVENT.CANCEL = TRUE
-    ENDIF
-ENDSUB
-
-WAIT

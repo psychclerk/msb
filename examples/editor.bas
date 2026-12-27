@@ -81,6 +81,171 @@ STATUS.ADDPANEL "mainWindow", 220
 ' panel and the tabbed editors keep their proportions when the window
 ' is resized. The status bar is native.
 
+' ---------------------------------------------------------------- wiring
+SUBID "btnNew" ON CLICK
+    doNew()
+ENDSUB
+SUBID "btnOpen" ON CLICK
+    doOpen()
+ENDSUB
+SUBID "btnSave" ON CLICK
+    doSave()
+ENDSUB
+SUBID "btnSaveAs" ON CLICK
+    doSaveAs()
+ENDSUB
+SUBID "btnCode" ON CLICK
+    scanOutline()
+ENDSUB
+SUBID "btnCloseTab" ON CLICK
+    closeTab()
+ENDSUB
+SUBID "btnUndo" ON CLICK
+    CODE.UNDO curEditor()
+ENDSUB
+SUBID "btnCut" ON CLICK
+    CODE.CUT curEditor()
+ENDSUB
+SUBID "btnCopy" ON CLICK
+    CODE.COPY curEditor()
+ENDSUB
+SUBID "btnPaste" ON CLICK
+    CODE.PASTE curEditor()
+ENDSUB
+SUBID "btnFind" ON CLICK
+    SHOWWIN "findWin"
+    SETFOCUS "txtFind"
+ENDSUB
+SUBID "btnGui" ON CLICK
+    scanGuiElements()
+ENDSUB
+SUBID "btnVars" ON CLICK
+    scanVariables()
+ENDSUB
+SUBID "btnRun" ON CLICK
+    doRun()
+ENDSUB
+
+SUBID "btnFindNext" ON CLICK
+    findNext()
+ENDSUB
+SUBID "btnReplaceOne" ON CLICK
+    replaceOne()
+ENDSUB
+SUBID "btnReplaceAll" ON CLICK
+    replaceAll()
+ENDSUB
+
+SUBID "mNew" ON CLICK
+    doNew()
+ENDSUB
+SUBID "mOpen" ON CLICK
+    doOpen()
+ENDSUB
+SUBID "mSave" ON CLICK
+    doSave()
+ENDSUB
+SUBID "mSaveAs" ON CLICK
+    doSaveAs()
+ENDSUB
+SUBID "mCloseTab" ON CLICK
+    closeTab()
+ENDSUB
+SUBID "mExit" ON CLICK
+    APP.EXIT
+ENDSUB
+SUBID "mUndo" ON CLICK
+    CODE.UNDO curEditor()
+ENDSUB
+SUBID "mCut" ON CLICK
+    CODE.CUT curEditor()
+ENDSUB
+SUBID "mCopy" ON CLICK
+    CODE.COPY curEditor()
+ENDSUB
+SUBID "mPaste" ON CLICK
+    CODE.PASTE curEditor()
+ENDSUB
+SUBID "mFind" ON CLICK
+    SHOWWIN "findWin"
+ENDSUB
+SUBID "mSelAll" ON CLICK
+    CODE.SELECTALL curEditor()
+ENDSUB
+SUBID "mRun" ON CLICK
+    doRun()
+ENDSUB
+SUBID "mAbout" ON CLICK
+    MESSAGEBOX "ABasic code editor - written in ABasic.", "About"
+ENDSUB
+
+SUBID "mainWindow" ON CLOSE
+    IF anyDirty() THEN
+        IF CONFIRM("Some files have unsaved changes. Quit anyway?") = FALSE THEN
+            EVENT.CANCEL = TRUE
+        ENDIF
+    ENDIF
+ENDSUB
+
+HOTKEY "F5", "hkRun"
+SUBID "hkRun" ON HOTKEY
+    doRun()
+ENDSUB
+
+' debounced poll: tracks dirty state and rescans the outline while typing
+WCONTROL wTimer 0 0 0 0 0 "tmScan"
+TIMER.SETINTERVAL "tmScan", 300
+TIMER.START "tmScan"
+SUBID "tmScan" ON TICK
+    syncCurrentTab()
+    refreshStatus()
+ENDSUB
+
+SUBID "tabs" ON SELECT
+    refreshAll()
+    SETFOCUS curEditor()
+ENDSUB
+
+SUBID "lbOutline" ON SELECT
+    DEFINT idx, jumpLine
+    idx = LISTBOX.GETSELECTED("lbOutline")
+    IF ISNULL(idx) THEN
+        RETURN
+    ENDIF
+    IF idx < 0 THEN
+        RETURN
+    ENDIF
+    IF idx < outlineLines.COUNT THEN
+        jumpLine = outlineLines[idx]
+        CODE.SETCURSOR curEditor(), jumpLine, 0
+        SETFOCUS curEditor()
+    ENDIF
+ENDSUB
+
+
+' ---------------------------------------------------------------- menus
+CREATEMENU "mainMenu"
+ADDMENU "mainMenu", "File"
+ADDMENUITEM "mainMenu", "File", "New", "mNew"
+ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
+ADDMENUITEM "mainMenu", "File", "Save", "mSave"
+ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
+ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
+ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
+ADDMENU "mainMenu", "Edit"
+ADDMENUITEM "mainMenu", "Edit", "Undo", "mUndo"
+ADDMENUITEM "mainMenu", "Edit", "Cut", "mCut"
+ADDMENUITEM "mainMenu", "Edit", "Copy", "mCopy"
+ADDMENUITEM "mainMenu", "Edit", "Paste", "mPaste"
+ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
+ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
+ADDMENU "mainMenu", "Execute"
+ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
+ADDMENU "mainMenu", "Help"
+ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
+SETMENU "mainWindow", "mainMenu"
+
+
 ' ---------------------------------------------------------------- helpers
 FUNCTION curIndex() AS INTEGER
     DEFINT i
@@ -535,7 +700,7 @@ SUB doRun()
     ENDIF
 ENDSUB
 
-' ---------------------------------------------------------------- find / replace
+' ---------------------------------------------------------------- find / replace logic
 FUNCTION findCase() AS BOOLEAN
     RETURN GETCONTROLPROP("chkCase", "CHECKED")
 ENDFUNCTION
@@ -576,169 +741,6 @@ SUB replaceAll()
     tabDirty[curIndex()] = TRUE
     refreshTitle()
 ENDSUB
-
-' ---------------------------------------------------------------- wiring
-SUBID "btnNew" ON CLICK
-    doNew()
-ENDSUB
-SUBID "btnOpen" ON CLICK
-    doOpen()
-ENDSUB
-SUBID "btnSave" ON CLICK
-    doSave()
-ENDSUB
-SUBID "btnSaveAs" ON CLICK
-    doSaveAs()
-ENDSUB
-SUBID "btnCode" ON CLICK
-    scanOutline()
-ENDSUB
-SUBID "btnCloseTab" ON CLICK
-    closeTab()
-ENDSUB
-SUBID "btnUndo" ON CLICK
-    CODE.UNDO curEditor()
-ENDSUB
-SUBID "btnCut" ON CLICK
-    CODE.CUT curEditor()
-ENDSUB
-SUBID "btnCopy" ON CLICK
-    CODE.COPY curEditor()
-ENDSUB
-SUBID "btnPaste" ON CLICK
-    CODE.PASTE curEditor()
-ENDSUB
-SUBID "btnFind" ON CLICK
-    SHOWWIN "findWin"
-    SETFOCUS "txtFind"
-ENDSUB
-SUBID "btnGui" ON CLICK
-    scanGuiElements()
-ENDSUB
-SUBID "btnVars" ON CLICK
-    scanVariables()
-ENDSUB
-SUBID "btnRun" ON CLICK
-    doRun()
-ENDSUB
-
-SUBID "btnFindNext" ON CLICK
-    findNext()
-ENDSUB
-SUBID "btnReplaceOne" ON CLICK
-    replaceOne()
-ENDSUB
-SUBID "btnReplaceAll" ON CLICK
-    replaceAll()
-ENDSUB
-
-SUBID "mNew" ON CLICK
-    doNew()
-ENDSUB
-SUBID "mOpen" ON CLICK
-    doOpen()
-ENDSUB
-SUBID "mSave" ON CLICK
-    doSave()
-ENDSUB
-SUBID "mSaveAs" ON CLICK
-    doSaveAs()
-ENDSUB
-SUBID "mCloseTab" ON CLICK
-    closeTab()
-ENDSUB
-SUBID "mExit" ON CLICK
-    APP.EXIT
-ENDSUB
-SUBID "mUndo" ON CLICK
-    CODE.UNDO curEditor()
-ENDSUB
-SUBID "mCut" ON CLICK
-    CODE.CUT curEditor()
-ENDSUB
-SUBID "mCopy" ON CLICK
-    CODE.COPY curEditor()
-ENDSUB
-SUBID "mPaste" ON CLICK
-    CODE.PASTE curEditor()
-ENDSUB
-SUBID "mFind" ON CLICK
-    SHOWWIN "findWin"
-ENDSUB
-SUBID "mSelAll" ON CLICK
-    CODE.SELECTALL curEditor()
-ENDSUB
-SUBID "mRun" ON CLICK
-    doRun()
-ENDSUB
-SUBID "mAbout" ON CLICK
-    MESSAGEBOX "ABasic code editor - written in ABasic.", "About"
-ENDSUB
-
-SUBID "mainWindow" ON CLOSE
-    IF anyDirty() THEN
-        IF CONFIRM("Some files have unsaved changes. Quit anyway?") = FALSE THEN
-            EVENT.CANCEL = TRUE
-        ENDIF
-    ENDIF
-ENDSUB
-
-HOTKEY "F5", "hkRun"
-SUBID "hkRun" ON HOTKEY
-    doRun()
-ENDSUB
-
-' debounced poll: tracks dirty state and rescans the outline while typing
-WCONTROL wTimer 0 0 0 0 0 "tmScan"
-TIMER.SETINTERVAL "tmScan", 300
-TIMER.START "tmScan"
-SUBID "tmScan" ON TICK
-    syncCurrentTab()
-    refreshStatus()
-ENDSUB
-
-SUBID "tabs" ON SELECT
-    refreshAll()
-    SETFOCUS curEditor()
-ENDSUB
-
-SUBID "lbOutline" ON SELECT
-    DEFINT idx, jumpLine
-    idx = LISTBOX.GETSELECTED("lbOutline")
-    IF ISNULL(idx) THEN
-        RETURN
-    ENDIF
-    IF idx < 0 THEN
-        RETURN
-    ENDIF
-    IF idx < outlineLines.COUNT THEN
-        jumpLine = outlineLines[idx]
-        CODE.SETCURSOR curEditor(), jumpLine, 0
-        SETFOCUS curEditor()
-    ENDIF
-ENDSUB
-
-' ---------------------------------------------------------------- menus
-CREATEMENU "mainMenu"
-ADDMENU "mainMenu", "File"
-ADDMENUITEM "mainMenu", "File", "New", "mNew"
-ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
-ADDMENUITEM "mainMenu", "File", "Save", "mSave"
-ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
-ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
-ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
-ADDMENU "mainMenu", "Edit"
-ADDMENUITEM "mainMenu", "Edit", "Undo", "mUndo"
-ADDMENUITEM "mainMenu", "Edit", "Cut", "mCut"
-ADDMENUITEM "mainMenu", "Edit", "Copy", "mCopy"
-ADDMENUITEM "mainMenu", "Edit", "Paste", "mPaste"
-ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
-ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
-ADDMENU "mainMenu", "Execute"
-ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
-ADDMENU "mainMenu", "Help"
-ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
-SETMENU "mainWindow", "mainMenu"
 
 ' ---------------------------------------------------------------- start
 IF KWARGS.COUNT > 0 THEN
