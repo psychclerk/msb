@@ -24,6 +24,11 @@ CREATEMENU "mainMenu"
 ADDMENU "mainMenu", "File"
 ADDMENUITEM "mainMenu", "File", "New", "mNew"
 ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
+ADDMENUITEM "mainMenu", "File", "-", "mRecent0"
+ADDMENUITEM "mainMenu", "File", "-", "mRecent1"
+ADDMENUITEM "mainMenu", "File", "-", "mRecent2"
+ADDMENUITEM "mainMenu", "File", "-", "mRecent3"
+ADDMENUITEM "mainMenu", "File", "-", "mRecent4"
 ADDMENUITEM "mainMenu", "File", "Save", "mSave"
 ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
 ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
@@ -48,8 +53,11 @@ DEFLIST tabEditors
 DEFLIST outlineLines
 DEFBOOL loading
 DEFBOOL findBuilt
+DEFBOOL runActive
 DEFSTR panelMode
+DEFLIST recentPaths
 DEFINT bufferCount
+DEFINT runJob
 
 ' ---------------------------------------------------------------- toolbar
 WCONTROL wToolbar 0 0 1240 34 0 "tbMain"
@@ -88,6 +96,21 @@ WCONTROL wTabcontrol 228 44 1004 600 0 "tabs"
 ' ---------------------------------------------------------------- wiring
 SUBID "btnNew" ON CLICK
     doNew()
+ENDSUB
+SUBID "mRecent0" ON CLICK
+    openRecent(0)
+ENDSUB
+SUBID "mRecent1" ON CLICK
+    openRecent(1)
+ENDSUB
+SUBID "mRecent2" ON CLICK
+    openRecent(2)
+ENDSUB
+SUBID "mRecent3" ON CLICK
+    openRecent(3)
+ENDSUB
+SUBID "mRecent4" ON CLICK
+    openRecent(4)
 ENDSUB
 SUBID "btnOpen" ON CLICK
     doOpen()
@@ -202,6 +225,7 @@ TIMER.START "tmScan"
 SUBID "tmScan" ON TICK
     syncCurrentTab()
     refreshStatus()
+    checkRun()
 ENDSUB
 
 SUBID "tabs" ON SELECT
@@ -559,6 +583,7 @@ ENDSUB
 
 SUB openPath(path AS STRING)
     DEFINT i, total
+    rememberRecent(path)
     total = openPaths.COUNT
     i = 0
     WHILE i < total
@@ -614,6 +639,68 @@ SUB closeTab()
 ENDSUB
 
 ' ---------------------------------------------------------------- file actions
+SUB openRecent(idx AS INTEGER)
+    IF idx >= recentPaths.COUNT THEN
+        RETURN
+    ENDIF
+    openPath(recentPaths[idx])
+ENDSUB
+
+SUB loadRecent()
+    DEFINT i
+    DEFSTR path
+    FOR i = 0 TO 4
+        path = CONFIG.GET("recent" + STR$(i))
+        IF ISNULL(path) THEN
+            path = ""
+        ENDIF
+        IF path <> "" THEN
+            recentPaths.ADD(path)
+        ENDIF
+    NEXT
+    refreshRecentMenu()
+ENDSUB
+
+SUB refreshRecentMenu()
+    DEFINT i
+    DEFSTR path
+    FOR i = 0 TO 4
+        path = ""
+        IF i < recentPaths.COUNT THEN
+            path = recentPaths[i]
+        ENDIF
+        IF path = "" THEN
+            SETMENULABEL "mRecent" + STR$(i), "-"
+            MENU.DISABLE "mRecent" + STR$(i)
+        ELSE
+            SETMENULABEL "mRecent" + STR$(i), STR$(i + 1) + " " + path
+            MENU.ENABLE "mRecent" + STR$(i)
+        ENDIF
+    NEXT
+ENDSUB
+
+SUB rememberRecent(path AS STRING)
+    DEFINT i
+    DEFSTR one
+    IF path = "" THEN
+        RETURN
+    ENDIF
+    DEFLIST updated
+    updated.ADD(path)
+    FOR i = 0 TO recentPaths.COUNT - 1
+        IF recentPaths[i] <> path AND updated.COUNT < 5 THEN
+            updated.ADD(recentPaths[i])
+        ENDIF
+    NEXT
+    recentPaths = updated
+    FOR i = 0 TO 4
+        IF i < recentPaths.COUNT THEN
+            CONFIG.SET "recent" + STR$(i), recentPaths[i]
+        ENDIF
+    NEXT
+    refreshRecentMenu()
+ENDSUB
+
 SUB doOpen()
     DEFSTR path
     path = FILEDIALOG.OPEN("*.bas")
@@ -672,12 +759,19 @@ SUB doRun()
     IF curPath() = "" THEN
         RETURN
     ENDIF
-    out = PROCESS.OUTPUT(pythonCommand(), "-m", "abasic", curPath())
-    IF out = "" THEN
-        STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
-    ELSE
-        MESSAGEBOX out, "Run output"
+    runJob = PROCESS.START(pythonCommand(), "-m", "abasic", curPath())
+    runActive = TRUE
+    STATUS.SETPANELTEXT "mainWindow", 1, "Running " + baseName(curPath()) + "..."
+ENDSUB
+
+SUB checkRun()
+    IF runActive = FALSE THEN
+        RETURN
     ENDIF
+    IF PROCESS.DONE(runJob) = FALSE THEN
+        RETURN
+    ENDIF
+    STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
 ENDSUB
 
 ' ---------------------------------------------------------------- find / replace logic
@@ -753,6 +847,7 @@ SUB replaceAll()
 ENDSUB
 
 ' ---------------------------------------------------------------- start
+loadRecent()
 IF KWARGS.COUNT > 0 THEN
     IF FILE.EXISTS(KWARGS.GET(0)) THEN
         openPath(KWARGS.GET(0))

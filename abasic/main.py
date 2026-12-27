@@ -58,6 +58,8 @@ def run(path: str, user_args: list[str], out=None) -> int:
         print(f"abasic: cannot read {path}: {exc}", file=sys.stderr)
         return 1
     _script_dir = os.path.dirname(os.path.abspath(path))
+    prev_cwd = os.getcwd()
+    os.chdir(_script_dir)
     try:
         program = parse(source)
         interpreter = Interpreter(program, script_path=path, out=out,
@@ -71,6 +73,8 @@ def run(path: str, user_args: list[str], out=None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    finally:
+        os.chdir(prev_cwd)
     return 0
 
 
@@ -108,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"abasic: cannot read {path}: {exc}", file=sys.stderr)
         return 1
     _script_dir = os.path.dirname(os.path.abspath(path))
+    prev_cwd = os.getcwd()
+    os.chdir(_script_dir)
     try:
         if mode == "tokens":
             for token in tokenize(source):
@@ -150,6 +156,8 @@ def main(argv: list[str] | None = None) -> int:
         # report it on the CLI the same way instead of a raw traceback.
         report.print_report(exc, source, path)
         return 1
+    finally:
+        os.chdir(prev_cwd)
     return 0
 
 

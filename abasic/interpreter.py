@@ -27,7 +27,7 @@ from .values import (AbasicDatabase, AbasicDict, AbasicFile, AbasicList, AbasicO
 
 GUI_MENU_COMMANDS = {
     "CREATEMENU", "ADDMENU", "ADDMENUITEM", "ADDMENUCHECK",
-    "ADDMENUSEPARATOR", "SETMENU",
+    "ADDMENUSEPARATOR", "SETMENU", "SETMENULABEL", "SETMENUCHECKED",
 }
 
 GUI_WINDOW_COMMANDS = {

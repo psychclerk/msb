@@ -694,6 +694,7 @@ class LogModule(Module):
 
 class ProcessModule(Module):
     name = "PROCESS"
+    _jobs: dict = {}
 
     def call(self, func, args, line=None):
         if func == "OUTPUT" and len(args) >= 1:
@@ -722,6 +723,37 @@ class ProcessModule(Module):
                 raise RuntimeAbasicError("FileNotFoundException",
                                         f"command not found: {args[0]}",
                                         line) from None
+        if func == "START" and len(args) >= 1:
+            import threading
+            state = {"done": False, "output": "", "code": None}
+
+            def _execute():
+                try:
+                    completed = _subprocess.run([str(a) for a in args],
+                                                capture_output=True,
+                                                text=True)
+                    state["output"] = completed.stdout
+                    state["code"] = completed.returncode
+                    if completed.returncode != 0 and completed.stderr:
+                        state["output"] = state["output"] + completed.stderr
+                except FileNotFoundError:
+                    state["output"] = f"command not found: {args[0]}"
+                except OSError as exc:
+                    state["output"] = str(exc)
+                state["done"] = True
+
+            worker = threading.Thread(target=_execute, daemon=True)
+            worker.start()
+            ProcessModule._jobs[id(worker)] = state
+            return id(worker)
+        if func == "DONE" and len(args) == 1:
+            state = ProcessModule._jobs.get(int(args[0]))
+            return bool(state and state["done"])
+        if func == "RESULT" and len(args) == 1:
+            state = ProcessModule._jobs.get(int(args[0]))
+            if state is None or not state["done"]:
+                return None
+            return state["output"]
         return super().call(func, args, line)
 
     def command(self, cmd, args, line=None):
@@ -778,11 +810,13 @@ class ConfigModule(Module):
     _path: str | None = None
 
     def _load(self, line=None):
+        import abasic.main as main_mod
+        expected = _os.path.join(main_mod.current_script_dir(),
+                                 "abasic_config.json")
+        if ConfigModule._path != expected:
+            ConfigModule._path = expected
+            ConfigModule._data = None
         if ConfigModule._data is None:
-            import abasic.main as main_mod
-            if ConfigModule._path is None:
-                ConfigModule._path = _os.path.join(
-                    main_mod.current_script_dir(), "abasic_config.json")
             if _os.path.exists(ConfigModule._path):
                 try:
                     with open(ConfigModule._path, "r", encoding="utf-8") as fh:

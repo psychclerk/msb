@@ -2259,6 +2259,12 @@ class GuiManager:
             self.hotkey(args[1], str(args[0]), line)
             self._hotkeys[-1]["event"] = "CLICK"
             return
+        if cmd == "SETMENULABEL" and len(args) == 2:
+            self._menu_setlabel(args, line)
+            return
+        if cmd == "SETMENUCHECKED" and len(args) == 2:
+            self._menu_setchecked(args, line)
+            return
         raise RuntimeAbasicError("GuiException",
                                  f"unknown menu command {cmd}", line)
 
@@ -2277,6 +2283,14 @@ class GuiManager:
     def _menu_disable(self, args, line):
         parent, _label, item_id = self._menu_entry_index(str(args[0]), line)
         parent["wx_menu"].Enable(item_id, False)
+
+    def _menu_setlabel(self, args, line):
+        parent, _label, item_id = self._menu_entry_index(str(args[0]), line)
+        parent["wx_menu"].FindItemById(item_id).SetItemLabel(str(args[1]))
+
+    def _menu_setchecked(self, args, line):
+        parent, _label, item_id = self._menu_entry_index(str(args[0]), line)
+        parent["wx_menu"].Check(item_id, bool(args[1]))
 
     def _menu_seticon(self, args, line):
         parent, _label, item_id = self._menu_entry_index(str(args[0]), line)
@@ -2964,6 +2978,8 @@ class GuiManager:
         ("TREE", "SETCHECKED"): _tree_setchecked,
         ("MENU", "ENABLE"): _menu_enable,
         ("MENU", "DISABLE"): _menu_disable,
+        ("MENU", "SETLABEL"): _menu_setlabel,
+        ("MENU", "SETCHECKED"): _menu_setchecked,
         ("MENU", "SETICON"): _menu_seticon,
         ("TREE", "ADD"): _tree_add,
         ("TREE", "DELETE"): _tree_delete,
