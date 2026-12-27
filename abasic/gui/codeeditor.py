@@ -124,6 +124,90 @@ class _ControlShim:
         self.extra = {}
 
 
+def _caret_paint(manager, control, show):
+    """Draw the caret ourselves: a thin overlay child window (LINE style)
+    or an alpha indicator box under the character (BLOCK style)."""
+    overlay = control.extra.get("caretOverlay")
+    if overlay is None:
+        return
+    state = control.extra.get("caretState")
+    if state is not None and state.get("painting"):
+        return
+    editor = control.widget
+    position = editor.GetCurrentPos()
+    editor.SetIndicatorCurrent(_INDIC_CARET)
+    if state is not None and state.pop("blockDrawn", False):
+        editor.IndicatorClearRange(0, editor.GetLength())
+    if state is not None:
+        state["painting"] = True
+    try:
+        if not show:
+            overlay.Hide()
+            return
+        if control.extra.get("caretstyle") == "BLOCK":
+            editor.IndicatorFillRange(position, 1)
+            if state is not None:
+                state["blockDrawn"] = True
+            overlay.Hide()
+            return
+        point = editor.PointFromPosition(position)
+        height = editor.TextHeight(editor.LineFromPosition(position))
+        overlay.SetSize(max(manager.S(2), 1), max(height, manager.S(8)))
+        overlay.Move(point.x, point.y)
+        overlay.Show(True)
+    finally:
+        if state is not None:
+            state["painting"] = False
+
+
+def _build_caret_overlay(manager, control):
+    """Self-drawn caret driven by our own blink timer. Used instead of
+    the native STC caret, which does not render reliably on some
+    platforms/DPI setups."""
+    import wx
+    editor = control.widget
+    _setup_indicators(editor)
+    overlay = wx.Window(editor, size=(manager.S(2), manager.S(14)))
+    theme = control.extra.get("theme_colors")
+    if theme is not None:
+        overlay.SetBackgroundColour(theme["fg"])
+    overlay.Disable()
+    control.extra["caretOverlay"] = overlay
+    state = {"focused": False, "want": False, "phase": True}
+    control.extra["caretState"] = state
+
+    def paint(show):
+        state["want"] = show
+        if show:
+            state["phase"] = True
+        _caret_paint(manager, control, show and state["phase"])
+
+    def on_blink(_event):
+        state["phase"] = not state["phase"]
+        _caret_paint(manager, control,
+                     state["want"] and state["phase"] and state["focused"])
+
+    def on_update(_event):
+        state["phase"] = True
+        _caret_paint(manager, control,
+                     state["want"] and state["phase"] and state["focused"])
+
+    def on_focus_gained(_event):
+        state["focused"] = True
+        paint(True)
+        _event.Skip()
+
+    def on_focus_lost(_event):
+        state["focused"] = False
+        paint(False)
+        _event.Skip()
+
+    blink = wx.Timer(editor)
+    blink.Bind(wx.EVT_TIMER, on_blink)
+    blink.Start(530)
+    return overlay, on_update, on_focus_gained, on_focus_lost
+
+
 def build(manager, name, container, x, y, w, h):
     import wx
     import wx.stc
@@ -136,11 +220,11 @@ def build(manager, name, container, x, y, w, h):
     editor.SetProperty("fold", "1")
     editor.SetTabWidth(4)
     editor.SetIndentationGuides(0)
-    # keep the caret visible: blink on, and widen it on high-DPI
-    # displays where the 1-pixel default is nearly invisible
-    editor.SetCaretPeriod(530)
-    editor.SetCaretWidth(max(manager.S(2), 1))
-    editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_BLOCK)
+    # the native Scintilla caret does not render reliably on some
+    # platforms/DPI setups, so it stays invisible and a self-drawn
+    # overlay (below) acts as the caret instead
+    editor.SetCaretPeriod(0)
+    editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_INVISIBLE)
     editor.SetCaretLineVisible(True)
     editor.SetCaretLineBackground(wx.Colour(0xFF, 0xFF, 0xE0))
     # on Windows the caret only shows while the control holds key focus;
@@ -148,13 +232,14 @@ def build(manager, name, container, x, y, w, h):
     # becomes active) gets lost, so re-focus after the loop is running
     # and re-assert the caret on every focus gain
     def _apply_caret():
-        editor.SetCaretPeriod(530)
-        editor.SetCaretWidth(max(manager.S(2), 1))
-        editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_BLOCK
-                             if control.extra.get("caretstyle") == "BLOCK"
-                             else wx.stc.STC_CARETSTYLE_LINE)
         editor.SetFocus()
         editor.EnsureCaretVisible()
+        state = control.extra.get("caretState")
+        if state is not None:
+            state["focused"] = True
+            state["want"] = True
+            state["phase"] = True
+            _caret_paint(manager, control, True)
 
     def _initial_focus():
         wx.CallAfter(_apply_caret)
@@ -172,10 +257,17 @@ def build(manager, name, container, x, y, w, h):
                      "whitespace": False, "fold": True, "suppress": 0,
                      "caretstyle": "BLOCK", "last_sel": (0, 0)}
     _configure_theme(manager, control, THEMES["LIGHT"])
+    (_overlay, _on_caret_update, _on_caret_focus,
+     _on_caret_blur) = _build_caret_overlay(manager, control)
 
     editor.Bind(wx.stc.EVT_STC_MODIFIED, _on_modified(manager, control))
     editor.Bind(wx.stc.EVT_STC_UPDATEUI, lambda _e: _on_update_ui(manager,
                                                                  control))
+    editor.Bind(wx.stc.EVT_STC_UPDATEUI, _on_caret_update)
+    editor.Bind(wx.stc.EVT_STC_MODIFIED, _on_caret_update)
+    editor.Bind(wx.EVT_SET_FOCUS, _on_caret_focus)
+    editor.Bind(wx.EVT_KILL_FOCUS, _on_caret_blur)
+    editor.Bind(wx.EVT_SIZE, _on_caret_update)
     editor.Bind(wx.stc.EVT_STC_CHANGE, lambda _e: _fire_change(manager,
                                                                control))
     editor.Bind(wx.stc.EVT_STC_CHARADDED, _on_char_added(manager, control))
@@ -212,6 +304,13 @@ def _configure_theme(manager, control, theme):
     editor.StyleSetForeground(wx.stc.STC_STYLE_LINENUMBER,
                               theme["gutter_fg"])
     editor.SetCaretForeground(theme["fg"])
+    overlay = control.extra.get("caretOverlay")
+    if overlay is not None:
+        overlay.SetBackgroundColour(theme["fg"])
+    caret_fg = wx.Colour(theme["fg"])
+    editor.IndicatorSetForeground(
+        _INDIC_CARET, wx.Colour(caret_fg.Red(), caret_fg.Green(),
+                                caret_fg.Blue(), 130))
     for key, style in _STYLE_IDS.items():
         if key == "brace":
             editor.StyleSetBackground(style, theme["match"])
@@ -231,6 +330,7 @@ def _style_span(editor, start, length, style_id):
 
 _INDIC_MARKS = 0
 _INDIC_CURRENT = 1
+_INDIC_CARET = 2
 
 
 def _setup_indicators(editor):
@@ -241,6 +341,9 @@ def _setup_indicators(editor):
     editor.IndicatorSetStyle(_INDIC_CURRENT, wx.stc.STC_INDIC_FULLBOX)
     editor.IndicatorSetForeground(_INDIC_CURRENT, wx.Colour(255, 150, 40, 110))
     editor.IndicatorSetUnder(_INDIC_CURRENT, True)
+    editor.IndicatorSetStyle(_INDIC_CARET, wx.stc.STC_INDIC_FULLBOX)
+    editor.IndicatorSetUnder(_INDIC_CARET, True)
+    editor.IndicatorSetAlpha(_INDIC_CARET, 130)
 
 
 def _clear_marks(editor):
@@ -611,8 +714,8 @@ def command(manager, cmd, args, line=None):
                 f"CODE.SETCARET: unknown caret style '{rest[0]}' "
                 "(use BLOCK or LINE)", line)
         control.extra["caretstyle"] = style
-        editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_BLOCK if style == "BLOCK"
-                             else wx.stc.STC_CARETSTYLE_LINE)
+        editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_INVISIBLE)
+        _caret_paint(manager, control, editor.HasFocus())
     elif cmd == "UNDO":
         if editor.CanUndo():
             editor.Undo()
