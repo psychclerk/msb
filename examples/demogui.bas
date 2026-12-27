@@ -411,6 +411,8 @@ ENDSUB
 ' ---------------------------------------------------------------- start
 DEFINT ticks
 DEFBOOL buttonsOn, greetOn, dynAdded
+SETTEXT "dpWhen", DATE.FORMAT(DATE.TODAY, "%Y-%m-%d")
+SETTEXT "tpWhen", TIME.FORMAT(TIME.NOW, "%H:%M:%S")
 WCONTROL wTimer 0 0 0 0 0 "tmDemo"
 TIMER.SETINTERVAL "tmDemo", 1000
 TIMER.START "tmDemo"
