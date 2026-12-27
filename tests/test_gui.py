@@ -690,3 +690,36 @@ WCONTROL wBrowser 10 10 400 300 0 "brView"
     manager.module_command("BROWSER", "FORWARD", ["brView"], 1)
     manager.module_command("BROWSER", "STOP", ["brView"], 1)
     manager.module_command("BROWSER", "RELOAD", ["brView"], 1)
+
+
+def test_ask_dialog_button_sets(tmp_path, monkeypatch):
+    from unittest.mock import patch
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+
+    import wx
+
+    def modal_yes(self):
+        return wx.ID_YES
+
+    def modal_cancel(self):
+        return wx.ID_CANCEL
+
+    with patch.object(wx.MessageDialog, "ShowModal", modal_yes):
+        assert manager.ask(["T", "m", "YESNOCANCEL", "WARNING"], 1) == "YES"
+    with patch.object(wx.MessageDialog, "ShowModal", modal_cancel):
+        assert manager.ask(["T", "m", "YESNOCANCEL", "WARNING"], 1) == "CANCEL"
+
+    from abasic.errors import AbasicError
+    try:
+        manager.ask(["T", "m", "BOGUS"], 1)
+        assert False, "unknown button set should be rejected"
+    except AbasicError:
+        pass
+    try:
+        manager.ask(["T", "m", "OK", "BOGUS"], 1)
+        assert False, "unknown icon should be rejected"
+    except AbasicError:
+        pass

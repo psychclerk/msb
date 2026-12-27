@@ -216,9 +216,13 @@ SUBID "mAbout" ON CLICK
 ENDSUB
 
 SUBID "mainWindow" ON CLOSE
+    DEFSTR answer
     IF anyDirty() THEN
-        IF CONFIRM("Some files have unsaved changes. Quit anyway?") = FALSE THEN
+        answer = ASK("Unsaved changes", "Save changes before quitting?", "YESNOCANCEL", "WARNING")
+        IF answer = "CANCEL" THEN
             EVENT.CANCEL = TRUE
+        ELSEIF answer = "YES" THEN
+            saveAll()
         ENDIF
     ENDIF
 ENDSUB
@@ -625,10 +629,17 @@ SUB closeTab()
     IF count = 0 THEN
         RETURN
     ENDIF
+    DEFSTR answer
     i = curIndex()
-    IF anyDirty() THEN
-        IF CONFIRM("Unsaved changes. Close this tab anyway?") = FALSE THEN
+    IF tabDirty[i] THEN
+        answer = ASK("Unsaved changes", "Save changes to " + baseName(curPath()) + "?", "YESNOCANCEL", "WARNING")
+        IF answer = "CANCEL" THEN
             RETURN
+        ELSEIF answer = "YES" THEN
+            doSave()
+            IF tabDirty[i] THEN
+                RETURN
+            ENDIF
         ENDIF
     ENDIF
     TAB.DELETE "tabs", i
@@ -744,6 +755,18 @@ SUB doSave()
     refreshTitle()
     refreshStatus()
     STATUS.SETPANELTEXT "mainWindow", 1, "Saved " + baseName(path)
+ENDSUB
+
+SUB saveAll()
+    DEFINT i, total
+    total = TAB.COUNT("tabs")
+    FOR i = 0 TO total - 1
+        IF tabDirty[i] THEN
+            TAB.SELECT "tabs", i
+            syncCurrentTab()
+            doSave()
+        ENDIF
+    NEXT
 ENDSUB
 
 SUB doNew()

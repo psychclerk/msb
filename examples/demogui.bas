@@ -134,6 +134,10 @@ WCONTROL wButton 222 60 190 28 pg3 "btnModal"
 SETTEXT "btnModal", "Modal window..."
 WCONTROL wButton 428 60 190 28 pg3 "btnDynMenu"
 SETTEXT "btnDynMenu", "Add menu item"
+WCONTROL wButton 16 190 190 28 pg3 "btnAsk"
+SETTEXT "btnAsk", "Ask dialog..."
+WCONTROL wButton 222 190 190 28 pg3 "btnFolder"
+SETTEXT "btnFolder", "Folder dialog..."
 
 WCONTROL wButton 16 104 190 28 pg3 "btnDisable"
 SETTEXT "btnDisable", "Disable greet"
@@ -297,6 +301,20 @@ ENDSUB
 
 SUBID "btnModal" ON CLICK
     openSubWindow()
+ENDSUB
+
+SUBID "btnAsk" ON CLICK
+    DEFSTR answer
+    answer = ASK("Save changes", "Do you want to save the changes?", "YESNOCANCEL", "WARNING")
+    logLine("ask answered: " + answer)
+ENDSUB
+
+SUBID "btnFolder" ON CLICK
+    DEFSTR folder
+    folder = FILEDIALOG.FOLDER()
+    IF ISNULL(folder) = FALSE THEN
+        logLine("folder: " + folder)
+    ENDIF
 ENDSUB
 
 SUBID "btnDynMenu" ON CLICK

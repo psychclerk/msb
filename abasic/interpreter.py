@@ -56,7 +56,7 @@ GUI_FUNCTIONS = {
     "GETTEXT", "GETCONTROLVISIBLE", "GETCONTROLENABLED",
     "GETCONTROLWIDTH", "GETCONTROLHEIGHT", "GETCONTROLPROP",
     "GETWINWIDTH", "GETWINHEIGHT", "GETWINCAPTION", "GETWINVISIBLE",
-    "CONFIRM", "INPUTBOX", "KEYDOWN",
+    "CONFIRM", "INPUTBOX", "KEYDOWN", "ASK",
 }
 
 GUI_DIALOG_MODULES = {"FILEDIALOG", "COLORDIALOG", "FONTDIALOG"}
@@ -743,6 +743,8 @@ class Interpreter:
         values = [self.eval_arg(a, scope) for a in args]
         if name == "CONFIRM":
             return gui.confirm(values, line)
+        if name == "ASK":
+            return gui.ask(values, line)
         if name == "INPUTBOX":
             return gui.inputbox(values, line)
         if name == "KEYDOWN":

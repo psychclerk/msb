@@ -2358,6 +2358,46 @@ class GuiManager:
         dialog.Destroy()
         return result
 
+    def ask(self, args, line=None):
+        import wx
+        self.ensure_root(line)
+        title = str(args[0]) if args else "Message"
+        message = str(args[1]) if len(args) > 1 else ""
+        buttons = str(args[2]).upper() if len(args) > 2 else "OK"
+        icon = str(args[3]).upper() if len(args) > 3 else "INFO"
+        button_styles = {
+            "OK": wx.OK,
+            "OKCANCEL": wx.OK | wx.CANCEL,
+            "YESNO": wx.YES_NO,
+            "YESNOCANCEL": wx.YES_NO | wx.CANCEL,
+        }
+        icon_styles = {
+            "INFO": wx.ICON_INFORMATION,
+            "WARNING": wx.ICON_WARNING,
+            "ERROR": wx.ICON_ERROR,
+            "QUESTION": wx.ICON_QUESTION,
+        }
+        if buttons not in button_styles:
+            raise RuntimeAbasicError(
+                "ValueException",
+                f"unknown ASK buttons '{buttons}' (use OK, OKCANCEL, "
+                "YESNO, YESNOCANCEL)", line)
+        if icon not in icon_styles:
+            raise RuntimeAbasicError(
+                "ValueException",
+                f"unknown ASK icon '{icon}' (use INFO, WARNING, ERROR, "
+                "QUESTION)", line)
+        labels = {
+            wx.ID_OK: "OK", wx.ID_CANCEL: "CANCEL", wx.ID_YES: "YES",
+            wx.ID_NO: "NO",
+        }
+        dialog = wx.MessageDialog(self._dialog_parent(), message, title,
+                                  button_styles[buttons]
+                                  | icon_styles[icon])
+        result = dialog.ShowModal()
+        dialog.Destroy()
+        return labels.get(result, "CANCEL")
+
     def inputbox(self, args, line=None):
         import wx
         self.ensure_root(line)
