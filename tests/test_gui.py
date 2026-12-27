@@ -570,14 +570,39 @@ SUBID "tpWhen" ON CHANGE
 ENDSUB
 """, tmp_path, monkeypatch)
     manager = interp.gui
-    tp = manager.controls["tpWhen"].widget
     manager.control_command("SETTEXT", ["tpWhen", "12:45"], 1)
     manager.process_events(0.05)
-    assert GETTEXT_ok(manager, "tpWhen") == "12:45"
-    assert interp.global_scope.vars["picked"] == "12:45"
-    assert GETTEXT_ok(manager, "tpWhen") == manager.control_function(
-        "GETCONTROLPROP", ["tpWhen", "VALUE"], 1)
+    assert manager.control_function("GETTEXT", ["tpWhen"], 1) == "12:45:00"
+    assert interp.global_scope.vars["picked"] == "12:45:00"
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["tpWhen", "VALUE"], 1) == "12:45:00"
+    from abasic.errors import AbasicError
+    try:
+        manager.control_command("SETTEXT", ["tpWhen", "not a time"], 1)
+        assert False, "invalid time should be rejected"
+    except AbasicError:
+        pass
 
 
-def GETTEXT_ok(manager, name):
-    return manager.control_function("GETTEXT", [name], 1)
+def test_datepicker_text_value_and_change(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wDatepicker 10 10 140 28 0 "dpWhen"
+DEFSTR picked
+SUBID "dpWhen" ON CHANGE
+    picked = EVENT.VALUE
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.control_command("SETTEXT", ["dpWhen", "2025-03-14"], 1)
+    manager.process_events(0.05)
+    assert manager.control_function("GETTEXT", ["dpWhen"], 1) == "2025-03-14"
+    assert interp.global_scope.vars["picked"] == "2025-03-14"
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["dpWhen", "VALUE"], 1) == "2025-03-14"
+    from abasic.errors import AbasicError
+    try:
+        manager.control_command("SETTEXT", ["dpWhen", "not a date"], 1)
+        assert False, "invalid date should be rejected"
+    except AbasicError:
+        pass

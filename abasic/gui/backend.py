@@ -893,18 +893,21 @@ class GuiManager:
 
     def _build_datepicker(self, name, container, x, y, w, h, line):
         import wx
-        widget = wx.TextCtrl(container)
-        widget.Bind(wx.EVT_TEXT, lambda e: self.fire(
-            name, "CHANGE", value=e.GetString()))
+        import wx.adv
+        widget = wx.adv.DatePickerCtrl(
+            container, style=wx.adv.DP_DROPDOWN | wx.adv.DP_SHOWCENTURY)
+        widget.Bind(wx.adv.EVT_DATE_CHANGED, lambda e: self.fire(
+            name, "CHANGE", value=_date_to_str(widget.GetValue())))
         control = Control(name, "wDatepicker", widget, "", "", x, y, w, h)
         self._place(control, x, y, w, h)
         return control
 
     def _build_timepicker(self, name, container, x, y, w, h, line):
         import wx
-        widget = wx.TextCtrl(container)
-        widget.Bind(wx.EVT_TEXT, lambda e: self.fire(
-            name, "CHANGE", value=e.GetString()))
+        import wx.adv
+        widget = wx.adv.TimePickerCtrl(container)
+        widget.Bind(wx.adv.EVT_TIME_CHANGED, lambda e: self.fire(
+            name, "CHANGE", value=_time_to_str(widget.GetTime())))
         control = Control(name, "wTimepicker", widget, "", "", x, y, w, h)
         self._place(control, x, y, w, h)
         return control
@@ -1301,8 +1304,16 @@ class GuiManager:
                                        line)
         value = args[1] if len(args) > 1 else ""
         text = "" if value is None else str(value)
-        if control.ctype in ("wEditbox", "wDatepicker", "wTimepicker"):
+        if control.ctype == "wEditbox":
             control.widget.SetValue(text)
+        elif control.ctype == "wDatepicker":
+            control.widget.SetValue(_date_from_str(text, line))
+            self.fire(control.name, "CHANGE",
+                      value=_date_to_str(control.widget.GetValue()))
+        elif control.ctype == "wTimepicker":
+            control.widget.SetTime(*_time_from_str(text, line))
+            self.fire(control.name, "CHANGE",
+                      value=_time_to_str(control.widget.GetTime()))
         elif control.ctype == "wEditarea":
             control.widget.ChangeValue(text)
         elif control.ctype == "wCodeEditor":
@@ -1328,8 +1339,13 @@ class GuiManager:
     def _fn_gettext(self, args, line):
         control = self.require_control(self._arg_name(args, line, "GETTEXT"),
                                        line)
-        if control.ctype in ("wEditbox", "wDatepicker", "wTimepicker",
-                                "wEditarea"):
+        if control.ctype == "wEditbox":
+            return control.widget.GetValue()
+        if control.ctype == "wDatepicker":
+            return _date_to_str(control.widget.GetValue())
+        if control.ctype == "wTimepicker":
+            return _time_to_str(control.widget.GetTime())
+        if control.ctype == "wEditarea":
             return control.widget.GetValue()
         if control.ctype == "wCodeEditor":
             return control.widget.GetText()
@@ -1350,8 +1366,14 @@ class GuiManager:
     def _cmd_cleartext(self, args, line):
         control = self.require_control(self._arg_name(args, line,
                                                       "CLEARTEXT"), line)
-        if control.ctype in ("wEditbox", "wDatepicker", "wTimepicker",
-                                "wEditarea"):
+        if control.ctype == "wEditbox":
+            control.widget.ChangeValue("")
+        elif control.ctype == "wDatepicker":
+            import wx
+            control.widget.SetValue(wx.DateTime.Today())
+        elif control.ctype == "wTimepicker":
+            control.widget.SetTime(0, 0, 0)
+        elif control.ctype == "wEditarea":
             control.widget.ChangeValue("")
         elif control.ctype == "wCodeEditor":
             from . import codeeditor
@@ -1371,8 +1393,7 @@ class GuiManager:
                                                       "APPENDTEXT"), line)
         value = args[1] if len(args) > 1 else ""
         text = "" if value is None else str(value)
-        if control.ctype in ("wEditarea", "wEditbox", "wDatepicker",
-                             "wTimepicker"):
+        if control.ctype in ("wEditarea", "wEditbox"):
             control.widget.AppendText(text)
         elif control.ctype == "wCodeEditor":
             from . import codeeditor
@@ -1535,8 +1556,14 @@ class GuiManager:
                 widget.SetValue(min(int(float(value)), widget.GetRange()))
             elif control.ctype == "wSlider":
                 widget.SetValue(int(float(value)))
-            elif control.ctype in ("wDatepicker", "wTimepicker"):
-                widget.ChangeValue(str(value))
+            elif control.ctype == "wDatepicker":
+                control.widget.SetValue(_date_from_str(str(value), line))
+                self.fire(control.name, "CHANGE",
+                          value=_date_to_str(control.widget.GetValue()))
+            elif control.ctype == "wTimepicker":
+                control.widget.SetTime(*_time_from_str(str(value), line))
+                self.fire(control.name, "CHANGE",
+                          value=_time_to_str(control.widget.GetTime()))
             else:
                 raise RuntimeAbasicError(
                     "GuiException", f"{control.ctype} has no VALUE property",
@@ -1617,9 +1644,14 @@ class GuiManager:
                 "GuiException", f"{control.ctype} has no CHECKED property",
                 line)
         if prop == "VALUE":
-            if control.ctype in ("wProgressbar", "wSlider", "wDatepicker",
-                                 "wTimepicker"):
+            if control.ctype == "wProgressbar":
                 return widget.GetValue()
+            if control.ctype == "wSlider":
+                return widget.GetValue()
+            if control.ctype == "wDatepicker":
+                return _date_to_str(widget.GetValue())
+            if control.ctype == "wTimepicker":
+                return _time_to_str(widget.GetTime())
             raise RuntimeAbasicError(
                 "GuiException", f"{control.ctype} has no VALUE property", line)
         if prop == "MAX":
@@ -3154,6 +3186,48 @@ class GuiManager:
 
 
 _BITMAP_CACHE: dict = {}
+
+
+def _date_to_str(dt):
+    if dt is None or not dt.IsValid():
+        return ""
+    return dt.Format("%Y-%m-%d")
+
+
+def _time_to_str(t):
+    if t is None:
+        return ""
+    hour, minute, second = t
+    return f"{hour:02d}:{minute:02d}:{second:02d}"
+
+
+def _date_from_str(text, line):
+    import wx
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y"):
+        dt = wx.DateTime()
+        if dt.ParseFormat(text.strip(), fmt) and dt.IsValid() \
+                and dt.Format(fmt) == text.strip():
+            return dt
+    raise RuntimeAbasicError(
+        "ValueException",
+        f"invalid date '{text}' (use YYYY-MM-DD)", line)
+
+
+def _time_from_str(text, line):
+    parts = text.strip().split(":")
+    if len(parts) in (2, 3):
+        try:
+            values = [int(p) for p in parts]
+            if len(values) == 2:
+                values.append(0)
+            hour, minute, second = values
+            if 0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= second <= 59:
+                return hour, minute, second
+        except ValueError:
+            pass
+    raise RuntimeAbasicError(
+        "ValueException",
+        f"invalid time '{text}' (use HH:MM or HH:MM:SS)", line)
 
 
 def make_file_drop_target(manager, window_name):
