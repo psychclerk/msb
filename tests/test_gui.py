@@ -723,3 +723,14 @@ WIN "mainWindow" 400 300 "Demo"
         assert False, "unknown icon should be rejected"
     except AbasicError:
         pass
+
+
+def test_progressbar_fill_stays_green_under_themes(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wProgressbar 10 10 200 24 0 "pbWork"
+THEME.SET "DARK"
+""", tmp_path, monkeypatch)
+    import wx
+    fill = interp.gui.controls["pbWork"].widget.GetForegroundColour()
+    assert fill == wx.Colour(0x2E, 0xCC, 0x40)

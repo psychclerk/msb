@@ -444,6 +444,8 @@ class GuiManager:
                 # it back later instead of finding a deleted frame
                 window.visible = False
                 window.widget.Hide()
+                self._release_modal(name)
+                self._raise_top_window()
                 event.Veto()
                 return
             self._destroy_window(window)
@@ -496,6 +498,12 @@ class GuiManager:
         return bool(self.windows) and \
             next(iter(self.windows)) == window.name
 
+    def _raise_top_window(self):
+        for window in reversed(list(self.windows.values())):
+            if window.visible:
+                window.widget.Raise()
+                return
+
     def _release_modal(self, name):
         for other_name in self._modal_blocked.pop(name, []):
             if other_name in self.windows:
@@ -509,6 +517,7 @@ class GuiManager:
         for name in [n for n, c in self.controls.items()
                      if c.window_name == window.name]:
             self.controls.pop(name, None)
+        self._raise_top_window()
         if all(not w.visible for w in self.windows.values()):
             if self._loop_running:
                 self.app.ExitMainLoop()
@@ -543,6 +552,8 @@ class GuiManager:
             window = self.require_window(name, line)
             window.visible = False
             window.widget.Hide()
+            self._release_modal(name)
+            self._raise_top_window()
             if all(not w.visible for w in self.windows.values()):
                 if self._loop_running:
                     self.app.ExitMainLoop()
@@ -2725,7 +2736,12 @@ class GuiManager:
             return
         try:
             widget.SetBackgroundColour(_colour(palette[0]))
-            widget.SetForegroundColour(_colour(palette[1]))
+            if control.ctype == "wProgressbar":
+                # the gauge fill follows the foreground colour; keep it green
+                widget.SetForegroundColour(
+                    _colour("#2ECC40"))
+            else:
+                widget.SetForegroundColour(_colour(palette[1]))
             widget.Refresh()
         except Exception:
             pass
