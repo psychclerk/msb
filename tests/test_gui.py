@@ -147,7 +147,7 @@ ENDSUB
     assert "mainWindow" in manager.windows
     interp.global_scope.vars["keepOpen"] = False
     manager.close_window("mainWindow")
-    assert not manager.windows["mainWindow"].visible
+    assert "mainWindow" not in manager.windows
 
 
 def test_listview(tmp_path, monkeypatch):
@@ -458,3 +458,43 @@ ENDSUB
                                           checkbox.GetId()))
     manager.process_events(0.05)
     assert interp.global_scope.vars["state"] == True
+
+
+def test_control_parent_must_belong_to_a_window(tmp_path, monkeypatch):
+    from abasic.errors import AbasicError
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wTimer 0 0 0 0 0 "tm"
+""", tmp_path, monkeypatch)
+    program = parse('WCONTROL wButton 10 10 100 30 "tm" "btnX"')
+    try:
+        for stmt in program.body:
+            interp.exec_stmt(stmt, interp.global_scope)
+        assert False, "parenting to a windowless control should fail"
+    except AbasicError:
+        pass
+
+
+def test_close_window_forgets_its_controls(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WIN "subWin" 300 200 "Sub"
+WCONTROL wButton 10 10 100 30 "subWin" "btnSub"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    assert "btnSub" in manager.controls
+    manager.close_window("subWin")
+    assert "subWin" not in manager.windows
+    assert "btnSub" not in manager.controls
+
+
+def test_destroy_control_forgets_descendants(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wPanel 10 10 300 200 0 "panel"
+WCONTROL wButton 5 5 100 30 "panel" "btnInside"
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.control_command("DESTROYCONTROL", ["panel"], 1)
+    assert "panel" not in manager.controls
+    assert "btnInside" not in manager.controls

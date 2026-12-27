@@ -491,6 +491,10 @@ class GuiManager:
     def _destroy_window(self, window):
         window.widget.Destroy()
         window.visible = False
+        self.windows.pop(window.name, None)
+        for name in [n for n, c in self.controls.items()
+                     if c.window_name == window.name]:
+            self.controls.pop(name, None)
         if all(not w.visible for w in self.windows.values()):
             if self._loop_running:
                 self.app.ExitMainLoop()
@@ -631,6 +635,11 @@ class GuiManager:
             container = self.windows[window_name].widget
         elif parent_name in self.controls:
             parent_control = self.controls[parent_name]
+            if parent_control.widget is None or not parent_control.window_name:
+                raise RuntimeAbasicError(
+                    "GuiException",
+                    f"'{parent_name}' cannot host child controls "
+                    "(it is not assigned to a window)", line)
             container = parent_control.widget
             window_name = parent_control.window_name
         else:
@@ -1422,7 +1431,7 @@ class GuiManager:
             self._arg_name(args, line, "DESTROYCONTROL"), line)
         if control.widget is not None:
             control.widget.Destroy()
-        self.controls.pop(control.name, None)
+        self._forget_control_tree(control)
 
     def _fn_getcontrolvisible(self, args, line):
         return self.require_control(
