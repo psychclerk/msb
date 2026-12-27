@@ -771,6 +771,9 @@ SUB checkRun()
     IF PROCESS.DONE(runJob) = FALSE THEN
         RETURN
     ENDIF
+    IF PROCESS.RESULT(runJob) <> "" THEN
+        MESSAGEBOX PROCESS.RESULT(runJob), "Run output"
+    ENDIF
     STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
 ENDSUB
 

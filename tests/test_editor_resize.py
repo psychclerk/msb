@@ -84,15 +84,16 @@ def test_code_editor_scales_proportionally(tmp_path, monkeypatch):
     before_client = client(interp)
     before = geometry(interp, "ed0")
     frame = interp.gui.windows["mainWindow"].widget
-    frame.SetClientSize(interp.gui.S(1300), interp.gui.S(900))
+    frame.SetClientSize(int(before_client[0] * 0.5),
+                        int(before_client[1] * 0.5))
     pump()
     fx, _ = factors(interp, before_client)
     after = geometry(interp, "ed0")
     assert abs(after[0] - before[0] * fx) <= 2
     assert abs(after[2] - before[2] * fx) <= 2
     assert abs(after[1] - before[1] * (after[3] / before[3])) <= 3
-    assert after[3] > before[3], (
-        "ed0 height did not grow: "
+    assert after[3] < before[3], (
+        "ed0 height did not shrink: "
         f"before={before} after={after} "
         f"last_client={interp.gui.windows['mainWindow'].last_client} "
         f"client_now={client(interp)}")
