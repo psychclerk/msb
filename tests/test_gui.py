@@ -498,3 +498,37 @@ WCONTROL wButton 5 5 100 30 "panel" "btnInside"
     manager.control_command("DESTROYCONTROL", ["panel"], 1)
     assert "panel" not in manager.controls
     assert "btnInside" not in manager.controls
+
+
+def test_wcontrol_owner_pins_the_window(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Main"
+WIN "subWin" 300 200 "Sub"
+""", tmp_path, monkeypatch)
+    program = parse('WCONTROL wButton 10 10 100 30 0 "btnPinned" "subWin"')
+    for stmt in program.body:
+        interp.exec_stmt(stmt, interp.global_scope)
+    assert interp.gui.controls["btnPinned"].window_name == "subWin"
+
+
+def test_wcontrol_owner_mismatch_is_rejected(tmp_path, monkeypatch):
+    from abasic.errors import AbasicError
+    interp = build("""
+WIN "mainWindow" 400 300 "Main"
+WIN "subWin" 300 200 "Sub"
+WCONTROL wPanel 10 10 200 100 "mainWindow" "panel"
+""", tmp_path, monkeypatch)
+    program = parse('WCONTROL wButton 5 5 80 26 "panel" "btnWrong" "subWin"')
+    try:
+        for stmt in program.body:
+            interp.exec_stmt(stmt, interp.global_scope)
+        assert False, "owner mismatch should be rejected"
+    except AbasicError:
+        pass
+    program = parse('WCONTROL wButton 5 5 80 26 0 "btnOk2" "noSuchWindow"')
+    try:
+        for stmt in program.body:
+            interp.exec_stmt(stmt, interp.global_scope)
+        assert False, "unknown owner should be rejected"
+    except AbasicError:
+        pass

@@ -609,7 +609,8 @@ class GuiManager:
 
     # -- control creation ----------------------------------------------------
 
-    def create_control(self, ctype, x, y, w, h, parent, name, line=None):
+    def create_control(self, ctype, x, y, w, h, parent, name, line=None,
+                       owner=None):
         self.ensure_root(line)
         ctype, name = str(ctype), str(name)
         if ctype not in CONTROL_TYPES:
@@ -620,18 +621,29 @@ class GuiManager:
                 "GuiException", f"control name '{name}' already exists", line)
 
         parent_name = str(parent)
+        owner_name = str(owner) if owner is not None else None
+        if owner_name is not None:
+            self.require_window(owner_name, line)
         window_name = None
         container = None
         if parent_name in self.windows:
+            if owner_name is not None and parent_name != owner_name:
+                raise RuntimeAbasicError(
+                    "GuiException",
+                    f"parent window '{parent_name}' is not the owner "
+                    f"'{owner_name}'", line)
             container = self.windows[parent_name].widget
             window_name = parent_name
         elif parent_name == "0":
-            if not self.windows:
+            if owner_name is not None:
+                window_name = owner_name
+            elif not self.windows:
                 raise RuntimeAbasicError(
                     "GuiException",
                     "parent 0 refers to the main window, but none exists",
                     line)
-            window_name = next(reversed(self.windows))
+            else:
+                window_name = next(reversed(self.windows))
             container = self.windows[window_name].widget
         elif parent_name in self.controls:
             parent_control = self.controls[parent_name]
@@ -640,6 +652,13 @@ class GuiManager:
                     "GuiException",
                     f"'{parent_name}' cannot host child controls "
                     "(it is not assigned to a window)", line)
+            if owner_name is not None and \
+                    parent_control.window_name != owner_name:
+                raise RuntimeAbasicError(
+                    "GuiException",
+                    f"parent '{parent_name}' belongs to window "
+                    f"'{parent_control.window_name}', not owner "
+                    f"'{owner_name}'", line)
             container = parent_control.widget
             window_name = parent_control.window_name
         else:

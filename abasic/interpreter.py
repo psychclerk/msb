@@ -536,7 +536,15 @@ class Interpreter:
         if not isinstance(name, str):
             raise RuntimeAbasicError(
                 "TypeException", "WCONTROL name must be a STRING", stmt.line)
-        gui.create_control(ctype, x, y, w, h, parent, name, stmt.line)
+        owner = None
+        if stmt.owner is not None:
+            owner = self.eval(stmt.owner, scope)
+            if not isinstance(owner, str):
+                raise RuntimeAbasicError(
+                    "TypeException",
+                    "WCONTROL owner must be a STRING", stmt.line)
+        gui.create_control(ctype, x, y, w, h, parent, name, stmt.line,
+                           owner=owner)
 
     def exec_WaitStmt(self, stmt, scope):
         if self.gui is None:

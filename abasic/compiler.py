@@ -306,7 +306,10 @@ class SemanticChecker:
         if stmt.ctype not in CONTROL_TYPES:
             raise CompileError(f"unknown control type '{stmt.ctype}'",
                                stmt.line)
-        for expr in (stmt.x, stmt.y, stmt.w, stmt.h, stmt.parent, stmt.name):
+        exprs = [stmt.x, stmt.y, stmt.w, stmt.h, stmt.parent, stmt.name]
+        if stmt.owner is not None:
+            exprs.append(stmt.owner)
+        for expr in exprs:
             self.check_expr(expr, scope, in_loop, in_callable)
 
     def check_OpenFileStmt(self, stmt, scope, in_loop, in_callable, block):

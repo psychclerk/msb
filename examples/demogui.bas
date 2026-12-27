@@ -373,7 +373,7 @@ ENDSUB
 
 SUB openSubWindow()
     WIN "subWin" 300 160 "Modal sub-window"
-    WCONTROL wButton 20 60 120 28 0 "btnCloseSub"
+    WCONTROL wButton 20 60 120 28 0 "btnCloseSub" "subWin"
     SETTEXT "btnCloseSub", "Close me"
     SETWINMODAL "subWin", TRUE
     SHOWWIN "subWin"

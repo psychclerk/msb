@@ -539,8 +539,11 @@ class Parser:
         h = self.parse_expression()
         parent = self.parse_expression()
         name = self.parse_expression()
+        owner = None
+        if not self.at_end_of_statement():
+            owner = self.parse_expression()
         return ast.WControlStmt(ctype=ctype, x=x, y=y, w=w, h=h, parent=parent,
-                                name=name, line=kw.line)
+                                name=name, owner=owner, line=kw.line)
 
     def parse_print(self) -> ast.PrintStmt:
         kw = self.next()
