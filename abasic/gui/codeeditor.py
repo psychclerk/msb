@@ -125,8 +125,9 @@ class _ControlShim:
 
 
 def _caret_paint(manager, control, show):
-    """Draw the caret ourselves: a thin overlay child window (LINE style)
-    or an alpha indicator box under the character (BLOCK style)."""
+    """Draw the caret ourselves: a small overlay child window parked at
+    the caret point — one character wide (BLOCK style) or a thin bar
+    (LINE style)."""
     overlay = control.extra.get("caretOverlay")
     if overlay is None:
         return
@@ -134,25 +135,20 @@ def _caret_paint(manager, control, show):
     if state is not None and state.get("painting"):
         return
     editor = control.widget
-    position = editor.GetCurrentPos()
-    editor.SetIndicatorCurrent(_INDIC_CARET)
-    if state is not None and state.pop("blockDrawn", False):
-        editor.IndicatorClearRange(0, editor.GetLength())
     if state is not None:
         state["painting"] = True
     try:
         if not show:
             overlay.Hide()
             return
-        if control.extra.get("caretstyle") == "BLOCK":
-            editor.IndicatorFillRange(position, 1)
-            if state is not None:
-                state["blockDrawn"] = True
-            overlay.Hide()
-            return
+        position = editor.GetCurrentPos()
         point = editor.PointFromPosition(position)
         height = editor.TextHeight(editor.LineFromPosition(position))
-        overlay.SetSize(max(manager.S(2), 1), max(height, manager.S(8)))
+        if control.extra.get("caretstyle") == "BLOCK":
+            width = max(editor.GetCharWidth(), manager.S(2))
+        else:
+            width = max(manager.S(2), 1)
+        overlay.SetSize(width, max(height, manager.S(8)))
         overlay.Move(point.x, point.y)
         overlay.Show(True)
     finally:
@@ -173,8 +169,11 @@ def _build_caret_overlay(manager, control):
         overlay.SetBackgroundColour(theme["fg"])
     overlay.Disable()
     control.extra["caretOverlay"] = overlay
-    state = {"focused": False, "want": False, "phase": True}
+    state = {"want": False, "phase": True, "painting": False}
     control.extra["caretState"] = state
+
+    def _visible():
+        return state["phase"] and (editor.HasFocus() or state["want"])
 
     def paint(show):
         state["want"] = show
@@ -184,21 +183,18 @@ def _build_caret_overlay(manager, control):
 
     def on_blink(_event):
         state["phase"] = not state["phase"]
-        _caret_paint(manager, control,
-                     state["want"] and state["phase"] and state["focused"])
+        _caret_paint(manager, control, _visible())
 
     def on_update(_event):
         state["phase"] = True
-        _caret_paint(manager, control,
-                     state["want"] and state["phase"] and state["focused"])
+        _caret_paint(manager, control, _visible())
 
     def on_focus_gained(_event):
-        state["focused"] = True
         paint(True)
         _event.Skip()
 
     def on_focus_lost(_event):
-        state["focused"] = False
+        state["want"] = False
         paint(False)
         _event.Skip()
 
@@ -236,7 +232,6 @@ def build(manager, name, container, x, y, w, h):
         editor.EnsureCaretVisible()
         state = control.extra.get("caretState")
         if state is not None:
-            state["focused"] = True
             state["want"] = True
             state["phase"] = True
             _caret_paint(manager, control, True)
@@ -248,7 +243,6 @@ def build(manager, name, container, x, y, w, h):
     def _on_focus(_event):
         _apply_caret()
         _event.Skip()
-    editor.Bind(wx.EVT_SET_FOCUS, _on_focus)
     control = _ControlShim(name, editor)
     control.extra = {"theme": "LIGHT", "language": "NONE",
                      "linenumbers": True, "modified": False,
@@ -260,13 +254,30 @@ def build(manager, name, container, x, y, w, h):
     (_overlay, _on_caret_update, _on_caret_focus,
      _on_caret_blur) = _build_caret_overlay(manager, control)
 
-    editor.Bind(wx.stc.EVT_STC_MODIFIED, _on_modified(manager, control))
-    editor.Bind(wx.stc.EVT_STC_UPDATEUI, lambda _e: _on_update_ui(manager,
-                                                                 control))
-    editor.Bind(wx.stc.EVT_STC_UPDATEUI, _on_caret_update)
-    editor.Bind(wx.stc.EVT_STC_MODIFIED, _on_caret_update)
-    editor.Bind(wx.EVT_SET_FOCUS, _on_caret_focus)
-    editor.Bind(wx.EVT_KILL_FOCUS, _on_caret_blur)
+    # single handler per event type: on this wxPython build a second
+    # Bind for the same event on the same control replaces the first,
+    # so fan-out handlers dispatch to every subscriber explicitly
+    def _on_stc_modified(event):
+        _on_modified(manager, control)(event)
+        _on_caret_update(event)
+
+    def _on_stc_update_ui(event):
+        _on_update_ui(manager, control)
+        _on_caret_update(event)
+
+    def _on_stc_set_focus(event):
+        _apply_caret()
+        manager.fire(name, "GOTFOCUS")
+        _on_caret_focus(event)
+
+    def _on_stc_kill_focus(event):
+        manager.fire(name, "LOSTFOCUS")
+        _on_caret_blur(event)
+
+    editor.Bind(wx.stc.EVT_STC_MODIFIED, _on_stc_modified)
+    editor.Bind(wx.stc.EVT_STC_UPDATEUI, _on_stc_update_ui)
+    editor.Bind(wx.EVT_SET_FOCUS, _on_stc_set_focus)
+    editor.Bind(wx.EVT_KILL_FOCUS, _on_stc_kill_focus)
     editor.Bind(wx.EVT_SIZE, _on_caret_update)
     editor.Bind(wx.stc.EVT_STC_CHANGE, lambda _e: _fire_change(manager,
                                                                control))
@@ -275,9 +286,6 @@ def build(manager, name, container, x, y, w, h):
     editor.Bind(wx.EVT_KEY_UP, lambda e: (
         manager.fire(name, "KEYUP",
                      key=backend_key_name(e.GetKeyCode())), e.Skip()))
-    editor.Bind(wx.EVT_SET_FOCUS, lambda _e: manager.fire(name, "GOTFOCUS"))
-    editor.Bind(wx.EVT_KILL_FOCUS, lambda _e: manager.fire(name,
-                                                           "LOSTFOCUS"))
     return control
 
 
@@ -307,10 +315,6 @@ def _configure_theme(manager, control, theme):
     overlay = control.extra.get("caretOverlay")
     if overlay is not None:
         overlay.SetBackgroundColour(theme["fg"])
-    caret_fg = wx.Colour(theme["fg"])
-    editor.IndicatorSetForeground(
-        _INDIC_CARET, wx.Colour(caret_fg.Red(), caret_fg.Green(),
-                                caret_fg.Blue(), 130))
     for key, style in _STYLE_IDS.items():
         if key == "brace":
             editor.StyleSetBackground(style, theme["match"])
@@ -330,7 +334,6 @@ def _style_span(editor, start, length, style_id):
 
 _INDIC_MARKS = 0
 _INDIC_CURRENT = 1
-_INDIC_CARET = 2
 
 
 def _setup_indicators(editor):
@@ -341,9 +344,6 @@ def _setup_indicators(editor):
     editor.IndicatorSetStyle(_INDIC_CURRENT, wx.stc.STC_INDIC_FULLBOX)
     editor.IndicatorSetForeground(_INDIC_CURRENT, wx.Colour(255, 150, 40, 110))
     editor.IndicatorSetUnder(_INDIC_CURRENT, True)
-    editor.IndicatorSetStyle(_INDIC_CARET, wx.stc.STC_INDIC_FULLBOX)
-    editor.IndicatorSetUnder(_INDIC_CARET, True)
-    editor.IndicatorSetAlpha(_INDIC_CARET, 130)
 
 
 def _clear_marks(editor):
