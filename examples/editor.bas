@@ -42,9 +42,17 @@ ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
 ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
 ADDMENU "mainMenu", "Execute"
 ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
+ADDMENU "mainMenu", "Options"
+ADDMENUCHECK "mainMenu", "Options", "Dark theme", "mOptDark"
+ADDMENUCHECK "mainMenu", "Options", "Light theme", "mOptLight"
+ADDMENUSEPARATOR "mainMenu", "Options"
+ADDMENUITEM "mainMenu", "Options", "Choose font...", "mOptFont"
+ADDMENUITEM "mainMenu", "Options", "Increase font size", "mOptBigger"
+ADDMENUITEM "mainMenu", "Options", "Decrease font size", "mOptSmaller"
 ADDMENU "mainMenu", "Help"
 ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
 SETMENU "mainWindow", "mainMenu"
+SETMENUCHECKED "mOptDark", TRUE
 MENU.SHORTCUT "CTRL+N", "mNew"
 MENU.SHORTCUT "CTRL+O", "mOpen"
 MENU.SHORTCUT "CTRL+S", "mSave"
@@ -65,6 +73,12 @@ DEFBOOL loading
 DEFBOOL findBuilt
 DEFBOOL runActive
 DEFSTR panelMode
+DEFSTR editorTheme
+DEFSTR editorFont
+DEFINT editorSize
+editorTheme = "DARK"
+editorFont = "Consolas,10"
+editorSize = 10
 DEFLIST recentPaths
 DEFINT bufferCount
 DEFINT runJob
@@ -215,6 +229,34 @@ SUBID "mAbout" ON CLICK
     MESSAGEBOX "ABasic code editor - written in ABasic.", "About"
 ENDSUB
 
+SUBID "mOptDark" ON CLICK
+    setEditorTheme("DARK")
+ENDSUB
+
+SUBID "mOptLight" ON CLICK
+    setEditorTheme("LIGHT")
+ENDSUB
+
+SUBID "mOptFont" ON CLICK
+    DEFSTR spec
+    spec = FONTDIALOG.CHOOSE()
+    IF ISNULL(spec) = FALSE THEN
+        DEFSTR parts
+        parts = SPLIT$(spec, ",")
+        editorFont = spec
+        editorSize = VAL(parts[1])
+        applyEditorFont()
+    ENDIF
+ENDSUB
+
+SUBID "mOptBigger" ON CLICK
+    bumpFontSize(1)
+ENDSUB
+
+SUBID "mOptSmaller" ON CLICK
+    bumpFontSize(-1)
+ENDSUB
+
 SUBID "mainWindow" ON CLOSE
     DEFSTR answer
     IF anyDirty() THEN
@@ -363,6 +405,43 @@ FUNCTION typeLabel(kwd AS STRING) AS STRING
     ENDIF
     RETURN kwd
 ENDFUNCTION
+
+' ---------------------------------------------------------------- options
+SUB setEditorTheme(name AS STRING)
+    DEFINT i
+    editorTheme = name
+    FOR i = 0 TO tabEditors.COUNT - 1
+        CODE.SETTHEME tabEditors[i], name
+    NEXT
+    IF name = "DARK" THEN
+        SETMENUCHECKED "mOptDark", TRUE
+        SETMENUCHECKED "mOptLight", FALSE
+    ELSE
+        SETMENUCHECKED "mOptDark", FALSE
+        SETMENUCHECKED "mOptLight", TRUE
+    ENDIF
+    STATUS.SETPANELTEXT "mainWindow", 1, "theme: " + name
+ENDSUB
+
+SUB applyEditorFont()
+    DEFINT i
+    FOR i = 0 TO tabEditors.COUNT - 1
+        CODE.SETFONT tabEditors[i], editorFont
+    NEXT
+    STATUS.SETPANELTEXT "mainWindow", 1, "font: " + editorFont
+ENDSUB
+
+SUB bumpFontSize(delta AS INTEGER)
+    editorSize = editorSize + delta
+    IF editorSize < 8 THEN
+        editorSize = 8
+    ENDIF
+    IF editorSize > 28 THEN
+        editorSize = 28
+    ENDIF
+    editorFont = LEFT$(editorFont, INSTR(editorFont, ",")) + "," + STR$(editorSize)
+    applyEditorFont()
+ENDSUB
 
 ' ---------------------------------------------------------------- refresh
 SUB refreshTitle()
@@ -576,8 +655,8 @@ SUB openBuffer(path AS STRING, title AS STRING)
     bufferCount = bufferCount + 1
     WCONTROL wCodeEditor 2 2 998 566 parentName edName "mainWindow"
     CODE.SETLANGUAGE edName, "ABASIC"
-    CODE.SETTHEME edName, "DARK"
-    CODE.SETFONT edName, "Consolas,10"
+    CODE.SETTHEME edName, editorTheme
+    CODE.SETFONT edName, editorFont
     CODE.SETLINENUMBERS edName, TRUE
     CODE.SETAUTINDENT edName, TRUE
     CODE.SETFOLDING edName, TRUE
