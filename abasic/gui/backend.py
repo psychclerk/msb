@@ -576,6 +576,15 @@ class GuiManager:
         elif cmd == "SETWINICON" and len(args) == 2:
             window = self.require_window(name, line)
             window.widget.SetIcon(wx.Icon(str(args[1]), wx.BITMAP_TYPE_ANY))
+        elif cmd == "SETWINMODAL" and len(args) == 2:
+            self.require_window(name, line).widget.MakeModal(bool(args[1]))
+        elif cmd == "SETWINDROP" and len(args) == 2:
+            window = self.require_window(name, line)
+            if args[1]:
+                window.widget.SetDropTarget(
+                    _FileDropTarget(self, window.name))
+            else:
+                window.widget.SetDropTarget(None)
         else:
             raise RuntimeAbasicError("GuiException",
                                      f"unknown window command {cmd}", line)
@@ -1209,6 +1218,19 @@ class GuiManager:
                                          f"{func}: missing window name", line)
             return self.window_function(func, args, line)
         return _NOT_HANDLED
+
+    def _cmd_setcontextmenu(self, args, line):
+        import wx
+        control = self.require_control(str(args[0]), line)
+        menu = self._require_menu(str(args[1]), line)
+        widget = control.widget
+        if widget is None:
+            return
+
+        def on_context_menu(_event, _menu=menu):
+            widget.PopupMenu(_menu["wx_menu"])
+
+        widget.Bind(wx.EVT_CONTEXT_MENU, on_context_menu)
 
     def _arg_name(self, args, line, what):
         if not args:
@@ -2204,7 +2226,7 @@ class GuiManager:
         if cmd == "CREATEMENU" and len(args) == 1:
             name = str(args[0])
             self.menus[name] = {"menubar": wx.MenuBar(), "menu": None,
-                                "wx_menu": None, "path": name}
+                                "wx_menu": wx.Menu(), "path": name}
             return
         if cmd == "ADDMENU" and len(args) == 2:
             parent = self._require_menu(str(args[0]), line)
@@ -2221,6 +2243,18 @@ class GuiManager:
         if cmd == "ADDMENUITEM" and len(args) == 4:
             parent = self._require_menu(f"{args[0]}.{args[1]}", line)
             label, item_name = str(args[2]), str(args[3])
+            item_id = wx.NewIdRef()
+            parent["wx_menu"].Append(item_id, label)
+            parent["wx_menu"].Bind(
+                wx.EVT_MENU, lambda _e: self.fire(item_name, "CLICK"),
+                id=item_id)
+            self.controls[item_name] = Control(item_name, "wMenuItem", None,
+                                               "", "")
+            self.menu_items[item_name] = (parent, label, item_id)
+            return
+        if cmd == "ADDMENUITEM" and len(args) == 3:
+            parent = self._require_menu(str(args[0]), line)
+            label, item_name = str(args[1]), str(args[2])
             item_id = wx.NewIdRef()
             parent["wx_menu"].Append(item_id, label)
             parent["wx_menu"].Bind(
@@ -2265,8 +2299,32 @@ class GuiManager:
         if cmd == "SETMENUCHECKED" and len(args) == 2:
             self._menu_setchecked(args, line)
             return
+        if cmd == "REMOVEMENUITEM" and len(args) == 1:
+            self._menu_remove_item(str(args[0]))
+            return
+        if cmd == "INSERTMENUITEM" and len(args) == 4:
+            parent = self._require_menu(str(args[0]), line)
+            index = int(args[1])
+            label, item_name = str(args[2]), str(args[3])
+            item_id = wx.NewIdRef()
+            parent["wx_menu"].Insert(index, item_id, label)
+            parent["wx_menu"].Bind(
+                wx.EVT_MENU,
+                lambda _e, _name=item_name: self.fire(_name, "CLICK"),
+                id=item_id)
+            self.controls[item_name] = Control(item_name, "wMenuItem", None,
+                                               "", "")
+            self.menu_items[item_name] = (parent, label, item_id)
+            return
         raise RuntimeAbasicError("GuiException",
                                  f"unknown menu command {cmd}", line)
+
+    def _menu_remove_item(self, item_name):
+        entry = self.menu_items.pop(item_name, None)
+        if entry is None:
+            return
+        _parent, _label, item_id = entry
+        _parent["wx_menu"].Delete(item_id)
 
     def _menu_entry_index(self, item_name, line):
         entry = self.menu_items.get(item_name)
@@ -2952,6 +3010,7 @@ class GuiManager:
         "SETCONTROLPROP": _cmd_setcontrolprop,
         "SETDOCK": _cmd_setdock,
         "SETANCHOR": _cmd_setanchor,
+        "SETCONTEXTMENU": _cmd_setcontextmenu,
         "HOTKEY": lambda self, args, line: self.hotkey(args[0], args[1], line),
     }
 
@@ -3021,6 +3080,20 @@ class GuiManager:
 
 
 _BITMAP_CACHE: dict = {}
+
+
+class _FileDropTarget:
+    """Accept files dropped on a window and fire the DROPFILES event."""
+
+    def __init__(self, manager, window_name):
+        import wx
+        self.manager = manager
+        self.window_name = window_name
+        wx.FileDropTarget.__init__(self)
+
+    def OnDropFiles(self, x, y, paths):
+        self.manager.fire(self.window_name, "DROPFILES", value=list(paths))
+        return True
 
 
 def load_bitmap(path, line=None):
