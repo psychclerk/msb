@@ -141,13 +141,26 @@ def build(manager, name, container, x, y, w, h):
     editor.SetCaretPeriod(530)
     editor.SetCaretWidth(max(manager.S(2), 1))
     editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_LINE)
-    # on Windows the caret only shows while the control holds key focus,
-    # and a SetFocus issued before the window is shown gets lost, so
-    # re-focus once the event loop is running
-    def _initial_focus():
+    editor.SetCaretLineVisible(True)
+    editor.SetCaretLineBackground(wx.Colour(0xFF, 0xFF, 0xE0))
+    # on Windows the caret only shows while the control holds key focus;
+    # a SetFocus issued before the window is shown (or before the frame
+    # becomes active) gets lost, so re-focus after the loop is running
+    # and re-assert the caret on every focus gain
+    def _apply_caret():
+        editor.SetCaretPeriod(530)
+        editor.SetCaretWidth(max(manager.S(2), 1))
         editor.SetFocus()
         editor.EnsureCaretVisible()
+
+    def _initial_focus():
+        wx.CallAfter(_apply_caret)
     wx.CallAfter(_initial_focus)
+
+    def _on_focus(_event):
+        _apply_caret()
+        _event.Skip()
+    editor.Bind(wx.EVT_SET_FOCUS, _on_focus)
     control = _ControlShim(name, editor)
     control.extra = {"theme": "LIGHT", "language": "NONE",
                      "linenumbers": True, "modified": False,
