@@ -72,3 +72,20 @@ def test_subwindow_can_reopen_after_close(tmp_path, monkeypatch):
     manager.process_events(0.1)
     assert "subWin" in manager.windows
     assert "txtSub" in manager.controls
+
+
+def test_modal_subwindow_x_close_releases_the_main_window(tmp_path,
+                                                          monkeypatch):
+    interp = build_demogui(tmp_path, monkeypatch)
+    manager = interp.gui
+    main_frame = manager.windows["mainWindow"].widget
+    assert main_frame.IsEnabled()
+    interp.call_sub("openSubWindow", [], interp.global_scope)
+    manager.process_events(0.1)
+    assert not main_frame.IsEnabled()
+    sub_frame = manager.windows["subWin"].widget
+    sub_frame.Close()
+    manager.process_events(0.1)
+    assert "subWin" not in manager.windows
+    assert main_frame.IsEnabled()
+    assert not manager._modal_blocked

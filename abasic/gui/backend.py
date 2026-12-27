@@ -431,6 +431,12 @@ class GuiManager:
             if info and info.get("CANCEL"):
                 event.Veto()
                 return
+            if self._modal_blocked.get(name):
+                # a modal window is transient: X-close destroys it for
+                # real and releases the windows it disabled
+                self._destroy_window(window)
+                event.Skip()
+                return
             if self.interp.event_decls.get((name, "CLOSE")) is None \
                     and not self._is_main_window(window):
                 # no CLOSE handler and not the main window: closing the
@@ -490,13 +496,16 @@ class GuiManager:
         return bool(self.windows) and \
             next(iter(self.windows)) == window.name
 
+    def _release_modal(self, name):
+        for other_name in self._modal_blocked.pop(name, []):
+            if other_name in self.windows:
+                self.windows[other_name].widget.Enable(True)
+
     def _destroy_window(self, window):
         window.widget.Destroy()
         window.visible = False
         self.windows.pop(window.name, None)
-        for other_name in self._modal_blocked.pop(window.name, []):
-            if other_name in self.windows:
-                self.windows[other_name].widget.Enable(True)
+        self._release_modal(window.name)
         for name in [n for n, c in self.controls.items()
                      if c.window_name == window.name]:
             self.controls.pop(name, None)
@@ -596,9 +605,7 @@ class GuiManager:
                     for other_name in self._modal_blocked[name]:
                         self.windows[other_name].widget.Disable()
             else:
-                for other_name in self._modal_blocked.pop(name, []):
-                    if other_name in self.windows:
-                        self.windows[other_name].widget.Enable(True)
+                self._release_modal(name)
         elif cmd == "SETWINDROP" and len(args) == 2:
             window = self.require_window(name, line)
             if args[1]:
