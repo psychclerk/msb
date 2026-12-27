@@ -27,70 +27,70 @@ ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
 SETMENU "mainWindow", "mainMenu"
 
 ' ---------------------------------------------------------------- controls
-WCONTROL wStatic 20 14 320 24 0 "lblTitle"
+WCONTROL wStatic 20 16 860 24 0 "lblTitle"
 SETTEXT "lblTitle", "Type, click, drag, right-click - everything logs below."
 
 WCONTROL wEditbox 20 48 220 26 0 "txtName"
 SETTEXT "txtName", "world"
-WCONTROL wButton 250 46 110 28 0 "btnGreet"
+WCONTROL wButton 260 46 110 28 0 "btnGreet"
 SETTEXT "btnGreet", "Greet"
 
-WCONTROL wCheckbox 20 86 170 24 0 "chkBold"
+WCONTROL wCheckbox 20 86 150 24 0 "chkBold"
 SETTEXT "chkBold", "Bold title"
-WCONTROL wRadiobutton 220 86 90 24 0 "rbRed"
+WCONTROL wRadiobutton 190 86 80 24 0 "rbRed"
 SETTEXT "rbRed", "Red"
-WCONTROL wRadiobutton 320 86 90 24 0 "rbGreen"
+WCONTROL wRadiobutton 280 86 90 24 0 "rbGreen"
 SETTEXT "rbGreen", "Green"
 
 WCONTROL wSlider 20 130 220 34 0 "slVolume"
 SETCONTROLPROP "slVolume", "MAX", 100
-WCONTROL wProgressbar 250 134 220 22 0 "pbWork"
+WCONTROL wProgressbar 260 134 200 22 0 "pbWork"
 
-WCONTROL wStatic 20 176 300 22 0 "lblPick"
+WCONTROL wStatic 20 176 200 22 0 "lblPick"
 SETTEXT "lblPick", "Pick an item:"
-WCONTROL wListbox 20 202 200 120 0 "lbItems"
+WCONTROL wListbox 20 202 200 150 0 "lbItems"
 LISTBOX.ADD "lbItems", "Red"
 LISTBOX.ADD "lbItems", "Green"
 LISTBOX.ADD "lbItems", "Blue"
 
-WCONTROL wStatic 250 176 300 22 0 "lblLv"
+WCONTROL wStatic 240 176 200 22 0 "lblLv"
 SETTEXT "lblLv", "Users:"
-WCONTROL wListview 250 202 320 120 0 "lvUsers"
-LISTVIEW.ADDCOLUMN "lvUsers", "Name", 140
-LISTVIEW.ADDCOLUMN "lvUsers", "Age", 70
+WCONTROL wListview 240 202 200 150 0 "lvUsers"
+LISTVIEW.ADDCOLUMN "lvUsers", "Name", 110
+LISTVIEW.ADDCOLUMN "lvUsers", "Age", 60
 LISTVIEW.ADDROW "lvUsers", ["Amit", 25]
 LISTVIEW.ADDROW "lvUsers", ["Neha", 30]
 LISTVIEW.ADDROW "lvUsers", ["Sam", 41]
 
-WCONTROL wStatic 20 330 300 22 0 "lblCanvas"
+WCONTROL wEditarea 480 48 400 150 0 "txtLog"
+SETTEXT "txtLog", "=== log ==="
+WCONTROL wButton 480 210 190 28 0 "btnClipboard"
+SETTEXT "btnClipboard", "Copy to clipboard"
+WCONTROL wButton 690 210 190 28 0 "btnPaste"
+SETTEXT "btnPaste", "Paste below"
+WCONTROL wEditbox 480 248 400 26 0 "txtPasteTarget"
+
+WCONTROL wButton 480 286 190 28 0 "btnDialog"
+SETTEXT "btnDialog", "Open a file..."
+WCONTROL wButton 690 286 190 28 0 "btnModal"
+SETTEXT "btnModal", "Modal sub-window"
+WCONTROL wButton 480 324 190 28 0 "btnDisable"
+SETTEXT "btnDisable", "Disable greet"
+WCONTROL wButton 690 324 190 28 0 "btnHide"
+SETTEXT "btnHide", "Hide tree"
+
+WCONTROL wStatic 20 364 220 22 0 "lblCanvas"
 SETTEXT "lblCanvas", "Canvas (right-click for the menu):"
-WCONTROL wCanvas 20 356 280 150 0 "cvDemo"
+WCONTROL wCanvas 20 390 420 150 0 "cvDemo"
 RECT "cvDemo", 10, 10, 120, 80
 CIRCLE "cvDemo", 200, 60, 40
 
-WCONTROL wStatic 250 330 300 22 0 "lblTree"
+WCONTROL wStatic 480 364 220 22 0 "lblTree"
 SETTEXT "lblTree", "Project tree:"
-WCONTROL wTreeview 250 356 320 150 0 "tvFiles"
+WCONTROL wTreeview 480 390 400 150 0 "tvFiles"
 TREE.ADD "tvFiles", "NULL", "nodeRoot", "project"
 TREE.ADD "tvFiles", "nodeRoot", "nodeSrc", "src"
 TREE.ADD "tvFiles", "nodeRoot", "nodeDoc", "docs"
-
-WCONTROL wEditarea 540 48 330 120 0 "txtLog"
-SETTEXT "txtLog", "=== log ==="
-WCONTROL wButton 540 176 150 28 0 "btnClipboard"
-SETTEXT "btnClipboard", "Copy to clipboard"
-WCONTROL wButton 700 176 170 28 0 "btnPaste"
-SETTEXT "btnPaste", "Paste below"
-WCONTROL wEditbox 540 210 330 26 0 "txtPasteTarget"
-
-WCONTROL wButton 540 250 150 28 0 "btnDialog"
-SETTEXT "btnDialog", "Open a file..."
-WCONTROL wButton 700 250 170 28 0 "btnModal"
-SETTEXT "btnModal", "Modal sub-window"
-WCONTROL wButton 540 284 150 28 0 "btnDisable"
-SETTEXT "btnDisable", "Disable greet"
-WCONTROL wButton 700 284 170 28 0 "btnHide"
-SETTEXT "btnHide", "Hide tree"
 
 ' ---------------------------------------------------------------- status bar
 STATUS.SETTEXT "mainWindow", "Ready"
