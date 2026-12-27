@@ -140,6 +140,14 @@ def build(manager, name, container, x, y, w, h):
     # displays where the 1-pixel default is nearly invisible
     editor.SetCaretPeriod(530)
     editor.SetCaretWidth(max(manager.S(2), 1))
+    editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_LINE)
+    # on Windows the caret only shows while the control holds key focus,
+    # and a SetFocus issued before the window is shown gets lost, so
+    # re-focus once the event loop is running
+    def _initial_focus():
+        editor.SetFocus()
+        editor.EnsureCaretVisible()
+    wx.CallAfter(_initial_focus)
     control = _ControlShim(name, editor)
     control.extra = {"theme": "LIGHT", "language": "NONE",
                      "linenumbers": True, "modified": False,

@@ -40,15 +40,17 @@ TOOLBAR.ADDSEPARATOR "tbMain"
 TOOLBAR.ADDBUTTON "tbMain", "tbAbout", "About", ENV.APPDIR + "/icons/gui.png", "About"
 
 ' ---------------------------------------------------------------- tabbed pages
-WCONTROL wTabcontrol 16 44 868 392 0 "tabs"
+WCONTROL wTabcontrol 16 44 868 556 0 "tabs"
 TAB.ADD "tabs", "Controls"
 TAB.ADD "tabs", "Canvas/Tree"
 TAB.ADD "tabs", "Dialogs/Windows"
+TAB.ADD "tabs", "Log"
 
-DEFSTR pg1, pg2, pg3
+DEFSTR pg1, pg2, pg3, pg4
 pg1 = TAB.GETNAME("tabs", 0)
 pg2 = TAB.GETNAME("tabs", 1)
 pg3 = TAB.GETNAME("tabs", 2)
+pg4 = TAB.GETNAME("tabs", 3)
 
 ' -- page 1: plain controls
 WCONTROL wEditbox 16 16 200 26 pg1 "txtName"
@@ -138,10 +140,10 @@ WCONTROL wButton 222 148 190 28 pg3 "btnPaste"
 SETTEXT "btnPaste", "Paste below"
 WCONTROL wEditbox 16 192 400 26 pg3 "txtPasteTarget"
 WCONTROL wStatic 16 236 700 60 pg3 "lblInfo"
-SETTEXT "lblInfo", "Drop files onto the window, press F1, right-click the canvas,\nresize the window - everything is logged at the bottom."
+SETTEXT "lblInfo", "Drop files onto the window, press F1, right-click the canvas,\nresize the window - everything is logged on the Log tab."
 
 ' ---------------------------------------------------------------- log + status
-WCONTROL wEditarea 16 444 868 140 0 "txtLog"
+WCONTROL wEditarea 16 16 836 512 pg4 "txtLog"
 SETTEXT "txtLog", "=== log ==="
 STATUS.SETTEXT "mainWindow", "Ready"
 STATUS.ADDPANEL "mainWindow", 220
