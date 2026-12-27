@@ -21,11 +21,13 @@ THEMES = {
     "LIGHT": {"bg": "#FFFFFF", "fg": "#202020", "gutter_bg": "#F0F0F0",
               "gutter_fg": "#808080", "keyword": "#0000C0",
               "string": "#008000", "comment": "#808080", "number": "#B00080",
-              "builtin": "#7030A0", "match": "#FFEE88"},
+              "builtin": "#7030A0", "match": "#FFEE88",
+              "caretline": "#F2F4F7"},
     "DARK": {"bg": "#1E1E1E", "fg": "#D4D4D4", "gutter_bg": "#252526",
              "gutter_fg": "#858585", "keyword": "#569CD6",
              "string": "#6A9955", "comment": "#6A9955", "number": "#B5CEA8",
-             "builtin": "#C586C0", "match": "#5A5A30"},
+             "builtin": "#C586C0", "match": "#5A5A30",
+             "caretline": "#2A2D2E"},
 }
 
 ABASIC_KEYWORDS = {"DEFINT", "DEFNUM", "DEFSTR", "DEFBOOL", "DEFLIST",
@@ -222,7 +224,8 @@ def build(manager, name, container, x, y, w, h):
     editor.SetCaretPeriod(0)
     editor.SetCaretStyle(wx.stc.STC_CARETSTYLE_INVISIBLE)
     editor.SetCaretLineVisible(True)
-    editor.SetCaretLineBackground(wx.Colour(0xFF, 0xFF, 0xE0))
+    editor.SetCaretLineBackground(
+        wx.Colour(THEMES["LIGHT"]["caretline"]))
     # on Windows the caret only shows while the control holds key focus;
     # a SetFocus issued before the window is shown (or before the frame
     # becomes active) gets lost, so re-focus after the loop is running
@@ -312,6 +315,7 @@ def _configure_theme(manager, control, theme):
     editor.StyleSetForeground(wx.stc.STC_STYLE_LINENUMBER,
                               theme["gutter_fg"])
     editor.SetCaretForeground(theme["fg"])
+    editor.SetCaretLineBackground(wx.Colour(theme["caretline"]))
     overlay = control.extra.get("caretOverlay")
     if overlay is not None:
         overlay.SetBackgroundColour(theme["fg"])

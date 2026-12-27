@@ -177,9 +177,11 @@ WCONTROL wFilePicker 130 144 320 28 pg4 "fpFile"
 ' -- page 5: browser and markdown viewer
 WCONTROL wEditbox 16 16 700 26 pg5 "txtUrl"
 SETCONTROLPROP "txtUrl", "PLACEHOLDER", "https://example.com"
+SETTEXT "txtUrl", "https://example.com"
 WCONTROL wButton 724 14 80 28 pg5 "btnGo"
 SETTEXT "btnGo", "Go"
 WCONTROL wBrowser 16 52 836 210 pg5 "brView"
+SETCONTROLPROP "brView", "URL", "https://example.com"
 WCONTROL wMarkdown 16 276 836 226 pg5 "mdView"
 SETTEXT "mdView", "# Markdown viewer\n\nThis is **bold**, this is *italic*, this is `code`.\n\n- first bullet\n- second bullet\n\n1. numbered one\n2. numbered two\n\nA [link](https://www.example.com)."
 

@@ -20,6 +20,7 @@ clear `error[E3000]` report asking for `pip install wxPython`.
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 from ..errors import RuntimeAbasicError
@@ -1324,10 +1325,18 @@ class GuiManager:
         return control
 
     def _browser_navigate(self, control, url, line=None):
-        control.extra["url"] = str(url)
+        url = str(url).strip()
+        if url and not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url) \
+                and not url.startswith("data:"):
+            url = "https://" + url
+        control.extra["url"] = url
         engine = control.extra["engine"]
         if engine == "webview":
-            control.widget.LoadURL(str(url))
+            import wx
+            widget = control.widget
+            # on some platforms loading immediately after creation fails
+            # silently; defer until the widget is fully realized
+            wx.CallAfter(widget.LoadURL, url)
             return
         import re as _re
         import urllib.request as _request
