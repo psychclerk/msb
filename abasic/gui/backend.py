@@ -2729,19 +2729,18 @@ class GuiManager:
 
     def _apply_theme_to(self, control):
         palette = self._theme_palette()
-        if not palette[0] or control.ctype in ("wTimer", "wMenuItem"):
+        if not palette[0] or control.ctype in ("wTimer", "wMenuItem",
+                                               "wProgressbar"):
+            # the gauge is left native: on Windows its fill follows the
+            # foreground colour, and custom colours switch off the themed
+            # renderer leaving the bar empty
             return
         widget = control.widget
         if widget is None:
             return
         try:
             widget.SetBackgroundColour(_colour(palette[0]))
-            if control.ctype == "wProgressbar":
-                # the gauge fill follows the foreground colour; keep it green
-                widget.SetForegroundColour(
-                    _colour("#2ECC40"))
-            else:
-                widget.SetForegroundColour(_colour(palette[1]))
+            widget.SetForegroundColour(_colour(palette[1]))
             widget.Refresh()
         except Exception:
             pass

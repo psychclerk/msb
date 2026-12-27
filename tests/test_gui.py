@@ -725,12 +725,16 @@ WIN "mainWindow" 400 300 "Demo"
         pass
 
 
-def test_progressbar_fill_stays_green_under_themes(tmp_path, monkeypatch):
+def test_progressbar_keeps_native_colours_under_themes(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
 WCONTROL wProgressbar 10 10 200 24 0 "pbWork"
-THEME.SET "DARK"
 """, tmp_path, monkeypatch)
     import wx
-    fill = interp.gui.controls["pbWork"].widget.GetForegroundColour()
-    assert fill == wx.Colour(0x2E, 0xCC, 0x40)
+    gauge = interp.gui.controls["pbWork"].widget
+    gauge.SetValue(70)
+    before = gauge.GetForegroundColour()
+    interp.gui.set_theme("DARK", 1)
+    interp.gui.set_theme("LIGHT", 1)
+    assert gauge.GetForegroundColour() == before
+    assert gauge.GetValue() == 70
