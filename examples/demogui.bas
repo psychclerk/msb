@@ -74,12 +74,15 @@ WCONTROL wProgressbar 252 124 180 22 pg1 "pbWork"
 WCONTROL wStatic 450 124 140 22 pg1 "lblVol"
 SETTEXT "lblVol", "volume: 0"
 
-WCONTROL wStatic 16 166 120 22 pg1 "lblDate"
-SETTEXT "lblDate", "A date picker:"
-WCONTROL wDatepicker 140 164 160 26 pg1 "dpWhen"
-WCONTROL wStatic 320 166 120 22 pg1 "lblCombo"
-SETTEXT "lblCombo", "A combo box:"
-WCONTROL wCombobox 440 164 180 26 pg1 "cbColor"
+WCONTROL wStatic 16 166 110 22 pg1 "lblDate"
+SETTEXT "lblDate", "Date picker:"
+WCONTROL wDatepicker 130 164 120 26 pg1 "dpWhen"
+WCONTROL wStatic 265 166 90 22 pg1 "lblTime"
+SETTEXT "lblTime", "Time picker:"
+WCONTROL wTimepicker 359 164 120 26 pg1 "tpWhen"
+WCONTROL wStatic 495 166 110 22 pg1 "lblCombo"
+SETTEXT "lblCombo", "Combo box:"
+WCONTROL wCombobox 609 164 150 26 pg1 "cbColor"
 COMBO.ADD "cbColor", "Red"
 COMBO.ADD "cbColor", "Green"
 COMBO.ADD "cbColor", "Blue"
@@ -192,6 +195,14 @@ ENDSUB
 
 SUBID "cbColor" ON SELECT
     logLine("combo picked: " + EVENT.VALUE)
+ENDSUB
+
+SUBID "dpWhen" ON CHANGE
+    logLine("date: " + EVENT.VALUE)
+ENDSUB
+
+SUBID "tpWhen" ON CHANGE
+    logLine("time: " + EVENT.VALUE)
 ENDSUB
 
 SUBID "ctxRedraw" ON CLICK

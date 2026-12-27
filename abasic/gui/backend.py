@@ -63,7 +63,8 @@ def set_gui_manager(manager) -> None:
 CONTROL_TYPES = {
     "wButton", "wStatic", "wEditbox", "wEditarea", "wCheckbox",
     "wRadiobutton", "wCombobox", "wListbox", "wProgressbar", "wSlider",
-    "wDatepicker", "wImage", "wListview", "wTreeview", "wTabcontrol",
+    "wDatepicker", "wTimepicker", "wImage", "wListview", "wTreeview",
+    "wTabcontrol",
     "wPanel", "wStaticbox", "wSplitter", "wToolbar", "wStatusbar",
     "wCodeEditor", "wCanvas", "wBrowser", "wTimer",
 }
@@ -899,6 +900,15 @@ class GuiManager:
         self._place(control, x, y, w, h)
         return control
 
+    def _build_timepicker(self, name, container, x, y, w, h, line):
+        import wx
+        widget = wx.TextCtrl(container)
+        widget.Bind(wx.EVT_TEXT, lambda e: self.fire(
+            name, "CHANGE", value=e.GetString()))
+        control = Control(name, "wTimepicker", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
     def _build_image(self, name, container, x, y, w, h, line):
         import wx
         widget = wx.StaticBitmap(container)
@@ -1291,7 +1301,7 @@ class GuiManager:
                                        line)
         value = args[1] if len(args) > 1 else ""
         text = "" if value is None else str(value)
-        if control.ctype in ("wEditbox", "wDatepicker"):
+        if control.ctype in ("wEditbox", "wDatepicker", "wTimepicker"):
             control.widget.SetValue(text)
         elif control.ctype == "wEditarea":
             control.widget.ChangeValue(text)
@@ -1318,7 +1328,8 @@ class GuiManager:
     def _fn_gettext(self, args, line):
         control = self.require_control(self._arg_name(args, line, "GETTEXT"),
                                        line)
-        if control.ctype in ("wEditbox", "wDatepicker", "wEditarea"):
+        if control.ctype in ("wEditbox", "wDatepicker", "wTimepicker",
+                                "wEditarea"):
             return control.widget.GetValue()
         if control.ctype == "wCodeEditor":
             return control.widget.GetText()
@@ -1339,7 +1350,8 @@ class GuiManager:
     def _cmd_cleartext(self, args, line):
         control = self.require_control(self._arg_name(args, line,
                                                       "CLEARTEXT"), line)
-        if control.ctype in ("wEditbox", "wDatepicker", "wEditarea"):
+        if control.ctype in ("wEditbox", "wDatepicker", "wTimepicker",
+                                "wEditarea"):
             control.widget.ChangeValue("")
         elif control.ctype == "wCodeEditor":
             from . import codeeditor
@@ -1359,7 +1371,8 @@ class GuiManager:
                                                       "APPENDTEXT"), line)
         value = args[1] if len(args) > 1 else ""
         text = "" if value is None else str(value)
-        if control.ctype in ("wEditarea", "wEditbox"):
+        if control.ctype in ("wEditarea", "wEditbox", "wDatepicker",
+                             "wTimepicker"):
             control.widget.AppendText(text)
         elif control.ctype == "wCodeEditor":
             from . import codeeditor
@@ -1522,7 +1535,7 @@ class GuiManager:
                 widget.SetValue(min(int(float(value)), widget.GetRange()))
             elif control.ctype == "wSlider":
                 widget.SetValue(int(float(value)))
-            elif control.ctype == "wDatepicker":
+            elif control.ctype in ("wDatepicker", "wTimepicker"):
                 widget.ChangeValue(str(value))
             else:
                 raise RuntimeAbasicError(
@@ -1604,7 +1617,8 @@ class GuiManager:
                 "GuiException", f"{control.ctype} has no CHECKED property",
                 line)
         if prop == "VALUE":
-            if control.ctype in ("wProgressbar", "wSlider", "wDatepicker"):
+            if control.ctype in ("wProgressbar", "wSlider", "wDatepicker",
+                                 "wTimepicker"):
                 return widget.GetValue()
             raise RuntimeAbasicError(
                 "GuiException", f"{control.ctype} has no VALUE property", line)

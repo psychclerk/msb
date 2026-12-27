@@ -558,3 +558,26 @@ SETMENU "mainWindow", "mainMenu"
 """, tmp_path, monkeypatch)
     item = interp.gui.controls["mQuit"]
     assert item.window_name == "mainWindow"
+
+
+def test_timepicker_text_value_and_change(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wTimepicker 10 10 120 28 0 "tpWhen"
+DEFSTR picked
+SUBID "tpWhen" ON CHANGE
+    picked = EVENT.VALUE
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    tp = manager.controls["tpWhen"].widget
+    manager.control_command("SETTEXT", ["tpWhen", "12:45"], 1)
+    manager.process_events(0.05)
+    assert GETTEXT_ok(manager, "tpWhen") == "12:45"
+    assert interp.global_scope.vars["picked"] == "12:45"
+    assert GETTEXT_ok(manager, "tpWhen") == manager.control_function(
+        "GETCONTROLPROP", ["tpWhen", "VALUE"], 1)
+
+
+def GETTEXT_ok(manager, name):
+    return manager.control_function("GETTEXT", [name], 1)
