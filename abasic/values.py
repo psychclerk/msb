@@ -296,6 +296,42 @@ class AbasicObject:
             line)
 
 
+class AbasicInstance(AbasicObject):
+    """An instance of an ABasic CLASS.
+
+    Fields live in ``fields``; method dispatch and ``ME`` binding are
+    delegated to the interpreter, which owns the class declarations.
+    """
+
+    def __init__(self, cls_name: str, interp=None):
+        self.cls_name = cls_name
+        self.fields: dict = {}
+        self.interp = interp
+
+    def abasic_type(self) -> str:
+        return self.cls_name
+
+    def member(self, name: str, line: int | None = None):
+        if name in self.fields:
+            return self.fields[name]
+        if self.interp is not None and \
+                self.interp.class_has_method(self.cls_name, name):
+            raise RuntimeAbasicError(
+                "TypeException",
+                f"'{name}' is a method of {self.cls_name}; call it as "
+                f".{name}(...)", line)
+        return super().member(name, line)
+
+    def call(self, name: str, args: list, line: int | None = None):
+        if self.interp is None:  # pragma: no cover - defensive
+            raise RuntimeAbasicError("TypeException",
+                                     "instance has no interpreter", line)
+        return self.interp.call_instance_method(self, name, args, line)
+
+    def __repr__(self):  # pragma: no cover - debugging aid
+        return f"<{self.cls_name} instance>"
+
+
 class PyObjectValue(AbasicObject):
     """Python module or object bound by IMPORT.
 

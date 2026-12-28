@@ -15,6 +15,7 @@ from .errors import LexerError
 KEYWORDS = {
     "DEFINT", "DEFNUM", "DEFSTR", "DEFBOOL", "DEFLIST", "DEFDICT",
     "DEFBYTES", "DEFFILE", "DEFDB", "DEFDATE", "DEFTIME", "DEFDATETIME",
+    "DEFOBJ",
     "CONST", "IMPORT",
     "IF", "THEN", "ELSEIF", "ELSE", "ENDIF",
     "FOR", "TO", "STEP", "NEXT",
@@ -30,6 +31,7 @@ KEYWORDS = {
     "TRUE", "FALSE", "NULL",
     "AS", "END", "WAIT",
     "MESSAGEBOX",
+    "CLASS", "ENDCLASS", "EXTENDS", "MODULE", "ENDMODULE", "ME", "NEW",
 }
 
 # Words that name control types after WCONTROL (kept as plain identifiers,
@@ -41,6 +43,7 @@ CONTROL_TYPES = {
     "wTreeview", "wTabcontrol", "wMarkdown", "wSpinner", "wToggle", "wHyperlink", "wColorPicker", "wFilePicker",
     "wPanel", "wStaticbox", "wSplitter", "wToolbar", "wStatusbar",
     "wCodeEditor", "wCanvas", "wBrowser", "wTimer",
+    "wHbox", "wVbox", "wRichedit", "wPassword", "wMasked", "wCalendar",
 }
 
 
@@ -83,6 +86,12 @@ def tokenize(source: str) -> list[Token]:
         ch = source[i]
 
         if ch == "\n":
+            if tokens and tokens[-1].type == "ELLIPSIS":
+                tokens.pop()          # line continuation: join the lines
+                advance()
+                line += 1
+                col = 1
+                continue
             if tokens and tokens[-1].type not in ("NEWLINE",):
                 add("NEWLINE", "\n", line, col)
             advance()
@@ -100,15 +109,62 @@ def tokenize(source: str) -> list[Token]:
             continue
 
         if ch == '"':
+            if source.startswith('"""', i):
+                start_line, start_col = line, col
+                advance(3)
+                end = source.find('"""', i)
+                if end < 0:
+                    raise LexerError("unterminated triple-quoted string",
+                                     start_line, start_col)
+                text = source[i:end]
+                consumed = (end + 3) - i
+                advance(consumed)
+                for c in text:
+                    if c == "\n":
+                        line += 1
+                        col = 1
+                add("STRING", text, start_line, start_col)
+                continue
             start_line, start_col = line, col
             advance()
             out = []
+            parts = []          # interpolated-string parts
+            saw_interp = False
             closed = False
             while i < n:
                 c = source[i]
                 if c == "\\" and i + 1 < n and source[i + 1] in _ESCAPES:
                     out.append(_ESCAPES[source[i + 1]])
                     advance(2)
+                    continue
+                if c == "\\" and i + 1 < n and source[i + 1] == "$":
+                    out.append("$")
+                    advance(2)
+                    continue
+                if c == "$" and i + 1 < n and source[i + 1] == "{":
+                    saw_interp = True
+                    advance(2)
+                    expr = []
+                    depth = 1
+                    while i < n:
+                        c = source[i]
+                        if c == "{":
+                            depth += 1
+                        elif c == "}":
+                            depth -= 1
+                            if depth == 0:
+                                advance()
+                                break
+                        if c == "\n":
+                            break
+                        expr.append(c)
+                        advance()
+                    if depth != 0 or (expr and expr[-1] == "\n"):
+                        raise LexerError(
+                            "unterminated ${...} interpolation", line, col)
+                    parts.append(("text", "".join(out)))
+                    out = []
+                    parts.append(("expr", "".join(expr).strip()))
                     continue
                 if c == '"':
                     advance()
@@ -121,7 +177,11 @@ def tokenize(source: str) -> list[Token]:
             if not closed:
                 raise LexerError("unterminated string literal", start_line,
                                  start_col)
-            add("STRING", "".join(out), start_line, start_col)
+            if saw_interp:
+                parts.append(("text", "".join(out)))
+                add("ISTRING", parts, start_line, start_col)
+            else:
+                add("STRING", "".join(out), start_line, start_col)
             continue
 
         if ch.isdigit():
@@ -162,6 +222,11 @@ def tokenize(source: str) -> list[Token]:
                 add("KEYWORD", upper, start_line, start_col)
             else:
                 add("IDENT", text, start_line, start_col)
+            continue
+
+        if ch == "." and source.startswith("...", i):
+            add("ELLIPSIS", "...", line, col)
+            advance(3)
             continue
 
         matched = False

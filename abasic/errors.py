@@ -83,6 +83,7 @@ EXCEPTION_TYPES = {
     "HttpException": "an HTTP request failed",
     "ArgumentException": "a call received invalid arguments",
     "GuiException": "a GUI operation failed",
+    "JobException": "a background job failed",
 }
 
 

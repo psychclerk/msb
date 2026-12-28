@@ -22,8 +22,9 @@ from .gui.backend import _NOT_HANDLED
 from .lexer import tokenize
 from .parser import Parser
 from .stdlib import ArgsModule, create_modules
-from .values import (AbasicDatabase, AbasicDict, AbasicFile, AbasicList, AbasicObject,
-                     abasic_repr, default_value, type_check, typeof)
+from .values import (AbasicDatabase, AbasicDict, AbasicFile, AbasicInstance,
+                     AbasicList, AbasicObject, abasic_repr, default_value,
+                     type_check, typeof)
 
 GUI_MENU_COMMANDS = {
     "CREATEMENU", "ADDMENU", "ADDMENUITEM", "ADDMENUCHECK",
@@ -49,14 +50,14 @@ GUI_CONTROL_COMMANDS = {
 GUI_MODULE_PREFIXES = {
     "CODE", "LISTVIEW", "TREE", "TAB", "STATUS", "TOOLBAR", "TIMER",
     "THEME", "LAYOUT", "MOUSE", "LISTBOX", "COMBO", "CANVAS", "MENU",
-    "BROWSER",
+    "BROWSER", "FOCUS", "TOAST", "TRAY", "PROGRESS", "RICH", "WIZARD",
 }
 
 GUI_FUNCTIONS = {
     "GETTEXT", "GETCONTROLVISIBLE", "GETCONTROLENABLED",
     "GETCONTROLWIDTH", "GETCONTROLHEIGHT", "GETCONTROLPROP",
     "GETWINWIDTH", "GETWINHEIGHT", "GETWINCAPTION", "GETWINVISIBLE",
-    "CONFIRM", "INPUTBOX", "KEYDOWN", "ASK",
+    "CONFIRM", "INPUTBOX", "KEYDOWN", "ASK", "TASKDIALOG",
 }
 
 GUI_DIALOG_MODULES = {"FILEDIALOG", "COLORDIALOG", "FONTDIALOG"}
@@ -124,6 +125,33 @@ class EventObject(AbasicObject):
         return event.get(name.upper())
 
 
+class ErrObject(AbasicObject):
+    """ERR: introspection of the exception a CATCH block is handling."""
+
+    def __init__(self, interp):
+        self.interp = interp
+
+    def abasic_type(self):
+        return "ERR"
+
+    def member(self, name, line=None):
+        error = self.interp.last_error
+        if name == "TYPE":
+            return error.kind if error is not None else None
+        if name == "MESSAGE":
+            return error.message if error is not None else None
+        if name == "LINE":
+            return (error.line if error is not None
+                    and error.line is not None else 0)
+        if name == "COL":
+            return (error.col if error is not None
+                    and error.col is not None else 0)
+        if name in ("STACK", "TRACE"):
+            return AbasicList(list(error.stack or [])) \
+                if error is not None else AbasicList([])
+        return super().member(name, line)
+
+
 class MouseObject(AbasicObject):
     def __init__(self, manager):
         self.manager = manager
@@ -162,6 +190,12 @@ class Interpreter:
         self.kwargs_module = self.modules["KWARGS"]
         self.kwargs_module.program_args = (program_args or [])[1:] \
             if program_args else []
+        self.classes: dict[str, ast.ClassDecl] = {}
+        self.module_decls: dict[str, dict] = {}
+        self.last_error: RuntimeAbasicError | None = None
+        jobs_module = self.modules.get("JOBS")
+        if jobs_module is not None:
+            jobs_module.interp = self
         self.gui = None
         self.call_stack: list[str] = []
         self.current_event: dict | None = None
@@ -172,6 +206,9 @@ class Interpreter:
     # ------------------------------------------------------------------ setup
 
     def hoist(self, body):
+        if getattr(self, "_hoisted_body", None) is body:
+            return
+        self._hoisted_body = body
         for stmt in body:
             if isinstance(stmt, ast.FunctionDecl):
                 if stmt.name in self.functions or stmt.name in self.subs:
@@ -187,6 +224,21 @@ class Interpreter:
                 self.event_decls[(stmt.target, stmt.event)] = stmt
             elif isinstance(stmt, ast.AppEventDecl):
                 self.app_decls.setdefault(stmt.event, []).append(stmt)
+            elif isinstance(stmt, ast.ClassDecl):
+                if stmt.name in self.classes:
+                    raise CompileError(f"class '{stmt.name}' is defined "
+                                       "twice", stmt.line)
+                base = stmt.extends
+                if base is not None and base not in self.classes:
+                    raise CompileError(
+                        f"class '{stmt.name}' extends unknown class "
+                        f"'{base}'", stmt.line)
+                self.classes[stmt.name] = stmt
+            elif isinstance(stmt, ast.ModuleDecl):
+                if stmt.name in self.module_decls:
+                    raise CompileError(f"module '{stmt.name}' is defined "
+                                       "twice", stmt.line)
+                self._hoist_module(stmt)
 
     def run(self):
         self.hoist(self.program.body)
@@ -305,6 +357,18 @@ class Interpreter:
                         line)
                 self.current_event["CANCEL"] = bool(value)
                 return
+            owner_obj = self.eval(obj_node, scope)
+            if isinstance(owner_obj, AbasicInstance):
+                owner_obj.fields[target.name] = value
+                return
+            if isinstance(owner_obj, AbasicObject) and \
+                    not isinstance(owner_obj, (AbasicList, AbasicDict)):
+                raise CompileError("cannot assign to this expression", line)
+            if isinstance(obj_node, ast.NameExpr) and \
+                    obj_node.name.upper() in self.module_decls:
+                raise CompileError(
+                    f"constant '{obj_node.name}.{target.name}' cannot be "
+                    "reassigned", line)
             raise CompileError("cannot assign to this expression", line)
         raise CompileError("invalid assignment target", line)
 
@@ -422,6 +486,12 @@ class Interpreter:
     def exec_SubDecl(self, stmt, scope):
         pass  # hoisted
 
+    def exec_ClassDecl(self, stmt, scope):
+        pass  # hoisted
+
+    def exec_ModuleDecl(self, stmt, scope):
+        pass  # hoisted
+
     def exec_EventDecl(self, stmt, scope):
         pass  # registered by the GUI subsystem at fire time
 
@@ -435,6 +505,7 @@ class Interpreter:
             except ReturnSignal:
                 raise
             except RuntimeAbasicError as exc:
+                self.last_error = exc
                 for type_name, var, catch_body in stmt.catches:
                     if type_name == "Exception" or exc.kind == type_name:
                         catch_scope = Scope(scope)
@@ -588,6 +659,13 @@ class Interpreter:
             return
         if "." in name:
             module_name, _, cmd = name.partition(".")
+            if self.user_module(module_name) is not None:
+                members = self.user_module(module_name)
+                if self.module_member(members, cmd) is not None:
+                    self.call_module_function(module_name, cmd, [], line)
+                    return
+                raise CompileError(
+                    f"unknown function '{module_name}.{cmd}'", line)
             if module_name == "TIMER" and cmd not in ("SETINTERVAL", "START",
                                                       "STOP"):
                 self.modules["TIMER"].command(cmd, args, line)
@@ -713,6 +791,253 @@ class Interpreter:
             return None
         return None
 
+    def _hoist_module(self, stmt):
+        members = {"funcs": {}, "subs": {}, "consts": {}, "cache": {}}
+        for inner in stmt.body:
+            if isinstance(inner, ast.FunctionDecl):
+                if inner.name in members["funcs"] or \
+                        inner.name in members["subs"]:
+                    raise CompileError(
+                        f"'{stmt.name}.{inner.name}' is defined twice",
+                        inner.line)
+                members["funcs"][inner.name] = inner
+            elif isinstance(inner, ast.SubDecl):
+                if inner.name in members["funcs"] or \
+                        inner.name in members["subs"]:
+                    raise CompileError(
+                        f"'{stmt.name}.{inner.name}' is defined twice",
+                        inner.line)
+                members["subs"][inner.name] = inner
+            elif isinstance(inner, ast.ConstDecl):
+                if inner.name in members["consts"]:
+                    raise CompileError(
+                        f"'{stmt.name}.{inner.name}' is defined twice",
+                        inner.line)
+                members["consts"][inner.name] = inner.value
+            elif isinstance(inner, (ast.VarDecl,)):
+                raise CompileError(
+                    "MODULE body cannot declare variables; use CONST",
+                    inner.line)
+        self.module_decls[stmt.name] = members
+
+    def class_chain(self, cls_name: str) -> list[ast.ClassDecl]:
+        """Class declarations from base to derived."""
+        chain = []
+        current = cls_name
+        while current is not None:
+            decl = self.class_decl(current)
+            if decl is None:
+                raise CompileError(f"unknown class '{current}'")
+            chain.append(decl)
+            current = decl.extends
+        chain.reverse()
+        return chain
+
+    def class_decl(self, name: str):
+        decl = self.classes.get(name)
+        if decl is not None:
+            return decl
+        upper = name.upper()
+        for key, value in self.classes.items():
+            if key.upper() == upper:
+                return value
+        return None
+
+    def user_module(self, name: str):
+        members = self.module_decls.get(name)
+        if members is not None:
+            return members
+        upper = name.upper()
+        for key, value in self.module_decls.items():
+            if key.upper() == upper:
+                return value
+        return None
+
+    def class_has_method(self, cls_name: str, method: str) -> bool:
+        for decl in self.class_chain(cls_name):
+            for inner in decl.body:
+                if isinstance(inner, (ast.SubDecl, ast.FunctionDecl)) \
+                        and inner.name == method:
+                    return True
+        return False
+
+    def class_method(self, cls_name: str, method: str, line=None):
+        """Method declaration visible from cls_name (nearest in MRO)."""
+        for decl in reversed(self.class_chain(cls_name)):
+            for inner in decl.body:
+                if isinstance(inner, (ast.SubDecl, ast.FunctionDecl)) \
+                        and inner.name == method:
+                    return inner
+        raise RuntimeAbasicError(
+            "TypeException",
+            f"{cls_name} has no method '{method}'", line)
+
+    def _bind_params(self, decl, args, line, local: Scope, caller_scope):
+        params = decl.params
+        positional = [a for a in args if a.name is None]
+        keyword = {a.name: a for a in args if a.name is not None}
+        if len(positional) > len(params):
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                f"{decl.name} expects at most {len(params)} argument(s)",
+                line)
+        for index, param in enumerate(params):
+            if index < len(positional):
+                value = self.eval(positional[index].value, caller_scope)
+            elif param.name in keyword:
+                value = self.eval(keyword[param.name].value, caller_scope)
+            elif param.default is not None:
+                value = self.eval(param.default, Scope(self.global_scope))
+            else:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    f"{decl.name}: missing argument '{param.name}'", line)
+            if param.ptype is not None:
+                value = type_check(value, param.ptype, param.name, line)
+                if param.ptype == "NUMBER" and isinstance(value, int) \
+                        and not isinstance(value, bool):
+                    value = float(value)
+            local.vars[param.name] = value
+            local.types[param.name] = param.ptype or "OBJECT"
+
+    def _bind_values(self, decl, values, line, local: Scope):
+        params = decl.params
+        if len(values) > len(params):
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                f"{decl.name} expects at most {len(params)} argument(s)",
+                line)
+        for index, param in enumerate(params):
+            if index < len(values):
+                value = values[index]
+            elif param.default is not None:
+                value = self.eval(param.default, Scope(self.global_scope))
+            else:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    f"{decl.name}: missing argument '{param.name}'", line)
+            if param.ptype is not None:
+                value = type_check(value, param.ptype, param.name, line)
+                if param.ptype == "NUMBER" and isinstance(value, int) \
+                        and not isinstance(value, bool):
+                    value = float(value)
+            local.vars[param.name] = value
+            local.types[param.name] = param.ptype or "OBJECT"
+
+    def call_instance_method(self, instance, name, args, line):
+        decl = self.class_method(instance.cls_name, name, line)
+        local = Scope(self.global_scope)
+        local.vars["ME"] = instance
+        local.types["ME"] = "OBJECT"
+        self._bind_values(decl, args, line, local)
+        self.call_stack.append(f"{instance.cls_name}.{name}")
+        try:
+            self.exec_block(decl.body, local)
+        except ReturnSignal as signal:
+            return signal.value
+        except AbasicError as exc:
+            if exc.stack is None:
+                exc.stack = list(self.call_stack)
+            raise
+        finally:
+            if self.call_stack:
+                self.call_stack.pop()
+        return None
+
+    def call_module_function(self, module_name, member, args, line):
+        members = self.user_module(module_name)
+        decl = self.module_member(members, member)
+        if decl is None:
+            raise CompileError(
+                f"unknown function '{module_name}.{member}'", line)
+        kind = "function" if isinstance(decl, ast.FunctionDecl) else "sub"
+        local = Scope(self.global_scope)
+        self._bind_values(decl, [a for a in args], line, local)
+        for const_name, const_value in members["consts"].items():
+            if const_name not in local.vars:
+                if const_name not in members["cache"]:
+                    members["cache"][const_name] = self.eval(
+                        const_value, self.global_scope)
+                local.vars[const_name] = members["cache"][const_name]
+                local.types[const_name] = "OBJECT"
+        label = f"MODULE {module_name}.{member}"
+        self.call_stack.append(label)
+        try:
+            self.exec_block(decl.body, local)
+        except ReturnSignal as signal:
+            value = signal.value
+            if kind == "function" and decl.return_type is not None:
+                value = type_check(value, decl.return_type,
+                                   f"{module_name}.{member} result", line)
+            return value
+        except AbasicError as exc:
+            if exc.stack is None:
+                exc.stack = list(self.call_stack)
+            raise
+        finally:
+            if self.call_stack:
+                self.call_stack.pop()
+        return None
+
+    @staticmethod
+    def module_member(members, member):
+        for group in ("funcs", "subs"):
+            table = members[group]
+            if member in table:
+                return table[member]
+            upper = member.upper()
+            for key, decl in table.items():
+                if key.upper() == upper:
+                    return decl
+        return None
+
+    def module_const(self, module_name, name, line=None):
+        members = self.user_module(module_name)
+        key = None
+        for const_name in members["consts"]:
+            if const_name == name or const_name.upper() == name.upper():
+                key = const_name
+                break
+        if key is None:
+            raise CompileError(
+                f"unknown constant '{module_name}.{name}'", line)
+        if key not in members["cache"]:
+            members["cache"][key] = self.eval(
+                members["consts"][key], self.global_scope)
+        return members["cache"][key]
+
+    def call_super_method(self, cls_name, method, instance, args, line):
+        decl = self.class_method(cls_name, method, line)
+        local = Scope(self.global_scope)
+        local.vars["ME"] = instance
+        local.types["ME"] = "OBJECT"
+        self._bind_values(decl, args, line, local)
+        self.call_stack.append(f"{cls_name}.{method}")
+        try:
+            self.exec_block(decl.body, local)
+        except ReturnSignal as signal:
+            return signal.value
+        except AbasicError as exc:
+            if exc.stack is None:
+                exc.stack = list(self.call_stack)
+            raise
+        finally:
+            if self.call_stack:
+                self.call_stack.pop()
+        return None
+
+    def call_thread_target(self, target_name, line=None):
+        """Run a parameterless SUB or FUNCTION (used by JOBS workers)."""
+        decl = self.subs.get(target_name) or self.functions.get(target_name)
+        if decl is None:
+            raise CompileError(f"unknown SUB '{target_name}'", line)
+        local = Scope(self.global_scope)
+        try:
+            self.exec_block(decl.body, local)
+        except ReturnSignal as signal:
+            return signal.value
+        return None
+
     def call_function(self, name, args, line, scope):
         decl = self.functions.get(name)
         if decl is not None:
@@ -749,6 +1074,8 @@ class Interpreter:
             return gui.inputbox(values, line)
         if name == "KEYDOWN":
             return gui.keyboard_down(values[0] if values else "")
+        if name == "TASKDIALOG":
+            return gui.taskdialog(values, line)
         result = gui.control_function(name, values, line)
         if result is not _NOT_HANDLED:
             return result
@@ -858,6 +1185,8 @@ class Interpreter:
         upper = name.upper()
         if upper == "EVENT":
             return EventObject(self)
+        if upper == "ERR":
+            return ErrObject(self)
         if upper == "MOUSE":
             return MouseObject(self.ensure_gui(node.line))
         if upper == "PI" and "PI" not in self.globals:
@@ -1005,14 +1334,66 @@ class Interpreter:
     def eval_CallExpr(self, node, scope):
         return self.call_function(node.callee, node.args, node.line, scope)
 
+    def eval_NewExpr(self, node, scope):
+        decl = self.classes.get(node.class_name)
+        if decl is None:
+            raise CompileError(
+                f"unknown class '{node.class_name}'", node.line)
+        instance = AbasicInstance(node.class_name, interp=self)
+        for class_decl in self.class_chain(node.class_name):
+            for inner in class_decl.body:
+                if isinstance(inner, ast.VarDecl):
+                    for field in inner.names:
+                        instance.fields[field] = default_value(inner.vtype)
+                elif isinstance(inner, ast.ConstDecl):
+                    instance.fields[inner.name] = self.eval(
+                        inner.value, self.global_scope)
+        init = None
+        for class_decl in reversed(self.class_chain(node.class_name)):
+            for inner in class_decl.body:
+                if isinstance(inner, ast.SubDecl) and inner.name == "init":
+                    init = inner
+        if init is not None or node.args:
+            if init is None:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    f"{node.class_name} has no constructor but "
+                    f"{len(node.args)} argument(s) were given", node.line)
+            self.call_instance_method(
+                instance, "init",
+                [self.eval_arg(a, scope) for a in node.args], node.line)
+        return instance
+
+    def eval_InterpString(self, node, scope):
+        out = []
+        for kind, value in node.parts:
+            if kind == "text":
+                out.append(value)
+            else:
+                part = self.eval(value, scope)
+                if isinstance(part, bool):
+                    out.append("TRUE" if part else "FALSE")
+                elif part is None:
+                    out.append("NULL")
+                elif isinstance(part, str):
+                    out.append(part)
+                else:
+                    out.append(abasic_repr(part))
+        return "".join(out)
+
     def eval_MemberExpr(self, node, scope):
         if isinstance(node.obj, ast.NameExpr):
             upper = node.obj.name.upper()
             if upper == "EVENT":
                 return EventObject(self).member(node.name, node.line)
+            if upper == "ERR" and node.obj.name.upper() == "ERR":
+                return ErrObject(self).member(node.name, node.line)
             if upper == "MOUSE":
                 return MouseObject(self.ensure_gui(node.line)).member(
                     node.name, node.line)
+            if self.user_module(node.obj.name) is not None and \
+                    scope.declared(node.obj.name) is None:
+                return self.module_const(node.obj.name, node.name, node.line)
             module = self.modules.get(upper)
             if module is not None and scope.declared(node.obj.name) is None:
                 return module.member(node.name, node.line)
@@ -1045,6 +1426,28 @@ class Interpreter:
             declared = scope.declared(node.obj.name) is not None or \
                 node.obj.name in self.globals
             if not declared:
+                if self.user_module(node.obj.name) is not None:
+                    module_name = node.obj.name
+                    return self.call_module_function(
+                        module_name, node.name,
+                        [self.eval_arg(a, scope) for a in node.args],
+                        node.line)
+                if self.class_decl(node.obj.name) is not None:
+                    if not node.args:
+                        raise RuntimeAbasicError(
+                            "ArgumentException",
+                            f"{node.obj.name}.{node.name} needs the "
+                            "instance as first argument (use ME)", node.line)
+                    args = [self.eval_arg(a, scope) for a in node.args]
+                    target = args[0]
+                    if not isinstance(target, AbasicInstance):
+                        raise RuntimeAbasicError(
+                            "TypeException",
+                            f"{node.obj.name}.{node.name}: first argument "
+                            "must be an instance (use ME)", node.line)
+                    return self.call_super_method(
+                        node.obj.name, node.name, target, args[1:],
+                        node.line)
                 if upper in self.modules:
                     module = self.modules[upper]
                     try:

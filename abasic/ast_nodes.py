@@ -321,3 +321,43 @@ class WaitStmt(Node):
 @dataclass
 class EndStmt(Node):
     line: int
+
+
+@dataclass
+class ClassDecl(Node):
+    """CLASS Name [EXTENDS Base] ... ENDCLASS.
+
+    The body holds field declarations (DEF...), CONSTs, SUBs and
+    FUNCTIONs. ``init`` is the constructor, ``ME`` the instance.
+    """
+    name: str
+    extends: str | None
+    body: list
+    line: int
+
+
+@dataclass
+class ModuleDecl(Node):
+    """MODULE Name ... ENDMODULE.
+
+    Groups SUBs, FUNCTIONs and CONSTs under a namespace: members are
+    reached as ``Name.member`` and ``Name.member(args)``.
+    """
+    name: str
+    body: list
+    line: int
+
+
+@dataclass
+class NewExpr(Node):
+    """NEW ClassName(args...) — creates an instance and runs init."""
+    class_name: str
+    args: list
+    line: int
+
+
+@dataclass
+class InterpString(Node):
+    """Interpolated string: parts are ("text", str) or ("expr", node)."""
+    parts: list
+    line: int

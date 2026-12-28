@@ -68,6 +68,7 @@ CONTROL_TYPES = {
     "wTreeview", "wTabcontrol", "wMarkdown", "wSpinner", "wToggle", "wHyperlink", "wColorPicker", "wFilePicker",
     "wPanel", "wStaticbox", "wSplitter", "wToolbar", "wStatusbar",
     "wCodeEditor", "wCanvas", "wBrowser", "wTimer",
+    "wHbox", "wVbox", "wRichedit", "wPassword", "wMasked", "wCalendar",
 }
 
 EVENTS_WITH_VALUE = {"CHANGE", "INPUT", "SELECT", "TICK"}
@@ -1210,6 +1211,59 @@ class GuiManager:
         self._place(control, x, y, w, h)
         return control
 
+    def _build_hbox(self, name, container, x, y, w, h, line):
+        import wx
+        widget = wx.Panel(container)
+        widget.SetSizer(wx.BoxSizer(wx.HORIZONTAL))
+        control = Control(name, "wHbox", widget, "", "", x, y, w, h)
+        control.extra = {"layout": "HORIZONTAL", "spacing": 4}
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_vbox(self, name, container, x, y, w, h, line):
+        import wx
+        widget = wx.Panel(container)
+        widget.SetSizer(wx.BoxSizer(wx.VERTICAL))
+        control = Control(name, "wVbox", widget, "", "", x, y, w, h)
+        control.extra = {"layout": "VERTICAL", "spacing": 4}
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_password(self, name, container, x, y, w, h, line):
+        import wx
+        widget = wx.TextCtrl(container, style=wx.TE_PASSWORD)
+        control = Control(name, "wPassword", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_masked(self, name, container, x, y, w, h, line):
+        try:
+            from wx.lib import masked
+            widget = masked.TextCtrl(container, mask="")
+        except Exception:
+            widget = wx.TextCtrl(container)
+        control = Control(name, "wMasked", widget, "", "", x, y, w, h)
+        control.extra = {"mask": ""}
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_calendar(self, name, container, x, y, w, h, line):
+        import wx
+        import wx.adv
+        widget = wx.adv.CalendarCtrl(container)
+        control = Control(name, "wCalendar", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
+    def _build_richedit(self, name, container, x, y, w, h, line):
+        import wx
+        import wx.richtext
+        widget = wx.richtext.RichTextCtrl(
+            container, style=wx.richtext.RE_MULTILINE)
+        control = Control(name, "wRichedit", widget, "", "", x, y, w, h)
+        self._place(control, x, y, w, h)
+        return control
+
     def _build_staticbox(self, name, container, x, y, w, h, line):
         import wx
         widget = wx.StaticBox(container, label=name)
@@ -1454,6 +1508,10 @@ class GuiManager:
             index = control.widget.FindString(text)
             if index >= 0:
                 control.widget.SetSelection(index)
+        elif control.ctype == "wCalendar":
+            control.widget.SetDate(_date_from_str(text, line))
+        elif control.ctype in ("wPassword", "wMasked", "wRichedit"):
+            control.widget.SetValue(text)
         else:
             raise RuntimeAbasicError(
                 "GuiException", f"control {control.ctype} has no text", line)
@@ -1487,6 +1545,10 @@ class GuiManager:
             return control.widget.GetValue()
         if control.ctype == "wStatusbar":
             return control.widget.GetStatusText(0)
+        if control.ctype in ("wPassword", "wMasked", "wRichedit"):
+            return control.widget.GetValue()
+        if control.ctype == "wCalendar":
+            return _date_to_str(control.widget.GetDate())
         raise RuntimeAbasicError(
             "GuiException", f"control {control.ctype} has no text", line)
 
@@ -1527,6 +1589,10 @@ class GuiManager:
         text = "" if value is None else str(value)
         if control.ctype in ("wEditarea", "wEditbox"):
             control.widget.AppendText(text)
+        elif control.ctype == "wRichedit":
+            control.widget.AppendText(text)
+        elif control.ctype in ("wPassword", "wMasked"):
+            control.widget.SetValue(control.widget.GetValue() + text)
         elif control.ctype == "wMarkdown":
             control.extra["source"] = control.extra.get("source", "") + text
             self._markdown_render(control)
@@ -1705,6 +1771,8 @@ class GuiManager:
                 control.widget.SetTime(*_time_from_str(str(value), line))
                 self.fire(control.name, "CHANGE",
                           value=_time_to_str(control.widget.GetTime()))
+            elif control.ctype == "wCalendar":
+                control.widget.SetDate(_date_from_str(str(value), line))
             else:
                 raise RuntimeAbasicError(
                     "GuiException", f"{control.ctype} has no VALUE property",
@@ -1759,6 +1827,44 @@ class GuiManager:
                 raise RuntimeAbasicError(
                     "GuiException",
                     f"{control.ctype} has no PLACEHOLDER property", line)
+        elif prop == "SPACING":
+            if control.ctype in ("wHbox", "wVbox"):
+                control.extra["spacing"] = int(value)
+            else:
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no SPACING property",
+                    line)
+        elif prop == "FLEX":
+            if control.place_mode != "sizer":
+                raise RuntimeAbasicError(
+                    "GuiException",
+                    f"'{control.name}' is not in a hbox/vbox/grid parent",
+                    line)
+            parent = control.widget.GetParent()
+            sizer = parent.GetSizer() if parent is not None else None
+            item = sizer.GetItem(control.widget) if sizer is not None else None
+            if item is None:
+                raise RuntimeAbasicError(
+                    "GuiException",
+                    f"'{control.name}' has no sizer item", line)
+            item.SetProportion(max(int(value), 0))
+            parent.Layout()
+        elif prop == "MASK":
+            if control.ctype != "wMasked":
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no MASK property",
+                    line)
+            control.extra["mask"] = str(value)
+            setter = getattr(widget, "SetCtrlParameters", None)
+            if setter is not None:
+                setter(mask=str(value))
+        elif prop == "VALUE":
+            if control.ctype == "wCalendar":
+                widget.SetDate(_date_from_str(str(value), line))
+            else:
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no VALUE property",
+                    line)
         elif prop == "PULSE":
             if control.ctype == "wProgressbar":
                 widget.Pulse()
@@ -1827,6 +1933,10 @@ class GuiManager:
                 return _date_to_str(widget.GetValue())
             if control.ctype == "wTimepicker":
                 return _time_to_str(widget.GetTime())
+            if control.ctype == "wCalendar":
+                return _date_to_str(widget.GetDate())
+            if control.ctype == "wMasked":
+                return widget.GetValue()
             raise RuntimeAbasicError(
                 "GuiException", f"{control.ctype} has no VALUE property", line)
         if prop == "MIN":
@@ -2438,6 +2548,18 @@ class GuiManager:
             pattern = str(args[0]) if args and args[0] else "*.*"
             dialog = wx.FileDialog(self._dialog_parent(), "Open file", wildcard=pattern,
                                    style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST)
+        elif func == "OPENMULTI":
+            pattern = str(args[0]) if args and args[0] else "*.*"
+            dialog = wx.FileDialog(self._dialog_parent(), "Open files",
+                                   wildcard=pattern,
+                                   style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST
+                                   | wx.FD_MULTIPLE)
+            chosen = dialog.ShowModal() in (wx.ID_OK, wx.ID_YES)
+            from .values import AbasicList
+            paths = AbasicList(list(dialog.GetPaths())) if chosen \
+                else AbasicList([])
+            dialog.Destroy()
+            return paths
         elif func == "SAVE":
             dialog = wx.FileDialog(self._dialog_parent(), "Save file",
                                    style=wx.FD_SAVE
@@ -3266,6 +3388,401 @@ class GuiManager:
                 "GuiException", f"'{control.name}' is not a wBrowser", line)
         return control
 
+    def _browser_evaljs(self, args, line):
+        control = self._browser(args, line)
+        if len(args) < 2:
+            raise RuntimeAbasicError("ArgumentException",
+                                     "BROWSER.EVALJS needs a script", line)
+        widget = control.widget
+        if control.extra.get("engine") != "webview":
+            raise RuntimeAbasicError(
+                "GuiException",
+                f"'{control.name}' has no JavaScript engine", line)
+        import json as _json
+        script = str(args[1])
+        widget.RunScript(script)
+        return None
+
+    def _browser_calljs(self, args, line):
+        control = self._browser(args, line)
+        if len(args) < 2:
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                "BROWSER.CALLJS needs a function name", line)
+        widget = control.widget
+        if control.extra.get("engine") != "webview":
+            raise RuntimeAbasicError(
+                "GuiException",
+                f"'{control.name}' has no JavaScript engine", line)
+        fn = str(args[1])
+        call_args = [str(a) for a in args[2:]]
+        script = f"{fn}(" + ", ".join(
+            _json_quote(a) for a in call_args) + ")"
+        widget.RunScript(script)
+        return None
+
+    def _browser_onnavigate(self, args, line):
+        import wx.html2
+        control = self._browser(args, line)
+        if len(args) < 2:
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                "BROWSER.ONNAVIGATE needs a handler name", line)
+        handler = str(args[1])
+        widget = control.widget
+        if control.extra.get("engine") != "webview":
+            raise RuntimeAbasicError(
+                "GuiException",
+                f"'{control.name}' has no navigation events", line)
+        name = control.name
+
+        def on_navigating(event):
+            info = self.fire(name, "NAVIGATE", value=event.GetURL())
+            if info is not None and info.get("CANCEL"):
+                event.Veto()
+                return
+            event.Skip()
+
+        widget.Bind(wx.html2.EVT_WEBVIEW_NAVIGATING, on_navigating)
+        control.extra["navigateHandler"] = handler
+        return None
+
+    def _focus_set(self, args, line):
+        if not args:
+            raise RuntimeAbasicError("ArgumentException",
+                                     "FOCUS.SET: missing control name", line)
+        self.control_command("SETFOCUS", [str(args[0])], line)
+        return None
+
+    def _focus_next(self, args, line, step):
+        import wx
+        if not args:
+            raise RuntimeAbasicError("ArgumentException",
+                                     f"FOCUS: missing window name", line)
+        window = self.require_window(str(args[0]), line)
+        order = [c for c in self.controls.values()
+                 if c.window_name == window.name and c.widget is not None
+                 and c.ctype != "wTimer"
+                 and getattr(c.widget, "AcceptsFocus", lambda: True)()]
+        if not order:
+            return None
+        current = window.widget.FindFocus()
+        names = [c.name for c in order]
+        index = -1
+        for i, c in enumerate(order):
+            if c.widget is current:
+                index = i
+                break
+        nxt = (index + step) % len(order)
+        order[nxt].widget.SetFocus()
+        return names[nxt]
+
+    def _toast_show(self, args, line):
+        import wx
+        if not args:
+            raise RuntimeAbasicError("ArgumentException",
+                                     "TOAST.SHOW needs a message", line)
+        message = str(args[0])
+        seconds = float(args[1]) if len(args) > 1 else 3.0
+        title = str(args[2]) if len(args) > 2 else ""
+        parent = self._dialog_parent()
+        frame = wx.Frame(parent, title=title,
+                         style=wx.FRAME_NO_TASKBAR | wx.FRAME_FLOAT_ON_PARENT
+                         | wx.BORDER_SIMPLE)
+        panel = wx.Panel(frame)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        label = wx.StaticText(panel, label=message)
+        sizer.Add(label, 0, wx.ALL, 12)
+        panel.SetSizer(sizer)
+        panel.Fit()
+        frame.Fit()
+        try:
+            pos = parent.ClientToScreen(parent.GetClientSize())
+            frame.SetPosition(wx.Point(max(pos.x - frame.GetSize().x - 16, 0),
+                                       max(pos.y - frame.GetSize().y - 40, 0)))
+        except Exception:
+            pass
+        frame.Show()
+
+        def close(_event):
+            try:
+                frame.Destroy()
+            except Exception:
+                pass
+        timer = wx.Timer(frame)
+        timer.Bind(wx.EVT_TIMER, close)
+        timer.StartOnce(max(int(seconds * 1000), 250))
+        return None
+
+    def _tray(self, args, line, what):
+        import wx.adv
+        if not args:
+            raise RuntimeAbasicError("ArgumentException",
+                                     f"{what}: missing tray name", line)
+        name = str(args[0])
+        control = self.controls.get(name)
+        icon = None
+        if control is not None and control.ctype == "wTray":
+            icon = control.extra.get("trayIcon")
+        return name, icon
+
+    def _tray_create(self, args, line):
+        import wx
+        import wx.adv
+        if len(args) < 1:
+            raise RuntimeAbasicError("ArgumentException",
+                                     "TRAY.CREATE needs a name", line)
+        name = str(args[0])
+        tooltip = str(args[1]) if len(args) > 1 else name
+        icon_path = str(args[2]) if len(args) > 2 else ""
+        if name in self.controls:
+            raise RuntimeAbasicError(
+                "GuiException",
+                f"control name '{name}' already exists", line)
+        tray = wx.adv.TaskBarIcon()
+        icon = None
+        if icon_path:
+            try:
+                icon = wx.Icon(icon_path)
+            except Exception:
+                icon = None
+        if icon is None or not icon.IsOk():
+            icon = wx.ArtProvider.GetIcon(wx.ART_INFORMATION)
+        tray.SetIcon(icon, tooltip)
+        control = Control(name, "wTray", None, "", "", 0, 0, 0, 0)
+        control.extra = {"tray": tray, "trayIcon": icon}
+        self.controls[name] = control
+
+        def on_left(_event):
+            self.fire(name, "CLICK")
+
+        def on_right(event):
+            self.fire(name, "RIGHTCLICK")
+            event.Skip()
+
+        tray.Bind(wx.adv.EVT_TASKBAR_LEFT_DOWN, on_left)
+        tray.Bind(wx.adv.EVT_TASKBAR_RIGHT_DOWN, on_right)
+        return None
+
+    def _tray_notify(self, args, line):
+        import wx
+        import wx.adv
+        if len(args) < 3:
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                "TRAY.NOTIFY needs name, title and message", line)
+        control = self.require_control(str(args[0]), line)
+        if control.ctype != "wTray":
+            raise RuntimeAbasicError(
+                "GuiException", f"'{control.name}' is not a tray icon", line)
+        tray = control.extra.get("tray")
+        if tray is not None:
+            icon = control.extra.get("trayIcon")
+            if icon is None:
+                icon = wx.ArtProvider.GetIcon(wx.ART_INFORMATION)
+            try:
+                tray.ShowBalloon(str(args[1]), str(args[2]), 2500, icon)
+            except Exception:
+                pass
+        return None
+
+    def _tray_remove(self, args, line):
+        control = self.require_control(str(args[0]), line)
+        if control.ctype != "wTray":
+            raise RuntimeAbasicError(
+                "GuiException", f"'{control.name}' is not a tray icon", line)
+        tray = control.extra.pop("tray", None)
+        if tray is not None:
+            tray.RemoveIcon()
+            tray.Destroy()
+        return None
+
+    def _progress_open(self, args, line):
+        import wx
+        if len(args) < 3:
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                "PROGRESS.OPEN needs title, message and range", line)
+        name = str(args[0])
+        if name in self.controls:
+            raise RuntimeAbasicError(
+                "GuiException",
+                f"progress '{name}' already exists", line)
+        dialog = wx.ProgressDialog(str(args[1]), str(args[2]),
+                                   maximum=max(int(args[3]), 1),
+                                   parent=self._dialog_parent())
+        control = Control(name, "wProgress", None, "", "", 0, 0, 0, 0)
+        control.extra = {"dialog": dialog}
+        self.controls[name] = control
+        return None
+
+    def _progress(self, args, line, what):
+        if not args:
+            raise RuntimeAbasicError("ArgumentException",
+                                     f"{what}: missing progress name", line)
+        control = self.require_control(str(args[0]), line)
+        if control.ctype != "wProgress":
+            raise RuntimeAbasicError(
+                "GuiException", f"'{control.name}' is not a PROGRESS dialog",
+                line)
+        return control
+
+    def _progress_update(self, args, line):
+        control = self._progress(args, line, "PROGRESS.UPDATE")
+        if len(args) < 2:
+            raise RuntimeAbasicError("ArgumentException",
+                                     "PROGRESS.UPDATE needs a value", line)
+        dialog = control.extra["dialog"]
+        message = str(args[2]) if len(args) > 2 else None
+        dialog.Update(int(args[1]), message)
+        return None
+
+    def _progress_close(self, args, line):
+        control = self._progress(args, line, "PROGRESS.CLOSE")
+        dialog = control.extra.get("dialog")
+        if dialog is not None:
+            dialog.Destroy()
+        control.extra["dialog"] = None
+        return None
+
+    def _rich(self, args, line, what):
+        if not args:
+            raise RuntimeAbasicError("ArgumentException",
+                                     f"{what}: missing control name", line)
+        control = self.require_control(str(args[0]), line)
+        if control.ctype != "wRichedit":
+            raise RuntimeAbasicError(
+                "GuiException", f"'{control.name}' is not a wRichedit", line)
+        return control
+
+    def _rich_bold(self, args, line):
+        self._rich(args, line, "RICH.BOLD").widget.ApplyBoldToSelection()
+        return None
+
+    def _rich_italic(self, args, line):
+        self._rich(args, line, "RICH.ITALIC").widget.ApplyItalicToSelection()
+        return None
+
+    def _rich_underline(self, args, line):
+        self._rich(args, line, "RICH.UNDERLINE").widget.ApplyUnderlineToSelection()
+        return None
+
+    def _rich_fontsize(self, args, line):
+        if len(args) < 2:
+            raise RuntimeAbasicError("ArgumentException",
+                                     "RICH.FONTSIZE needs a size", line)
+        import wx
+        control = self._rich(args, line, "RICH.FONTSIZE")
+        font = control.widget.GetSelectedFont() or wx.Font(
+            wx.FontInfo(12))
+        size = max(int(args[1]), 4)
+        control.widget.SetSelectionFont(wx.Font(wx.FontInfo(size)
+                                                .Family(font.GetFamily())))
+        return None
+
+    def _wizard(self, args, line):
+        import wx
+        import wx.adv
+        title = str(args[0]) if args else "Wizard"
+        wizard = wx.adv.Wizard(self._dialog_parent(), title=title)
+        name = f"wizard{len(self.controls)}"
+        control = Control(name, "wWizard", wizard, "", "", 0, 0, 0, 0)
+        control.extra = {"firstPage": None, "lastPage": None}
+        self.controls[name] = control
+        return control
+
+    def _wizard_page(self, args, line):
+        import wx
+        import wx.adv
+        if len(args) < 2:
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                "WIZARD.PAGE needs a page control name and a title", line)
+        page_name = str(args[0])
+        wizard_control = None
+        for control in self.controls.values():
+            if control.ctype == "wWizard":
+                wizard_control = control
+        if wizard_control is None:
+            raise RuntimeAbasicError(
+                "GuiException", "WIZARD.PAGE: no wizard is open", line)
+        if page_name in self.controls:
+            raise RuntimeAbasicError(
+                "GuiException",
+                f"control name '{page_name}' already exists", line)
+        page = wx.adv.WizardPageSimple(wizard_control.widget)
+        control = Control(page_name, "wPanel", page, "", "", 0, 0, 0, 0)
+        control.window_name = wizard_control.name
+        control.parent_name = wizard_control.name
+        self.controls[page_name] = control
+        if wizard_control.extra["firstPage"] is None:
+            wizard_control.extra["firstPage"] = page
+        else:
+            wx.adv.WizardPageSimple.Chain(
+                wizard_control.extra["lastPage"], page)
+        wizard_control.extra["lastPage"] = page
+        return None
+
+    def _wizard_run(self, args, line):
+        wizard_control = None
+        for control in self.controls.values():
+            if control.ctype == "wWizard":
+                wizard_control = control
+        if wizard_control is None:
+            raise RuntimeAbasicError(
+                "GuiException", "WIZARD.RUN: no wizard is open", line)
+        first = wizard_control.extra.get("firstPage")
+        if first is None:
+            raise RuntimeAbasicError(
+                "GuiException", "WIZARD.RUN: the wizard has no pages", line)
+        finished = wizard_control.widget.RunWizard(first)
+        wizard_control.widget.Destroy()
+        return bool(finished)
+
+    def taskdialog(self, args, line):
+        import wx
+        if len(args) < 3:
+            raise RuntimeAbasicError(
+                "ArgumentException",
+                "TASKDIALOG needs title, message and buttons", line)
+        title = str(args[0])
+        message = str(args[1])
+        detail = str(args[2]) if len(args) > 2 else ""
+        buttons = [str(b) for b in _to_list(args[3], line)] \
+            if len(args) > 3 else ["OK"]
+        icon_name = str(args[4]).upper() if len(args) > 4 else "INFO"
+        icons = {"INFO": wx.ICON_INFORMATION, "WARNING": wx.ICON_WARNING,
+                 "ERROR": wx.ICON_ERROR, "QUESTION": wx.ICON_QUESTION}
+        dialog = wx.Dialog(self._dialog_parent(), title=title,
+                           size=(420, 240))
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        text = wx.StaticText(dialog, label=message)
+        sizer.Add(text, 0, wx.ALL, 14)
+        detail_pane = None
+        if detail:
+            detail_pane = wx.CollapsiblePane(dialog, label="Details")
+            pane_child = detail_pane.GetPane()
+            pane_sizer = wx.BoxSizer(wx.VERTICAL)
+            pane_sizer.Add(wx.StaticText(pane_child, label=detail), 0,
+                           wx.ALL, 8)
+            pane_child.SetSizer(pane_sizer)
+            sizer.Add(detail_pane, 0, wx.LEFT | wx.RIGHT | wx.EXPAND, 14)
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        result = {"label": buttons[0]}
+        for index, label in enumerate(buttons):
+            button = wx.Button(dialog, wx.ID_ANY, label)
+            button.Bind(wx.EVT_BUTTON, lambda _e, i=index, l=label:
+                        (result.__setitem__("label", l),
+                         dialog.EndModal(wx.ID_OK + i)))
+            row.Add(button, 0, wx.ALL, 6)
+        sizer.Add(row, 0, wx.ALIGN_CENTRE | wx.BOTTOM, 10)
+        dialog.SetSizer(sizer)
+        dialog.SetEscapeId(wx.ID_ANY)
+        dialog.ShowModal()
+        dialog.Destroy()
+        return result["label"]
+
+
     def _toolbar(self, args, line, what):
         if not args:
             raise RuntimeAbasicError("ArgumentException",
@@ -3454,6 +3971,26 @@ class GuiManager:
         ("COMBO", "ADD"): _combo_add,
         ("COMBO", "CLEAR"): _combo_clear,
         ("COMBO", "SELECT"): _combo_select,
+        ("BROWSER", "ONNAVIGATE"): _browser_onnavigate,
+        ("FOCUS", "NEXT"): lambda self, args, line: self._focus_next(
+            args, line, 1),
+        ("FOCUS", "PREV"): lambda self, args, line: self._focus_next(
+            args, line, -1),
+        ("FOCUS", "SET"): _focus_set,
+        ("TOAST", "SHOW"): _toast_show,
+        ("TRAY", "CREATE"): _tray_create,
+        ("TRAY", "NOTIFY"): _tray_notify,
+        ("TRAY", "REMOVE"): _tray_remove,
+        ("PROGRESS", "OPEN"): _progress_open,
+        ("PROGRESS", "UPDATE"): _progress_update,
+        ("PROGRESS", "CLOSE"): _progress_close,
+        ("RICH", "BOLD"): _rich_bold,
+        ("RICH", "ITALIC"): _rich_italic,
+        ("RICH", "UNDERLINE"): _rich_underline,
+        ("RICH", "FONTSIZE"): _rich_fontsize,
+        ("WIZARD", "START"): _wizard,
+        ("WIZARD", "PAGE"): _wizard_page,
+        ("WIZARD", "RUN"): _wizard_run,
     }
 
     _MODULE_FUNCTIONS = {
@@ -3477,10 +4014,22 @@ class GuiManager:
         ("BROWSER", "STOP"): lambda self, args, line: self._browser_nav(
             self._browser(args, line), "STOP"),
         ("LISTBOX", "GETSELECTED"): _lb_getselected,
+        ("FOCUS", "NEXT"): lambda self, args, line: self._focus_next(
+            args, line, 1),
+        ("FOCUS", "PREV"): lambda self, args, line: self._focus_next(
+            args, line, -1),
+        ("BROWSER", "EVALJS"): _browser_evaljs,
+        ("BROWSER", "CALLJS"): _browser_calljs,
+        ("WIZARD", "RUN"): _wizard_run,
     }
 
 
 _BITMAP_CACHE: dict = {}
+
+
+def _json_quote(text: str) -> str:
+    import json
+    return json.dumps(text)
 
 
 def _date_to_str(dt):

@@ -29,7 +29,7 @@ from .lexer import CONTROL_TYPES, tokenize
 from .parser import Parser
 from .stdlib import create_modules
 
-SPECIAL_OBJECTS = {"EVENT", "MOUSE", "APP"}
+SPECIAL_OBJECTS = {"EVENT", "MOUSE", "APP", "ERR", "ME"}
 
 EVENT_NAMES = {
     "CLICK", "DOUBLECLICK", "CHANGE", "INPUT", "SELECT", "DESELECT",
@@ -37,7 +37,7 @@ EVENT_NAMES = {
     "MOUSEMOVE", "SCROLL", "ENTER", "LEAVE", "CREATE", "CLOSE", "RESIZE",
     "MOVE", "TICK", "HOTKEY", "HEADERCLICK", "EXPAND", "COLLAPSE",
     "CHECK", "CURSORCHANGE", "SELECTIONCHANGE", "SAVE", "GOTFOCUS",
-    "LOSTFOCUS",
+    "LOSTFOCUS", "NAVIGATE", "RIGHTCLICK",
 }
 
 
@@ -61,7 +61,7 @@ class Scope:
 _EXPRESSION_NODES = {
     "NameExpr", "BinaryExpr", "UnaryExpr", "CallExpr", "MethodCall",
     "MemberExpr", "IndexExpr", "ListLit", "DictLit", "IntLit", "NumLit",
-    "StrLit", "BoolLit", "NullLit", "Arg",
+    "StrLit", "BoolLit", "NullLit", "Arg", "NewExpr", "InterpString",
 }
 
 
@@ -76,6 +76,10 @@ class SemanticChecker:
         self.subs: dict[str, ast.SubDecl] = {}
         self.event_decls: dict[tuple[str, str], ast.EventDecl] = {}
         self.app_decls: dict[str, list[ast.AppEventDecl]] = {}
+        self.classes: dict[str, ast.ClassDecl] = {}
+        self.modules_user: dict[str, list] = {}
+        self._class_upper: set[str] = set()
+        self._module_upper: set[str] = set()
 
     def run(self) -> list[str]:
         self._hoist(self.program.body)
@@ -107,6 +111,10 @@ class SemanticChecker:
                 hscope = Scope(gscope)
                 self._walk_block(decl.body, hscope, in_loop=False,
                                  in_callable=True, block=hscope)
+        for decl in self.classes.values():
+            self._check_class(decl)
+        for name, body in self.modules_user.items():
+            self._check_module(name, body)
         self._check_unused()
         return self.warnings
 
@@ -117,6 +125,10 @@ class SemanticChecker:
         self.subs = {}
         self.event_decls = {}
         self.app_decls = {}
+        self.classes = {}
+        self.modules_user = {}
+        self._class_upper = set()
+        self._module_upper = set()
         for stmt in body:
             if isinstance(stmt, ast.FunctionDecl):
                 self.functions[stmt.name] = stmt
@@ -126,6 +138,68 @@ class SemanticChecker:
                 self.event_decls[(stmt.target, stmt.event)] = stmt
             elif isinstance(stmt, ast.AppEventDecl):
                 self.app_decls.setdefault(stmt.event, []).append(stmt)
+            elif isinstance(stmt, ast.ClassDecl):
+                if stmt.name in self.classes:
+                    raise CompileError(
+                        f"class '{stmt.name}' is defined twice", stmt.line)
+                if stmt.extends is not None and \
+                        stmt.extends not in self.classes:
+                    raise CompileError(
+                        f"class '{stmt.name}' extends unknown class "
+                        f"'{stmt.extends}'", stmt.line)
+                self.classes[stmt.name] = stmt
+                self._class_upper.add(stmt.name.upper())
+            elif isinstance(stmt, ast.ModuleDecl):
+                if stmt.name in self.modules_user:
+                    raise CompileError(
+                        f"module '{stmt.name}' is defined twice", stmt.line)
+                self.modules_user[stmt.name] = stmt.body
+                self._module_upper.add(stmt.name.upper())
+
+    def _check_class(self, decl):
+        cscope = Scope()
+        for inner in decl.body:
+            if isinstance(inner, ast.VarDecl):
+                for name in inner.names:
+                    cscope.declare(name)
+        for base in self._class_chain(decl):
+            for inner in base.body:
+                if isinstance(inner, ast.VarDecl):
+                    for name in inner.names:
+                        cscope.declare(name)
+        for inner in decl.body:
+            if isinstance(inner, (ast.FunctionDecl, ast.SubDecl)):
+                self._check_callable(inner, cscope, self_name=decl.name)
+            elif isinstance(inner, ast.ConstDecl):
+                self.check_expr(inner.value, cscope, False, False)
+
+    def _check_module(self, name, body):
+        mscope = Scope()
+        for inner in body:
+            if isinstance(inner, ast.ConstDecl):
+                mscope.declare(inner.name)
+        for inner in body:
+            if isinstance(inner, (ast.FunctionDecl, ast.SubDecl)):
+                self._check_callable(inner, mscope, self_name=name)
+            elif isinstance(inner, ast.ConstDecl):
+                self.check_expr(inner.value, mscope, False, False)
+
+    def _check_callable(self, decl, outer_scope, self_name):
+        fscope = Scope(outer_scope)
+        fscope.declare("ME")
+        for param in decl.params:
+            fscope.declare(param.name)
+        self._walk_block(decl.body, fscope, in_loop=False,
+                         in_callable=True, block=fscope)
+
+    def _class_chain(self, decl):
+        chain = []
+        current = decl
+        while current is not None:
+            chain.append(current)
+            current = self.classes.get(current.extends) \
+                if current.extends else None
+        return list(reversed(chain))
 
     def _check_unused(self):
         referenced = set()
@@ -331,7 +405,8 @@ class SemanticChecker:
     def check_CommandStmt(self, stmt, scope, in_loop, in_callable, block):
         if "." in stmt.name:
             module_name = stmt.name.split(".")[0]
-            if module_name not in GUI_MODULE_PREFIXES:
+            if module_name not in GUI_MODULE_PREFIXES and module_name != "APP" \
+                    and module_name.upper() not in self._module_upper:
                 known = create_module_names()
                 if module_name not in known:
                     raise CompileError(f"unknown module '{module_name}'",
@@ -387,7 +462,9 @@ class SemanticChecker:
             upper = name.upper()
             declared = scope.declared(name)
             if not declared and upper not in create_module_names() and \
-                    upper not in GUI_MODULE_PREFIXES and upper not in (
+                    upper not in GUI_MODULE_PREFIXES and \
+                    upper not in self._module_upper and \
+                    upper not in self._class_upper and upper not in (
                         "FILEDIALOG", "COLORDIALOG", "FONTDIALOG"):
                 raise CompileError(f"unknown module '{name}'", expr.line)
         self.check_expr(expr.obj, scope, in_loop, in_callable)
@@ -400,7 +477,9 @@ class SemanticChecker:
             return
         upper = name.upper()
         if upper in SPECIAL_OBJECTS or upper in create_module_names() or \
-                upper in GUI_MODULE_PREFIXES or upper in (
+                upper in GUI_MODULE_PREFIXES \
+                or upper in self._module_upper \
+                or upper in self._class_upper or upper in (
                     "FILEDIALOG", "COLORDIALOG", "FONTDIALOG", "PI", "E"):
             return
         raise CompileError(f"variable '{name}' is not declared", expr.line)

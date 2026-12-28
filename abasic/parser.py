@@ -20,10 +20,11 @@ DEF_KEYWORDS = {
     "DEFBOOL": "BOOLEAN", "DEFLIST": "LIST", "DEFDICT": "DICT",
     "DEFBYTES": "BYTES", "DEFFILE": "FILE", "DEFDB": "DB",
     "DEFDATE": "DATE", "DEFTIME": "TIME", "DEFDATETIME": "DATETIME",
+    "DEFOBJ": "OBJECT",
 }
 
 TYPE_NAMES = {"INTEGER", "NUMBER", "STRING", "BOOLEAN", "DATE", "TIME",
-              "DATETIME", "LIST", "DICT", "BYTES", "FILE", "DB"}
+              "DATETIME", "LIST", "DICT", "BYTES", "FILE", "DB", "OBJECT"}
 
 # Statement keywords that take an argument list without parentheses.
 COMMAND_STARTERS = {"MESSAGEBOX"}
@@ -148,6 +149,8 @@ class Parser:
             if kw == "RETURN":
                 return self.parse_return()
             if kw == "PRINT":
+                if self.peek(1).type == ".":
+                    return self.parse_identifier_statement()
                 return self.parse_print()
             if kw == "TRY":
                 return self.parse_try()
@@ -175,8 +178,14 @@ class Parser:
                 return self.parse_function()
             if kw == "SUB":
                 return self.parse_sub()
+            if kw == "CLASS":
+                return self.parse_class()
+            if kw == "MODULE":
+                return self.parse_module()
             if kw == "SUBID":
                 return self.parse_subid()
+            if kw == "ME":
+                return self.parse_identifier_statement()
             if kw == "SUBAPP":
                 return self.parse_subapp()
             raise self.error(f"unexpected keyword '{kw}'")
@@ -446,6 +455,37 @@ class Parser:
         self.next()
         return ast.AppEventDecl(event=event, body=body, line=kw.line)
 
+    # classes and modules
+
+    def parse_class(self) -> ast.ClassDecl:
+        kw = self.next()
+        name = self.expect("IDENT", "class name").value
+        extends = None
+        if self.peek().is_keyword("EXTENDS"):
+            self.next()
+            extends = self.expect("IDENT", "base class name").value
+        self.skip_statement_separators()
+        body = []
+        while not self.peek().is_keyword("ENDCLASS"):
+            if self.peek().type == "EOF":
+                raise self.error("expected ENDCLASS")
+            body.extend(self.parse_statement())
+        self.next()
+        return ast.ClassDecl(name=name, extends=extends, body=body,
+                             line=kw.line)
+
+    def parse_module(self) -> ast.ModuleDecl:
+        kw = self.next()
+        name = self.expect("IDENT", "module name").value
+        self.skip_statement_separators()
+        body = []
+        while not self.peek().is_keyword("ENDMODULE"):
+            if self.peek().type == "EOF":
+                raise self.error("expected ENDMODULE")
+            body.extend(self.parse_statement())
+        self.next()
+        return ast.ModuleDecl(name=name, body=body, line=kw.line)
+
     # exceptions
 
     def parse_try(self) -> ast.TryStmt:
@@ -565,7 +605,11 @@ class Parser:
 
     def parse_identifier_statement(self) -> ast.Node:
         line = self.peek().line
-        target = self.parse_postfix_expression(self.parse_primary())
+        if self.peek().type == "KEYWORD" and self.peek(1).type == ".":
+            start = ast.NameExpr(name=str(self.next().value), line=line)
+            target = self.parse_postfix_expression(start)
+        else:
+            target = self.parse_postfix_expression(self.parse_primary())
 
         tok = self.peek()
         if tok.type == "=":
@@ -579,6 +623,11 @@ class Parser:
             tok = self.peek()
             if tok.type in ("NEWLINE", "EOF") or (tok.type == ";"
                                                   and tok.value == ";"):
+                if isinstance(target, ast.MemberExpr) and \
+                        isinstance(target.obj, ast.NameExpr):
+                    path = self._dotted_path(target)
+                    if path and self._is_upper_path(path):
+                        return ast.CommandStmt(name=path, args=[], line=line)
                 return ast.ExprStmt(expr=target, line=line)
             # e.g. `colors.ADD("x")` already consumed; anything else falls
             # through to the command parser below.
@@ -713,6 +762,31 @@ class Parser:
         if tok.type == "STRING":
             self.next()
             return ast.StrLit(value=tok.value, line=tok.line)
+        if tok.type == "ISTRING":
+            self.next()
+            parts = []
+            for kind, value in tok.value:
+                if kind == "text":
+                    parts.append(("text", value))
+                else:
+                    if not value:
+                        raise self.error("empty ${} interpolation", tok)
+                    sub = Parser(tokenize(value + "\n"))
+                    expr = sub.parse_expression()
+                    sub.skip_statement_separators()
+                    if sub.peek().type != "EOF":
+                        raise self.error(
+                            f"invalid expression in ${{{'...'}}}", tok)
+                    parts.append(("expr", expr))
+            return ast.InterpString(parts=parts, line=tok.line)
+        if tok.is_keyword("NEW"):
+            self.next()
+            name_tok = self.expect("IDENT", "class name")
+            args = []
+            if self.peek().type == "(":
+                args = self.parse_call_args()
+            return ast.NewExpr(class_name=name_tok.value, args=args,
+                               line=name_tok.line)
         if tok.is_keyword("TRUE"):
             self.next()
             return ast.BoolLit(value=True, line=tok.line)
@@ -722,6 +796,12 @@ class Parser:
         if tok.is_keyword("NULL"):
             self.next()
             return ast.NullLit(line=tok.line)
+        if tok.is_keyword("ME"):
+            self.next()
+            return ast.NameExpr(name="ME", line=tok.line)
+        if tok.is_keyword("PRINT") and self.peek(1).type == ".":
+            self.next()
+            return ast.NameExpr(name="PRINT", line=tok.line)
         if tok.type == "(":
             self.next()
             inner = self.parse_expression()

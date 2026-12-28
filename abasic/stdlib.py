@@ -13,6 +13,7 @@ import json as _json
 import csv as _csv
 import os as _os
 import re as _re
+import sqlite3 as _sqlite3
 import subprocess as _subprocess
 import sys as _sys
 import tempfile as _tempfile
@@ -21,7 +22,7 @@ import urllib.parse as _urlparse
 import urllib.request as _urllib_request
 import zipfile as _zipfile
 
-from .errors import RuntimeAbasicError
+from .errors import AbasicError, RuntimeAbasicError
 from .values import AbasicDict, AbasicList
 
 
@@ -546,9 +547,75 @@ class DbModule(Module):
         from .values import AbasicDatabase
         if func == "OPEN" and len(args) == 1:
             return AbasicDatabase(str(args[0]), line)
-        return super().call(func, args, line)
+        return self._command(func, args, line)
 
     def command(self, cmd, args, line=None):
+        return self.call(cmd, args, line)
+
+    def _command(self, cmd, args, line=None):
+        from .values import AbasicDatabase, AbasicList
+
+        def db(arg):
+            if not isinstance(arg, AbasicDatabase):
+                raise RuntimeAbasicError(
+                    "TypeException", f"DB.{cmd}: expected a DB handle", line)
+            return arg
+
+        if cmd in ("BEGIN", "COMMIT", "ROLLBACK") and len(args) == 1:
+            db(args[0]).call(cmd, [], line)
+            return None
+        if cmd == "EXEC" and len(args) >= 2:
+            return db(args[0]).call("EXECUTE", list(args[1:]), line)
+        if cmd == "EXECMANY" and len(args) == 3:
+            rows = args[2]
+            if not isinstance(rows, AbasicList):
+                raise RuntimeAbasicError(
+                    "TypeException", "DB.EXECMANY: rows must be a LIST of "
+                    "LISTs", line)
+            conn = db(args[0])
+            sql = args[1]
+            parameter_rows = [list(row.items) if isinstance(row, AbasicList)
+                              else list(row) for row in rows.items]
+            try:
+                conn.conn.executemany(str(sql), parameter_rows)
+                if not conn._in_transaction:
+                    conn.conn.commit()
+            except _sqlite3.Error as exc:
+                raise RuntimeAbasicError(
+                    "DatabaseException", f"DB.EXECMANY: {exc}", line) from None
+            return None
+        if cmd == "LASTID" and len(args) == 1:
+            return db(args[0]).call("LASTINSERTID", [], line)
+        if cmd == "MIGRATE" and len(args) >= 3:
+            conn = db(args[0])
+            app = str(args[1])
+            version = int(args[2])
+            statements = str(args[3]) if len(args) > 3 else ""
+            current = 0
+            row = conn.conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name='abasic_migrations'").fetchone()
+            if row is None:
+                conn.conn.execute(
+                    "CREATE TABLE abasic_migrations ("
+                    "app TEXT PRIMARY KEY, version INTEGER NOT NULL)")
+            else:
+                row = conn.conn.execute(
+                    "SELECT version FROM abasic_migrations WHERE app = ?",
+                    (app,)).fetchone()
+                if row is not None:
+                    current = int(row[0])
+            if version <= current:
+                return False
+            for statement in [s for s in statements.split(";") if s.strip()]:
+                conn.conn.execute(statement)
+            conn.conn.execute(
+                "INSERT INTO abasic_migrations (app, version) VALUES (?, ?) "
+                "ON CONFLICT(app) DO UPDATE SET version = excluded.version",
+                (app, version))
+            if not conn._in_transaction:
+                conn.conn.commit()
+            return True
         return self.call(cmd, args, line)
 
 
@@ -561,13 +628,49 @@ class HttpModule(Module):
         if func == "REQUEST":
             return self._request(None, args, want_body=False, line=line)
         if func == "DOWNLOAD" and len(args) >= 2:
-            body = self._request("GET", args[:1], want_body=True, line=line,
-                                 raw=True)
-            data = body if isinstance(body, (bytes, bytearray)) else str(body).encode()
-            with open(str(args[1]), "wb") as handle:
-                handle.write(data)
+            self._download(args, line)
             return None
         return super().call(func, args, line)
+
+    @staticmethod
+    def _options(args):
+        """Trailing DICT argument: {TIMEOUT, HEADERS, BODY}."""
+        if args and isinstance(args[-1], AbasicDict):
+            options = {str(k).upper(): v
+                       for k, v in args[-1].data.items()}
+            return args[:-1], options
+        return args, {}
+
+    def _download(self, args, line):
+        url, path = str(args[0]), str(args[1])
+        rest, options = self._options(list(args[2:]))
+        headers_opt = options.get("HEADERS")
+        header_map = self._header_map(headers_opt)
+        timeout = float(options.get("TIMEOUT", rest[0] if rest else 30.0))
+        request = _urllib_request.Request(url, method="GET",
+                                          headers=header_map)
+        try:
+            with _urllib_request.urlopen(request, timeout=timeout) as response:
+                with open(path, "wb") as handle:
+                    while True:
+                        chunk = response.read(65536)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
+        except _urllib_request.HTTPError as exc:
+            raise RuntimeAbasicError(
+                "HttpException", f"HTTP.DOWNLOAD {url} failed: {exc.code} "
+                f"{exc.reason}", line) from None
+        except (_urllib_request.URLError, OSError) as exc:
+            raise RuntimeAbasicError(
+                "HttpException", f"HTTP.DOWNLOAD {url} failed: {exc}",
+                line) from None
+
+    @staticmethod
+    def _header_map(headers):
+        if isinstance(headers, AbasicDict):
+            return {str(k): str(v) for k, v in headers.data.items()}
+        return {}
 
     def _request(self, method, args, want_body, line, raw=False):
         if method is None:
@@ -580,14 +683,16 @@ class HttpModule(Module):
         if not args:
             raise RuntimeAbasicError("ArgumentException",
                                     "HTTP: missing URL", line)
+        args, options = self._options(list(args))
         url = str(args[0])
-        body = args[1] if len(args) > 1 else None
-        headers = args[2] if len(args) > 2 else None
-        timeout = float(args[3]) if len(args) > 3 else 30.0
-        if isinstance(headers, AbasicDict):
-            header_map = {str(k): str(v) for k, v in headers.data.items()}
-        else:
-            header_map = {}
+        body = args[1] if len(args) > 1 else options.get("BODY")
+        if body is None and "BODY" in options:
+            body = options["BODY"]
+        header_map = self._header_map(options.get("HEADERS"))
+        if len(args) > 2 and header_map == {}:
+            header_map = self._header_map(args[2])
+        timeout = float(options.get("TIMEOUT",
+                                    args[3] if len(args) > 3 else 30.0))
         data = None
         if body is not None:
             if isinstance(body, (bytes, bytearray)):
@@ -602,7 +707,17 @@ class HttpModule(Module):
                 status = response.status
                 response_headers = AbasicDict(
                     {k: v for k, v in response.headers.items()})
-                payload = response.read()
+                cookies = AbasicDict()
+                for value in response.headers.get_all("Set-Cookie") or []:
+                    pair = value.split(";", 1)[0]
+                    if "=" in pair:
+                        name, _, cvalue = pair.partition("=")
+                        cookies.data[name.strip()] = cvalue.strip()
+                final_url = response.geturl()
+                if raw:
+                    payload = response.read()
+                else:
+                    payload = response.read()
         except _urllib_request.HTTPError as exc:
             raise RuntimeAbasicError(
                 "HttpException", f"HTTP {method} {url} failed: {exc.code} "
@@ -622,6 +737,7 @@ class HttpModule(Module):
             return text
         return AbasicDict({
             "status": status, "headers": response_headers, "body": text,
+            "cookies": cookies, "url": final_url,
         })
 
     def command(self, cmd, args, line=None):
@@ -802,35 +918,53 @@ class ZipModule(Module):
 
 
 class ConfigModule(Module):
-    """Simple application configuration backed by a JSON file next to the
-    program (abasic_config.json), holding a single DICT."""
+    """Application configuration backed by a JSON file, holding a single
+    DICT. By default the file sits next to the program
+    (abasic_config.json); CONFIG.USE "appname" switches to a per-user
+    file in the platform config directory instead."""
 
     name = "CONFIG"
-    _data: AbasicDict | None = None
-    _path: str | None = None
+
+    def __init__(self):
+        self._data: AbasicDict | None = None
+        self._path: str | None = None
+
+    @staticmethod
+    def user_config_path(app: str) -> str:
+        home = _os.path.expanduser("~")
+        if _sys.platform == "win32":
+            base = _os.environ.get("APPDATA", _os.path.join(home, "AppData",
+                                                            "Roaming"))
+        elif _sys.platform == "darwin":
+            base = _os.path.join(home, "Library", "Application Support")
+        else:
+            base = _os.environ.get("XDG_CONFIG_HOME",
+                                   _os.path.join(home, ".config"))
+        return _os.path.join(base, "abasic", f"{app}.config.json")
 
     def _load(self, line=None):
         import abasic.main as main_mod
-        expected = _os.path.join(main_mod.current_script_dir(),
-                                 "abasic_config.json")
-        if ConfigModule._path != expected:
-            ConfigModule._path = expected
-            ConfigModule._data = None
-        if ConfigModule._data is None:
-            if _os.path.exists(ConfigModule._path):
+        if self._path is None:
+            self._path = _os.path.join(main_mod.current_script_dir(),
+                                       "abasic_config.json")
+        if self._data is None:
+            if _os.path.exists(self._path):
                 try:
-                    with open(ConfigModule._path, "r", encoding="utf-8") as fh:
-                        ConfigModule._data = AbasicDict(
+                    with open(self._path, "r", encoding="utf-8") as fh:
+                        self._data = AbasicDict(
                             _json_to_abasic(_json.load(fh)).data)
                 except (OSError, ValueError):
-                    ConfigModule._data = AbasicDict()
+                    self._data = AbasicDict()
             else:
-                ConfigModule._data = AbasicDict()
-        return ConfigModule._data
+                self._data = AbasicDict()
+        return self._data
 
     def _save(self, line=None):
         data = self._load(line)
-        with open(ConfigModule._path, "w", encoding="utf-8") as fh:
+        parent = _os.path.dirname(self._path)
+        if parent and not _os.path.isdir(parent):
+            _os.makedirs(parent, exist_ok=True)
+        with open(self._path, "w", encoding="utf-8") as fh:
             _json.dump(_abasic_to_json(data), fh, indent=2, ensure_ascii=False)
 
     def call(self, func, args, line=None):
@@ -845,11 +979,196 @@ class ConfigModule(Module):
             data.data[str(args[0])] = args[1]
             self._save(line)
             return None
-        if func == "REMOVE" and len(args) == 1:
+        if func in ("REMOVE", "DELETE") and len(args) == 1:
             data = self._load(line)
             data.data.pop(str(args[0]), None)
             self._save(line)
             return None
+        if func == "HAS" and len(args) == 1:
+            return str(args[0]) in self._load(line).data
+        if func == "USE" and len(args) == 1:
+            self._path = self.user_config_path(str(args[0]))
+            self._data = None
+            return None
+        return super().call(func, args, line)
+
+    def command(self, cmd, args, line=None):
+        return self.call(cmd, args, line)
+
+
+class JobsModule(Module):
+    """Background execution: run a parameterless SUB or FUNCTION on a
+    worker thread. The GUI must only be touched again after JOBS.WAIT."""
+
+    name = "JOBS"
+
+    def __init__(self):
+        self.interp = None
+        self.jobs: dict = {}
+
+    def _state(self, name, line):
+        state = self.jobs.get(name)
+        if state is None:
+            raise RuntimeAbasicError("ValueException",
+                                    f"unknown job '{name}'", line)
+        return state
+
+    def call(self, func, args, line=None):
+        import threading
+        if func == "SPAWN" and len(args) >= 1:
+            name = str(args[0])
+            target = str(args[1]) if len(args) > 1 else name
+            interp = self.interp
+            if interp is None:  # pragma: no cover - wiring
+                raise RuntimeAbasicError(
+                    "ValueException", "JOBS has no interpreter", line)
+            if target not in interp.subs and target not in interp.functions:
+                raise RuntimeAbasicError(
+                    "ValueException",
+                    f"JOBS.SPAWN: no SUB or FUNCTION named '{target}'", line)
+            old = self.jobs.get(name)
+            if old is not None and not old["done"]:
+                raise RuntimeAbasicError(
+                    "ValueException", f"job '{name}' is already running",
+                    line)
+            state = {"done": False, "result": None, "error": None}
+
+            def run():
+                try:
+                    state["result"] = interp.call_thread_target(
+                        target, line)
+                except AbasicError as exc:
+                    state["error"] = str(exc)
+                except Exception as exc:  # worker failures surface in RESULT
+                    state["error"] = f"{type(exc).__name__}: {exc}"
+                finally:
+                    state["done"] = True
+
+            thread = threading.Thread(target=run, daemon=True,
+                                      name=f"abasic-job-{name}")
+            state["thread"] = thread
+            self.jobs[name] = state
+            thread.start()
+            return None
+        if func == "RUNNING" and len(args) == 1:
+            state = self._state(str(args[0]), line)
+            return not state["done"]
+        if func == "DONE" and len(args) == 1:
+            return self._state(str(args[0]), line)["done"]
+        if func == "WAIT" and len(args) >= 1:
+            state = self._state(str(args[0]), line)
+            timeout = float(args[1]) if len(args) > 1 else None
+            state["thread"].join(timeout)
+            return state["done"]
+        if func == "RESULT" and len(args) == 1:
+            state = self._state(str(args[0]), line)
+            if not state["done"]:
+                raise RuntimeAbasicError(
+                    "ValueException",
+                    f"job '{args[0]}' is still running", line)
+            if state["error"] is not None:
+                raise RuntimeAbasicError(
+                    "JobException",
+                    f"job '{args[0]}' failed: {state['error']}", line)
+            return state["result"]
+        if func == "ERROR" and len(args) == 1:
+            state = self._state(str(args[0]), line)
+            return state["error"] if state["done"] else None
+        if func == "COUNT" and not args:
+            return len(self.jobs)
+        return super().call(func, args, line)
+
+    def command(self, cmd, args, line=None):
+        return self.call(cmd, args, line)
+
+
+class PasswordModule(Module):
+    """Password strength scoring for professional login forms."""
+
+    name = "PASSWORD"
+
+    @staticmethod
+    def _score(password: str) -> int:
+        score = 0
+        length = len(password)
+        if length >= 8:
+            score += 25
+        if length >= 12:
+            score += 15
+        if any(c.islower() for c in password):
+            score += 15
+        if any(c.isupper() for c in password):
+            score += 15
+        if any(c.isdigit() for c in password):
+            score += 15
+        if any(not c.isalnum() for c in password):
+            score += 15
+        if length < 6:
+            score = min(score, 20)
+        return min(score, 100)
+
+    def call(self, func, args, line=None):
+        if func in ("STRENGTH", "SCORE") and len(args) == 1:
+            return self._score(str(args[0] or ""))
+        if func == "LABEL" and len(args) == 1:
+            score = self._score(str(args[0] or ""))
+            if score < 25:
+                return "VERY WEAK"
+            if score < 45:
+                return "WEAK"
+            if score < 65:
+                return "FAIR"
+            if score < 85:
+                return "STRONG"
+            return "VERY STRONG"
+        if func == "VALID" and len(args) >= 2:
+            password = str(args[0] or "")
+            minimum = int(args[1])
+            return len(password) >= minimum and self._score(password) >= 45
+        return super().call(func, args, line)
+
+    def command(self, cmd, args, line=None):
+        return self.call(cmd, args, line)
+
+
+class PrintModule(Module):
+    """Printing and PDF export. PRINT.TEXT accumulates lines,
+    PRINT.PAGEBREAK ends a page; PRINT.PDFSAVE writes the buffer as a
+    PDF, PRINT.DIALOG / PRINT.PREVIEW / PRINT.SETUP use the platform
+    print dialogs (require a GUI)."""
+
+    name = "PRINT"
+
+    def _buffer(self):
+        from .gui.printing import buffer
+        return buffer()
+
+    def call(self, func, args, line=None):
+        if func == "TEXT" and len(args) >= 1:
+            self._buffer().add_line(" ".join(str(a) for a in args))
+            return None
+        if func == "PAGEBREAK" and not args:
+            self._buffer().page_break()
+            return None
+        if func == "CLEAR" and not args:
+            self._buffer().clear()
+            return None
+        if func == "PDFSAVE" and len(args) >= 1:
+            from .gui.printing import write_pdf
+            pages = self._buffer().pages
+            title = str(args[1]) if len(args) > 1 else ""
+            return write_pdf(pages, str(args[0]), title)
+        if func == "SETUP" and not args:
+            from .gui.printing import page_setup
+            page_setup(line)
+            return None
+        if func == "PREVIEW" and not args:
+            from .gui.printing import preview
+            preview(line)
+            return None
+        if func == "DIALOG" and not args:
+            from .gui.printing import print_dialog
+            return print_dialog(line)
         return super().call(func, args, line)
 
     def command(self, cmd, args, line=None):
@@ -911,4 +1230,7 @@ def create_modules() -> dict:
         "ZIP": ZipModule(),
         "CONFIG": ConfigModule(),
         "CLIPBOARD": ClipboardModule(),
+        "JOBS": JobsModule(),
+        "PASSWORD": PasswordModule(),
+        "PRINT": PrintModule(),
     }
