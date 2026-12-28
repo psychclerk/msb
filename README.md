@@ -997,7 +997,7 @@ wTimer            timer (TIMER.*)
 ### Creating and addressing controls
 
 ```basic
-' type, x, y, width, height, parent (0 = the window), unique name
+' type, x, y, width, height, parent (0 = the window), name [, owner]
 WCONTROL wStatic       20  20 200  30 0 "lblTitle"
 WCONTROL wEditbox      20  60 250  30 0 "txtName"
 WCONTROL wButton      20 200 120  35 0 "btnSave"
@@ -1007,6 +1007,20 @@ Every control is addressed **by name**, never by a numeric id. The
 parent can be `0` (the most recent window) or the name of a window,
 panel, splitter pane, layout container or tab (`"tc.tab0"` is the
 first tab of a tab control).
+
+The argument order after the parent is fixed by convention: the
+**widget's unique name comes first**, then the optional **owner window
+name** last. The owner is only needed when the parent is `0` and the
+control belongs to a window other than the most recent one:
+
+```basic
+WCONTROL wToolbar 0 0 0 34 "tbMain" "mainWindow"
+WCONTROL wListbox 0 0 0 0 "navPanel" "lbOutline" "mainWindow"
+```
+
+In the second line `"navPanel"` is the parent, `"lbOutline"` the
+widget name, and `"mainWindow"` the owner. When the parent already
+establishes the window (any non-`0` parent), the owner is omitted.
 
 ### Control properties
 
