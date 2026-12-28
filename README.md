@@ -1658,6 +1658,7 @@ The harness works in the plain Windows console and writes nothing to disk.
 python -m abasic program.bas              ' run
 python -m abasic --check program.bas      ' full compile: parse + semantic analysis
 python -m abasic --deps program.bas       ' required standard-library modules
+python -m abasic --jit program.bas        ' compile to a .py file and run it
 python -m abasic --build program.bas      ' build a self-contained executable
 python -m abasic --tokens program.bas     ' inspect the token stream
 python -m abasic --ast program.bas        ' inspect the syntax tree
@@ -1689,6 +1690,26 @@ Build modes:
   the modules the program actually uses, program stored pre-compiled.
 - `--debug`: the full runtime plus your original source embedded for
   inspection.
+
+### --jit: run compiled
+
+`--jit` translates the program's AST into a real Python file next to the
+source (`program.jit.py`) and runs it:
+
+```
+python -m abasic --jit program.bas
+jit: compiled program.bas -> program.jit.py
+```
+
+The generated file is plain Python: control flow, loops, FUNCTIONs,
+SUBs, classes and modules become native Python constructs, while
+builtins, the standard modules, GUI commands and events delegate to the
+same runtime the interpreter uses — so behaviour is identical (the
+in-language test suite passes under both). The `.jit.py` file is kept:
+run it directly with `python program.jit.py` (arguments after it reach
+`KWARGS`). `--jit` first runs the same semantic check as `--check` and
+refuses to compile a program that does not.
+
 
 ---
 

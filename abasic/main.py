@@ -4,6 +4,8 @@ Usage:
     abasic program.bas [args...]          run a program
     abasic --check program.bas            compile: lex, parse, semantic check
     abasic --deps program.bas             list required stdlib modules
+    abasic --jit program.bas              compile to a .py file and run it
+        --jitout                           keep the generated .py (default)
     abasic --build program.bas            build a self-contained executable
         -o out.pyz                        output path (default: program.pyz)
         --debug                           debug build (full package + source)
@@ -90,6 +92,29 @@ def run(path: str, user_args: list[str], out=None) -> int:
     return 0
 
 
+def _jit_run(path: str, user_args: list[str], output_path=None) -> int:
+    """--jit: compile the AST to a Python file, then execute that file."""
+    import subprocess
+
+    from .compiler import compile_to_python, semantic_check
+    program = parse(_read_source(path))
+    warnings = semantic_check(program)
+    for warning in warnings:
+        print(f"warning: {warning}")
+    output = output_path or os.path.splitext(path)[0] + ".jit.py"
+    compile_to_python(program, path, output)
+    print(f"jit: compiled {path} -> {output}")
+    completed = subprocess.run(
+        [sys.executable, output] + user_args,
+        cwd=os.path.dirname(os.path.abspath(path)) or None)
+    return completed.returncode
+
+
+def _read_source(path: str) -> str:
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read()
+
+
 def main(argv: list[str] | None = None) -> int:
     global _script_dir
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -101,8 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     index = 0
     while index < len(argv):
         arg = argv[index]
-        if arg in ("--check", "--tokens", "--ast", "--deps", "--build") \
-                and path is None:
+        if arg in ("--check", "--tokens", "--ast", "--deps", "--build",
+                   "--jit") and path is None:
             mode = arg[2:]
         elif arg == "-o" and index + 1 < len(argv):
             index += 1
@@ -155,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
             output = output_path or os.path.splitext(path)[0] + ".pyz"
             build_executable(path, output, mode=build_mode)
             return 0
+        if mode == "jit":
+            return _jit_run(path, rest, output_path)
         interpreter = Interpreter(program, script_path=path,
                                   program_args=[path] + rest)
         interpreter.run()

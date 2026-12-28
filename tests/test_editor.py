@@ -141,3 +141,49 @@ def test_editor_save_writes_file(tmp_path, monkeypatch):
     assert "' saved by test" in sample.read_text()
     assert interp.global_scope.vars["tabDirty"].items[0] is False
     assert manager.windows["mainWindow"].title == "ABasic:demo.bas"
+
+
+def test_recent_files_submenu_is_dynamic(tmp_path, monkeypatch):
+    sample = tmp_path / "demo.bas"
+    sample.write_text(SAMPLE)
+    interp = build_editor(tmp_path, monkeypatch, sample)
+    manager = interp.gui
+    recentPaths = interp.global_scope.vars["recentPaths"]
+
+    recent_menu = manager.menus["mainMenu.File.Recent"]["wx_menu"]
+    interp.call_sub("refreshRecentMenu", [], 0)
+    recentPaths.call("CLEAR", [], 0)
+    interp.call_sub("refreshRecentMenu", [], 0)
+    assert recent_menu.GetMenuItemCount() == 0, \
+        "the Recent submenu starts empty"
+
+    other = tmp_path / "second.bas"
+    other.write_text(SAMPLE)
+
+    def call(name, arg):
+        from abasic import ast_nodes as ast
+        interp.call_sub(name, [ast.Arg(name=None,
+                                       value=ast.StrLit(value=str(arg),
+                                                        line=0))], 0)
+        manager.process_events(0.2)
+
+    call("rememberRecent", sample)
+    call("rememberRecent", other)
+    assert recent_menu.GetMenuItemCount() == 2
+    assert recent_menu.FindItemByPosition(0).GetItemLabelText() \
+        == str(other)
+    assert recent_menu.FindItemByPosition(1).GetItemLabelText() \
+        == str(sample)
+
+    call("rememberRecent", sample)
+    assert recent_menu.GetMenuItemCount() == 2, \
+        "re-opening a file moves it to the top instead of duplicating"
+    assert recent_menu.FindItemByPosition(0).GetItemLabelText() \
+        == str(sample)
+
+    assert "mainMenu.File.Recent" in manager.menus
+    file_menu = manager.menus["mainMenu.File"]["wx_menu"]
+    labels = [file_menu.FindItemByPosition(i).GetItemLabelText()
+              for i in range(file_menu.GetMenuItemCount())]
+    assert labels.count("") == 2, \
+        f"the File menu should have two separators, got {labels}"

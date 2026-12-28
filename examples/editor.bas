@@ -24,11 +24,9 @@ CREATEMENU "mainMenu"
 ADDMENU "mainMenu", "File"
 ADDMENUITEM "mainMenu", "File", "New", "mNew"
 ADDMENUITEM "mainMenu", "File", "Open...", "mOpen"
-ADDMENUITEM "mainMenu", "File", "-", "mRecent0"
-ADDMENUITEM "mainMenu", "File", "-", "mRecent1"
-ADDMENUITEM "mainMenu", "File", "-", "mRecent2"
-ADDMENUITEM "mainMenu", "File", "-", "mRecent3"
-ADDMENUITEM "mainMenu", "File", "-", "mRecent4"
+ADDMENUSEPARATOR "mainMenu", "File"
+ADDMENU "mainMenu.File", "Recent"
+ADDMENUSEPARATOR "mainMenu", "File"
 ADDMENUITEM "mainMenu", "File", "Save", "mSave"
 ADDMENUITEM "mainMenu", "File", "Save As...", "mSaveAs"
 ADDMENUITEM "mainMenu", "File", "Close Tab", "mCloseTab"
@@ -85,6 +83,7 @@ editorFont = "Consolas,10"
 editorSize = 10
 caretBlock = TRUE
 DEFLIST recentPaths
+DEFLIST recentItems
 DEFINT bufferCount
 DEFINT runJob
 
@@ -784,20 +783,19 @@ SUB loadRecent()
 ENDSUB
 
 SUB refreshRecentMenu()
+    ' the Recent submenu is rebuilt on every change: the current items
+    ' are removed and re-added from recentPaths, so the menu is always
+    ' exactly as long as the list
     DEFINT i
-    DEFSTR path
-    FOR i = 0 TO 4
-        path = ""
-        IF i < recentPaths.COUNT THEN
-            path = recentPaths[i]
-        ENDIF
-        IF path = "" THEN
-            SETMENULABEL "mRecent" + STR$(i), "-"
-            MENU.DISABLE "mRecent" + STR$(i)
-        ELSE
-            SETMENULABEL "mRecent" + STR$(i), STR$(i + 1) + " " + path
-            MENU.ENABLE "mRecent" + STR$(i)
-        ENDIF
+    DEFSTR item
+    FOR i = 0 TO recentItems.COUNT - 1
+        REMOVEMENUITEM recentItems[i]
+    NEXT
+    recentItems.CLEAR()
+    FOR i = 0 TO recentPaths.COUNT - 1
+        item = "mRecent" + STR$(i)
+        ADDMENUITEM "mainMenu.File.Recent", recentPaths[i], item
+        recentItems.ADD(item)
     NEXT
 ENDSUB
 
@@ -909,7 +907,7 @@ SUB checkRun()
     runActive = FALSE
     out = PROCESS.RESULT(runJob)
     IF out <> "" THEN
-        MESSAGEBOX out, "Run output"
+        PRINT out
     ENDIF
     STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
 ENDSUB
