@@ -214,11 +214,11 @@ class SemanticChecker:
             for decl in decls:
                 self._collect_calls(decl.body, referenced)
         for name in sorted(self.functions):
-            if name not in referenced:
+            if name not in referenced and name.upper() not in referenced:
                 self.warnings.append(
                     f"FUNCTION '{name}' is never called")
         for name in sorted(self.subs):
-            if name not in referenced:
+            if name not in referenced and name.upper() not in referenced:
                 self.warnings.append(f"SUB '{name}' is never called")
 
     def _collect_calls(self, body, referenced):
@@ -228,6 +228,8 @@ class SemanticChecker:
     def _collect_calls_stmt(self, stmt, referenced):
         if isinstance(stmt, ast.CallExpr):
             referenced.add(stmt.callee)
+        if isinstance(stmt, ast.CommandStmt) and "." not in stmt.name:
+            referenced.add(stmt.name.upper())
         for field_value in vars(stmt).values():
             self._collect_calls_value(field_value, referenced)
 

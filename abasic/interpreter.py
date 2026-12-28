@@ -137,7 +137,8 @@ class ErrObject(AbasicObject):
     def member(self, name, line=None):
         error = self.interp.last_error
         if name == "TYPE":
-            return error.kind if error is not None else None
+            return getattr(error, "kind", "CompileError") \
+                if error is not None else None
         if name == "MESSAGE":
             return error.message if error is not None else None
         if name == "LINE":
@@ -504,10 +505,11 @@ class Interpreter:
                 self.exec_block(stmt.body, Scope(scope))
             except ReturnSignal:
                 raise
-            except RuntimeAbasicError as exc:
+            except (RuntimeAbasicError, CompileError) as exc:
+                kind = getattr(exc, "kind", "CompileError")
                 self.last_error = exc
                 for type_name, var, catch_body in stmt.catches:
-                    if type_name == "Exception" or exc.kind == type_name:
+                    if type_name == "Exception" or kind == type_name:
                         catch_scope = Scope(scope)
                         if var:
                             catch_scope.vars[var] = exc.message
