@@ -1320,9 +1320,9 @@ SUBID "txtCode" ON CHANGE
 ENDSUB
 ```
 
-The editor draws its own caret overlay, so the caret stays visible with
-every theme. The caret line gets a subtle background tint from the
-active theme.
+The editor uses Scintilla's native caret (blinking, BLOCK or LINE via
+`CODE.SETCARET`), so typing stays fast. The caret line gets a subtle
+background tint from the active theme.
 
 Editor events: `CHANGE`, `CURSORCHANGE`, `SELECTIONCHANGE`, `SCROLL`,
 `SAVE` (Ctrl+S), `GOTFOCUS`, `LOSTFOCUS`, `KEYDOWN`, `KEYUP`.
@@ -1436,7 +1436,7 @@ THEME.SET "DARK"       ' or "LIGHT", "SYSTEM"
 With the default `SYSTEM` theme, windows use the classic light gray
 (`SYS_COLOUR_BTNFACE`) rather than the wx/GTK default; `LIGHT` and `DARK`
 recolor windows and controls explicitly. The code editor picks up the
-theme for its syntax colours, caret-line tint and caret overlay.
+theme for its syntax colours, caret and caret-line tint.
 
 ### Keyboard shortcuts
 
