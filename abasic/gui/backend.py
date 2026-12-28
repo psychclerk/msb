@@ -3339,6 +3339,18 @@ class GuiManager:
             return declared
         window = self.require_window(key, line)
         if window.statusbar is None:
+            existing = window.widget.GetStatusBar()
+            if existing is not None:
+                control = self.controls.get(f"{window.name}.statusbar")
+                if control is not None and control.widget is existing:
+                    window.statusbar = control
+                    return control
+                window.statusbar = Control(
+                    f"{window.name}.statusbar", "wStatusbar", existing,
+                    window.name, window.name, 0, 0, 0, 24)
+                window.statusbar.extra = {"fields": 1}
+                self.controls[window.statusbar.name] = window.statusbar
+                return window.statusbar
             # Record the reference client before creation so the pass
             # after creation compresses controls sized for the larger
             # area into the remaining space, instead of ending over the
@@ -3388,6 +3400,24 @@ class GuiManager:
                 "GuiException", f"'{control.name}' is not a wBrowser", line)
         return control
 
+    def _browser_ready(self, control, line=None):
+        import wx
+        widget = control.widget
+        if control.extra.get("engine") != "webview":
+            return
+        deadline = 5.0
+        waited = 0.0
+        while waited < deadline:
+            try:
+                busy = widget.IsBusy()
+            except Exception:
+                busy = False
+            if not busy:
+                break
+            self.process_events(0.05)
+            waited += 0.05
+        self.process_events(0.02)
+
     def _browser_evaljs(self, args, line):
         control = self._browser(args, line)
         if len(args) < 2:
@@ -3400,7 +3430,9 @@ class GuiManager:
                 f"'{control.name}' has no JavaScript engine", line)
         import json as _json
         script = str(args[1])
+        self._browser_ready(control, line)
         widget.RunScript(script)
+        self.process_events(0.02)
         return None
 
     def _browser_calljs(self, args, line):
@@ -3418,7 +3450,9 @@ class GuiManager:
         call_args = [str(a) for a in args[2:]]
         script = f"{fn}(" + ", ".join(
             _json_quote(a) for a in call_args) + ")"
+        self._browser_ready(control, line)
         widget.RunScript(script)
+        self.process_events(0.02)
         return None
 
     def _browser_onnavigate(self, args, line):
@@ -3972,6 +4006,16 @@ class GuiManager:
         ("COMBO", "CLEAR"): _combo_clear,
         ("COMBO", "SELECT"): _combo_select,
         ("BROWSER", "ONNAVIGATE"): _browser_onnavigate,
+        ("BROWSER", "BACK"): lambda self, args, line: self._browser_nav(
+            self._browser(args, line), "BACK"),
+        ("BROWSER", "FORWARD"): lambda self, args, line: self._browser_nav(
+            self._browser(args, line), "FORWARD"),
+        ("BROWSER", "RELOAD"): lambda self, args, line: self._browser_nav(
+            self._browser(args, line), "RELOAD"),
+        ("BROWSER", "STOP"): lambda self, args, line: self._browser_nav(
+            self._browser(args, line), "STOP"),
+        ("BROWSER", "EVALJS"): _browser_evaljs,
+        ("BROWSER", "CALLJS"): _browser_calljs,
         ("FOCUS", "NEXT"): lambda self, args, line: self._focus_next(
             args, line, 1),
         ("FOCUS", "PREV"): lambda self, args, line: self._focus_next(
@@ -4005,21 +4049,11 @@ class GuiManager:
         ("TAB", "COUNT"): _tab_count,
         ("TAB", "GETSELECTED"): _tab_getselected,
         ("TAB", "GETNAME"): _tab_getname,
-        ("BROWSER", "BACK"): lambda self, args, line: self._browser_nav(
-            self._browser(args, line), "BACK"),
-        ("BROWSER", "FORWARD"): lambda self, args, line: self._browser_nav(
-            self._browser(args, line), "FORWARD"),
-        ("BROWSER", "RELOAD"): lambda self, args, line: self._browser_nav(
-            self._browser(args, line), "RELOAD"),
-        ("BROWSER", "STOP"): lambda self, args, line: self._browser_nav(
-            self._browser(args, line), "STOP"),
         ("LISTBOX", "GETSELECTED"): _lb_getselected,
         ("FOCUS", "NEXT"): lambda self, args, line: self._focus_next(
             args, line, 1),
         ("FOCUS", "PREV"): lambda self, args, line: self._focus_next(
             args, line, -1),
-        ("BROWSER", "EVALJS"): _browser_evaljs,
-        ("BROWSER", "CALLJS"): _browser_calljs,
         ("WIZARD", "RUN"): _wizard_run,
     }
 

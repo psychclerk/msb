@@ -1402,6 +1402,10 @@ class Interpreter:
             if upper == "APP" and scope.declared(node.obj.name) is None:
                 return self.app_member(node.name, node.line)
         obj = self.eval(node.obj, scope)
+        if obj is None:
+            raise RuntimeAbasicError(
+                "NullReferenceException",
+                f"NULL used as an object (member '{node.name}')", node.line)
         if isinstance(obj, AbasicList) and node.name == "COUNT":
             return obj.count
         if isinstance(obj, AbasicDict) and node.name == "COUNT":
@@ -1483,6 +1487,10 @@ class Interpreter:
                         f"unknown function '{upper}.{node.name}'", node.line)
         obj = self.eval(node.obj, scope)
         args = [self.eval_arg(a, scope) for a in node.args]
+        if obj is None:
+            raise RuntimeAbasicError(
+                "NullReferenceException",
+                f"NULL used as an object (method '{node.name}')", node.line)
         if isinstance(obj, (AbasicList, AbasicDict, AbasicObject)):
             try:
                 return obj.call(node.name, args, node.line)

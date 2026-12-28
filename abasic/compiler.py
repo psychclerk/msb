@@ -84,6 +84,7 @@ class SemanticChecker:
     def run(self) -> list[str]:
         self._hoist(self.program.body)
         gscope = Scope()
+        self.gscope = gscope
         for name in self.functions:
             gscope.declare(name)
         for name in self.subs:
@@ -174,7 +175,7 @@ class SemanticChecker:
                 self.check_expr(inner.value, cscope, False, False)
 
     def _check_module(self, name, body):
-        mscope = Scope()
+        mscope = Scope(getattr(self, "gscope", None))
         for inner in body:
             if isinstance(inner, ast.ConstDecl):
                 mscope.declare(inner.name)
@@ -230,6 +231,11 @@ class SemanticChecker:
             referenced.add(stmt.callee)
         if isinstance(stmt, ast.CommandStmt) and "." not in stmt.name:
             referenced.add(stmt.name.upper())
+        if isinstance(stmt, ast.CommandStmt) and \
+                stmt.name.upper() == "JOBS.SPAWN":
+            for arg in stmt.args:
+                if isinstance(arg, ast.StrLit):
+                    referenced.add(arg.value)
         for field_value in vars(stmt).values():
             self._collect_calls_value(field_value, referenced)
 
@@ -377,6 +383,12 @@ class SemanticChecker:
     check_SubDecl = check_FunctionDecl
     check_EventDecl = check_FunctionDecl
     check_AppEventDecl = check_FunctionDecl
+
+    def check_ClassDecl(self, stmt, scope, in_loop, in_callable, block):
+        pass  # members are checked by _check_class
+
+    def check_ModuleDecl(self, stmt, scope, in_loop, in_callable, block):
+        pass  # members are checked by _check_module
 
     def check_WControlStmt(self, stmt, scope, in_loop, in_callable, block):
         if stmt.ctype not in CONTROL_TYPES:
