@@ -1576,6 +1576,7 @@ terminates immediately.
 | `examples/data.bas` | JSON, CSV, SQLite transactions, parameterized queries, HTTP |
 | `examples/prodemo.bas` | Tour of the professional-grade additions: classes, layout, printing, JOBS, CONFIG |
 | `examples/editor.bas` | A code editor IDE written in ABasic: multi-tab editing, menus, icon toolbar, Find/Replace dialog, navigation panel |
+| `examples/editor1.bas` | The same editor written without one absolute coordinate: docking (TOP/LEFT/FILL), wVbox/wHbox sizers and the FLEX property place everything |
 | `examples/demogui.bas` | Six-tab tour of the GUI toolkit: every widget, dialogs, browser, canvas, themes |
 | `examples/test.bas` | In-language regression suite: 338 checks over the whole implementation |
 | `tests/` | Pytest suite covering the language, stdlib, compiler, GUI and the editor |
@@ -1591,6 +1592,10 @@ Or the editor — the ABasic IDE, written in ABasic itself:
 ```
 python -m abasic examples/editor.bas examples/hello.bas
 ```
+
+`examples/editor1.bas` is the same IDE laid out purely with docking and
+sizers — compare the two to see both layout styles:
+`python -m abasic examples/editor1.bas`.
 
 Run the in-language test suite (prints `PASS`/`FAIL` per check and ends
 with `CHECKS: n  FAILURES: m`):

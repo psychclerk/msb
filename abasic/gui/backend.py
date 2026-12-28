@@ -284,11 +284,25 @@ class GuiManager:
                 self.app.Yield(True)
                 wx.MilliSleep(5)
             return
-        stop = wx.Timer()
-        stop.Bind(wx.EVT_TIMER, lambda _e: loop.Exit())
-        stop.Start(max(int(seconds * 1000), 1), wx.TIMER_ONE_SHOT)
-        loop.Run()
-        stop.Stop()
+        # No loop is running (headless tests, console pumps). Drive the
+        # loop manually and stay bounded by construction: a loop.Run()
+        # here depended on a one-shot wx.Timer to come back and has been
+        # seen never returning under GTK.
+        previous = wx.EventLoopBase.GetActive()
+        activator = wx.EventLoopActivator(loop)
+        try:
+            import time
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                while loop.Pending():
+                    loop.Dispatch()
+                self.app.ProcessPendingEvents()
+                self.app.Yield(True)
+                wx.MilliSleep(5)
+        finally:
+            del activator
+            if previous is not None:
+                wx.EventLoopActivator(previous)
 
     def require_control(self, name, line=None) -> Control:
         control = self.controls.get(str(name))
