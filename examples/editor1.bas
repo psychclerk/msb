@@ -122,9 +122,9 @@ WCONTROL wPanel 0 0 210 0 0 "navPanel" "mainWindow"
 SETDOCK "navPanel", "LEFT"
 LAYOUT.SET "navPanel", "VERTICAL"
 LAYOUT.SPACING "navPanel", 6
-WCONTROL wStatic 0 0 0 0 "navPanel" "lblOutline" "mainWindow"
+WCONTROL wStatic 0 0 0 0 "navPanel" "lblOutline"
 SETTEXT "lblOutline", "Code Navigation"
-WCONTROL wListbox 0 0 0 0 "navPanel" "lbOutline" "mainWindow"
+WCONTROL wListbox 0 0 0 0 "navPanel" "lbOutline"
 SETCONTROLPROP "lbOutline", "FLEX", 1
 
 ' ---------------------------------------------------------------- tabbed editors
@@ -689,7 +689,7 @@ SUB openBuffer(path AS STRING, title AS STRING)
     LAYOUT.SPACING pageName, 2
     edName = "ed" + STR$(bufferCount)
     bufferCount = bufferCount + 1
-    WCONTROL wCodeEditor 0 0 0 0 pageName edName "mainWindow"
+    WCONTROL wCodeEditor 0 0 0 0 pageName edName
     SETCONTROLPROP edName, "FLEX", 1
     CODE.SETLANGUAGE edName, "ABASIC"
     CODE.SETTHEME edName, editorTheme
@@ -939,30 +939,30 @@ SUB showFind()
     ENDIF
     findBuilt = TRUE
     WIN "findWin" 380 210 "Find / Replace"
-    WCONTROL wVbox 0 0 0 0 "findWin" "fbox" "findWin"
+    WCONTROL wVbox 0 0 0 0 "findWin" "fbox"
     LAYOUT.SET "fbox", "VERTICAL"
     LAYOUT.SPACING "fbox", 10
-    WCONTROL wHbox 0 0 0 0 "fbox" "frow1" "findWin"
-    WCONTROL wStatic 0 0 0 0 "frow1" "lblFind" "findWin"
+    WCONTROL wHbox 0 0 0 0 "fbox" "frow1"
+    WCONTROL wStatic 0 0 0 0 "frow1" "lblFind"
     SETTEXT "lblFind", "Find:"
-    WCONTROL wEditbox 0 0 0 0 "frow1" "txtFind" "findWin"
+    WCONTROL wEditbox 0 0 0 0 "frow1" "txtFind"
     SETCONTROLPROP "txtFind", "FLEX", 1
-    WCONTROL wHbox 0 0 0 0 "fbox" "frow2" "findWin"
-    WCONTROL wStatic 0 0 0 0 "frow2" "lblReplace" "findWin"
+    WCONTROL wHbox 0 0 0 0 "fbox" "frow2"
+    WCONTROL wStatic 0 0 0 0 "frow2" "lblReplace"
     SETTEXT "lblReplace", "Replace:"
-    WCONTROL wEditbox 0 0 0 0 "frow2" "txtReplace" "findWin"
+    WCONTROL wEditbox 0 0 0 0 "frow2" "txtReplace"
     SETCONTROLPROP "txtReplace", "FLEX", 1
-    WCONTROL wHbox 0 0 0 0 "fbox" "frow3" "findWin"
-    WCONTROL wCheckbox 0 0 0 0 "frow3" "chkCase" "findWin"
+    WCONTROL wHbox 0 0 0 0 "fbox" "frow3"
+    WCONTROL wCheckbox 0 0 0 0 "frow3" "chkCase"
     SETTEXT "chkCase", "Match case"
-    WCONTROL wCheckbox 0 0 0 0 "frow3" "chkRegex" "findWin"
+    WCONTROL wCheckbox 0 0 0 0 "frow3" "chkRegex"
     SETTEXT "chkRegex", "Regex"
-    WCONTROL wHbox 0 0 0 0 "fbox" "frow4" "findWin"
-    WCONTROL wButton 0 0 0 0 "frow4" "btnFindNext" "findWin"
+    WCONTROL wHbox 0 0 0 0 "fbox" "frow4"
+    WCONTROL wButton 0 0 0 0 "frow4" "btnFindNext"
     SETTEXT "btnFindNext", "Find Next"
-    WCONTROL wButton 0 0 0 0 "frow4" "btnReplaceOne" "findWin"
+    WCONTROL wButton 0 0 0 0 "frow4" "btnReplaceOne"
     SETTEXT "btnReplaceOne", "Replace"
-    WCONTROL wButton 0 0 0 0 "frow4" "btnReplaceAll" "findWin"
+    WCONTROL wButton 0 0 0 0 "frow4" "btnReplaceAll"
     SETTEXT "btnReplaceAll", "Replace All"
     SHOWWIN "findWin"
     SETFOCUS "txtFind"
