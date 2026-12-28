@@ -2,16 +2,16 @@
 
 ABasic is a small programming language in the classic BASIC tradition,
 modernized: explicit declarations, static types, structured loops, real
-functions — and a **desktop GUI framework built into the language**, with
-automatic **high-DPI scaling**.
+functions, classes and modules — and a **desktop GUI framework built into
+the language**, with automatic **high-DPI scaling**.
 
 It is made for beginners, hobbyists and anyone who wants to write a
-program — including full windowed (GUI) programs, database tools and
-developer tools — without fighting a toolchain.
+program — including full windowed (GUI) programs, database tools,
+reporting and developer tools — without fighting a toolchain.
 
 ABasic is a pure-Python package (`abasic/`). If you have Python 3.10 or
 newer you can run ABasic programs today. It compiles its programs into
-self-contained executables too (see section 16) — no installer, no
+self-contained executables too (section 18) — no installer, no
 dependencies on the target machine.
 
 ---
@@ -57,13 +57,13 @@ A hello world looks like this:
 PRINT "Hello, world!"
 ```
 
-That is it. Save the line in a file ending in `.bas` (or `.txt`) and run it.
-
-A good first check that everything is installed correctly:
+Save it in a file ending in `.bas` (or `.txt`) and run it. A good first
+check that everything is installed correctly:
 
 ```
 python -m abasic examples/hello.bas             # console tour of the language
 python -m abasic examples/calculator.bas        # opens a working GUI calculator
+python -m abasic examples/test.bas              # in-language regression suite
 python -m abasic --check examples/data.bas      # compiles: parse + semantic analysis
 ```
 
@@ -83,15 +83,13 @@ WAIT
 ```
 
 `WIN` creates the window (in logical pixels — ABasic scales everything
-for your display automatically, see section 17), `WCONTROL` adds a
+for your display automatically, see section 19), `WCONTROL` adds a
 button, `SUBID ... ON CLICK` binds the event, and `WAIT` runs the
 application until it exits.
 
 ---
 
 ## 2. The rules of the language
-
-These few rules explain almost everything:
 
 - **Keywords are case-insensitive** (`PRINT`, `print`, `Print` all work);
   **variable names are case-sensitive** (`total` and `Total` are
@@ -103,14 +101,14 @@ These few rules explain almost everything:
   ```
 - **Static types.** A `DEFINT` variable holds whole numbers only; a
   `DEFSTR` holds text; assignments of the wrong type are errors, caught
-  at run time and flagged by the compiler (section 16).
+  at run time and flagged by the compiler (section 18).
 - **Comments** start with a single quote:
   ```basic
   ' this whole line is a comment
   DEFINT x  ' so is this trailing part
   ```
 - **Text (strings)** are written in `"double quotes"`. Escapes like `\n`
-  work inside strings.
+  and `\t` work inside strings.
 - **Several instructions on one line** are allowed, separated by
   semicolons (one per line is recommended):
   ```basic
@@ -121,43 +119,78 @@ These few rules explain almost everything:
   CONST APPNAME = "My Tool"
   ```
 
-- **IMPORT** brings any Python module into the program. The imported
-  name works like a constant: call its functions and read its
-  properties with a dot.
-  ```basic
-  IMPORT math
-  IMPORT json AS j
-  IMPORT os.path AS p
+### Line continuation
 
-  DEFNUM root
-  DEFSTR encoded
-  root = math.sqrt(16)        ' 4.0
-  PRINT math.pi               ' 3.14159...
-  encoded = j.dumps(["a", "b"])   ' ABasic lists convert automatically
-  PRINT p.join("folder", "file.txt")
-  ```
+A statement may continue on the following line by ending the first line
+with `...`:
+
+```basic
+DEFNUM big
+big = 2 + ...
+    4
+DEFSTR s
+s = "con" + ...
+    "cat"
+```
+
+This works inside command arguments too, so long GUI calls stay
+readable.
+
+### String interpolation
+
+Inside any `"..."` string, `${...}` evaluates an ABasic expression and
+inserts the result:
+
+```basic
+DEFSTR who
+who = "world"
+PRINT "Hello ${who}!"            ' Hello world!
+PRINT "n=${1 + 2}"               ' n=3
+PRINT "up=${UPPER$(who)}"        ' up=WORLD
+```
+
+Write `\${` when you want a literal `${` in the text. Any value
+interpolates (numbers, booleans, `NULL`, object members, calls).
+
+### Heredocs (triple-quoted strings)
+
+Long text — SQL, HTML, templates — is easier with `"""..."""`, which
+spans lines and keeps them verbatim:
+
+```basic
+DEFSTR query
+query = """SELECT *
+FROM users
+WHERE active = 1"""
+```
+
+### IMPORT
+
+**IMPORT** brings any Python module into the program. The imported name
+works like a constant: call its functions and read its properties with
+a dot.
+
+```basic
+IMPORT math
+IMPORT json AS j
+IMPORT os.path AS p
+
+DEFNUM root
+DEFSTR encoded
+root = math.sqrt(16)        ' 4.0
+PRINT math.pi               ' 3.14159...
+encoded = j.dumps(["a", "b"])   ' ABasic lists convert automatically
+PRINT p.join("folder", "file.txt")
+```
 
 The data types: `INTEGER`, `NUMBER` (decimals), `STRING`, `BOOLEAN`,
-`DATE`, `TIME`, `DATETIME`, `LIST`, `DICT`, `BYTES`, the handles `FILE`
-and `DB`, and `MODULE` (a Python module bound by IMPORT).
+`DATE`, `TIME`, `DATETIME`, `LIST`, `DICT`, `BYTES`, `OBJECT` (a class
+instance, section 2.8), the handles `FILE` and `DB`, and `MODULE`
+(a Python module bound by IMPORT).
 
 ---
 
-## 3. Showing output
-
-```
-PRINT "Hello"                       ' print a line
-PRINT "Total: " + STR$(total)       ' join strings with +
-PRINT a, b, c                       ' several values on one line
-PRINT                               ' empty line
-```
-
-`+` joins strings and adds numbers — it never mixes the two
-(`"Total: " + 5` is a type error; convert first with `STR$(5)`).
-
----
-
-## 4. Making decisions
+## 3. Decisions and loops
 
 ```basic
 IF age >= 18 THEN
@@ -179,9 +212,7 @@ Comparisons: `=` (equal), `<>` (not equal), `>`, `<`, `>=`, `<=`.
 Logic words: `AND`, `OR`, `NOT` (short-circuit; conditions must be
 `BOOLEAN`).
 
----
-
-## 5. Repeating things
+Loops:
 
 ```basic
 DEFINT i
@@ -205,10 +236,8 @@ DO
 UNTIL count = 10
 ```
 
-Inside any loop:
-
-- `EXIT FOR` / `EXIT WHILE` / `EXIT DO` — leave the loop
-- `CONTINUE FOR` / `CONTINUE WHILE` / `CONTINUE DO` — next turn
+Inside any loop: `EXIT FOR` / `EXIT WHILE` / `EXIT DO` leave it,
+`CONTINUE FOR` / `CONTINUE WHILE` / `CONTINUE DO` start the next turn.
 
 ```basic
 DEFINT total
@@ -229,7 +258,7 @@ after the loop ends.
 
 ---
 
-## 6. Functions and SUBs
+## 4. Functions and SUBs
 
 A `FUNCTION` returns a value; a `SUB` performs an action. Parameters can
 carry types, defaults, and be passed by keyword:
@@ -267,296 +296,100 @@ showMessage("Hello")
 Rules:
 
 - Primitives (numbers, strings, booleans) are passed **by value**;
-  lists and dictionaries are passed **by reference** — a SUB that adds
-  to a list you passed really adds to your list.
+  lists, dictionaries and objects are passed **by reference** — a SUB
+  that adds to a list you passed really adds to your list.
 - A `RETURN` inside a SUB simply ends it early.
-- Functions and SUBs may be defined anywhere in the file — they are
-  recognized from the top, so you can call before you define.
+- Functions, SUBs, classes and modules may be defined anywhere in the
+  file — they are recognized from the top, so you can call before you
+  define.
 
 ---
 
-## 7. Lists and dictionaries
+## 5. Classes
 
-Lists (zero-based):
-
-```basic
-DEFLIST colors
-
-colors.ADD("Red")
-colors.ADD("Green")
-colors.ADD("Blue")
-
-PRINT colors[0]              ' Red
-colors[0] = "Yellow"         ' replace an item
-PRINT colors.COUNT           ' 3
-colors.INSERT(1, "Pink")     ' insert at position
-PRINT colors.INDEX("Blue")   ' position of a value (-1 if absent)
-colors.REMOVE(2)             ' remove by position, returns the item
-colors.CLEAR()               ' empty the list
-```
-
-Build a list in one line: `DEFLIST marks` then `marks = [10, 20, 30]`.
-
-Dictionaries (keys are unique; read and write with `["key"]`):
+`CLASS` defines a new object type with fields, constants and methods.
+`ME` is the instance inside its methods; `NEW` creates an instance by
+calling its `init` SUB (the constructor). Inheritance with `EXTENDS`
+overrides methods; `Base.method(ME)` calls the inherited version.
 
 ```basic
-DEFDICT user
+CLASS Animal
+    DEFSTR name
+    DEFINT legs
+    CONST SPECIES = "generic"
 
-user["name"] = "Amit"
-user["age"] = 25
+    SUB init(nm, legs)
+        ME.name = nm
+        ME.legs = legs
+    ENDSUB
 
-PRINT user["name"]               ' Amit
-PRINT user.COUNT                 ' 2
-PRINT user.CONTAINS("age")       ' TRUE
-user.ADD("city", "Pune")         ' error if the key already exists
-DEFDICT user2
-user2 = {"name": "Amit", "age": 25}      ' dictionary literal
-DEFSTR names
-names = JOIN$(user2.KEYS(), ",")         ' KEYS() and VALUES() give lists
-user2.REMOVE("city")
-user2.CLEAR()
+    FUNCTION describe() AS STRING
+        RETURN ME.name + "/" + STR$(ME.legs)
+    ENDFUNCTION
+ENDCLASS
+
+CLASS Dog EXTENDS Animal
+    CONST SPECIES = "canine"
+
+    FUNCTION describe() AS STRING
+        RETURN "Dog:" + Animal.describe(ME)
+    ENDFUNCTION
+ENDCLASS
+
+DEFOBJ pet
+pet = NEW Animal("Cat", 4)
+PRINT pet.name                 ' Cat
+PRINT pet.describe()           ' Cat/4
+PRINT pet.SPECIES              ' generic
+
+pet = NEW Dog("Rex", 4)
+PRINT pet.describe()           ' Dog:Rex/4
+PRINT pet.legs                 ' 4   (inherited field)
+PRINT TYPEOF(pet)              ' Dog
 ```
+
+Fields, `CONST`s and methods are all visible on the instance; a
+missing member or a wrong constructor arity raises an error you can
+catch (`ArgumentException` for arity). Objects are reference values:
+assigning one to another variable shares the same instance.
 
 ---
 
-## 8. Text helpers
+## 6. Modules
+
+`MODULE` groups constants and functions under a name — the built-in
+standard library (section 8) and your own code work the same way:
 
 ```basic
-STRLEN("hello")            ' 5
-LEFT$("hello", 2)          ' "he"
-RIGHT$("hello", 2)         ' "lo"
-MID$("hello", 1, 3)        ' "ell" (start, how many)
-INSTR("hello", "ll")       ' 2 (first match, -1 if absent)
-UPPER$("abc")              ' "ABC"
-LOWER$("ABC")              ' "abc"
-TRIM$("  hi  ")            ' "hi"
-REPLACE$("hi all", "all", "world")   ' "hi world"
-SPLIT$("a,b,c", ",")       ' list ["a", "b", "c"]
-JOIN$(SPLIT$("a,b", ","), "-")       ' "a-b" (inverse of SPLIT$)
-CHR$(65)                   ' "A"
-STR$(42)                   ' "42" (any value to text)
-VAL("3.5")                 ' 3.5 (text to number, 0 if not numeric)
+MODULE Geometry
+    CONST TAU = 6.283185
+
+    FUNCTION circleCircumference(r AS NUMBER) AS NUMBER
+        RETURN TAU * r
+    ENDFUNCTION
+
+    FUNCTION scale(x AS NUMBER, k AS NUMBER = 2.0) AS NUMBER
+        RETURN x * k
+    ENDFUNCTION
+
+    SUB resetLog()
+        PRINT "reset"
+    ENDSUB
+ENDMODULE
+
+PRINT Geometry.TAU                       ' 6.283185
+PRINT Geometry.circleCircumference(1)    ' 6.283185
+PRINT Geometry.scale(3)                  ' 6.0
+GEOMETRY.RESETLOG()                      ' SUBs also work in command form
 ```
 
-## 9. Numbers, dates and time
-
-```basic
-SQR(144)         ' 12.0
-ABS(-5)          ' 5
-INT(3.9)         ' 3
-SGN(-3)          ' -1
-MIN(2, 7)        ' 2
-MAX(2, 7)        ' 7
-SIN(0);    COS(0);    TAN(0)
-LN(1);     LOG(100);  EXP(0)
-RND              ' random decimal 0..1
-RND(6)           ' random whole number 0..5
-PRINT 2 ^ 10     ' 1024 (power)
-PRINT 7 MOD 3    ' 1 (remainder)
-
-DEFDATE birthday
-birthday = DATE(2026, 12, 26)
-DEFDATETIME stamp
-stamp = NOW()                        ' date and time right now
-DEFDATE today
-today = TODAY()
-
-FORMATDATE(birthday, "%d/%m/%Y")     ' "26/12/2026"
-DEFDATE later
-later = DATEADD("days", 5, birthday) ' 31/12/2026 (also months, years, hours...)
-DEFINT gap
-gap = DATEDIFF("days", DATE(2026, 12, 26), DATE(2026, 12, 1))   ' 25
-```
-
-Conversions and checks:
-
-```basic
-CONVERT("3.5", "NUMBER")     ' 3.5
-CONVERT(42, "STRING")        ' "42"
-CONVERT("7", "INTEGER")      ' 7      CONVERT(1, "BOOLEAN")  ' TRUE
-CONVERT("text", "BYTES")     ' UTF-8 bytes; CONVERT(bytes, "STRING") back
-TYPEOF(42)                   ' "INTEGER"
-ISNUMBER(2);  ISSTRING("x")
-ISBOOLEAN(TRUE);  ISNULL(NULL)
-```
-
-NULL can be stored in any declared variable — useful when a function
-may return NULL (dialog cancellations, missing selections):
-
-```basic
-DEFSTR fileName
-fileName = INPUTBOX("Open which file?")
-IF ISNULL(fileName) THEN
-    PRINT "cancelled"
-ENDIF
-```
-
-`TIMER.SECONDS` gives elapsed seconds (subtract two readings for a
-duration); `TIMER.MILLIS` gives milliseconds.
+Members are reached with `Module.member`; a module's own functions see
+the module's constants. The standard modules (`FILE`, `DB`, `HTTP`,
+...) are exactly this mechanism, provided by the runtime.
 
 ---
 
-## 10. Files and folders
-
-Text files come in two styles — module functions for whole files, and a
-typed handle `FILE` for line-by-line work:
-
-```basic
-FILE.WRITE("note.txt", "hello")
-PRINT FILE.READ("note.txt")          ' hello
-PRINT FILE.EXISTS("note.txt")        ' TRUE
-FILE.APPEND("note.txt", CHR$(10) + "more")
-
-DEFFILE dataFile
-OPENFILE dataFile, "note.txt", "READ"
-DEFSTR line
-line = dataFile.READLINE()           ' one line without its newline
-PRINT line
-dataFile.CLOSE()
-```
-
-Modes for `OPENFILE`: `"READ"`, `"WRITE"`, `"APPEND"`, `"READWRITE"`.
-
-```basic
-DEFFILE outFile
-OPENFILE outFile, "log.txt", "WRITE"
-WRITEFILE outFile, "written"         ' statement form of WRITE
-outFile.CLOSE()
-```
-
-Binary files:
-
-```basic
-DEFBYTES imageData
-imageData = FILE.READBYTES("image.png")
-FILE.WRITEBYTES("copy.png", imageData)
-```
-
-The rest of the file API:
-
-```basic
-FILE.SIZE("a.txt")       ' bytes
-FILE.NAME("/tmp/a.txt")  ' "a.txt"
-FILE.EXTENSION("a.tar.gz")   ' "gz"
-FILE.COPY("a.txt", "b.txt")
-FILE.MOVE("b.txt", "c.txt")
-FILE.DELETE("c.txt")
-```
-
-Folders:
-
-```basic
-DIR.CREATE("docs")
-DIR.LIST(".")            ' list of names
-DIR.EXISTS("docs")
-DIR.CURRENT()
-DIR.CHANGE("docs")
-DIR.DELETE("docs")
-```
-
-Environment and command line:
-
-```basic
-PRINT ENV.OS
-PRINT ENV.ARCH
-PRINT ENV.HOME
-PRINT ENV.APPDIR    ' the folder the program lives in
-PRINT ENV.TEMP      PRINT ENV.USER
-
-PRINT KWARGS.COUNT      ' arguments after the program file (zero-based)
-PRINT KWARGS[0]
-```
-
----
-
-## 11. Databases (SQLite)
-
-```basic
-DEFDB database
-
-database = DB.OPEN("app.db")
-
-database.EXECUTE("CREATE TABLE IF NOT EXISTS users (id INTEGER, name TEXT, age INTEGER)")
-
-' Parameterized queries are the recommended way to handle user values:
-database.EXECUTE("INSERT INTO users VALUES (?, ?, ?)", 1, "Amit", 25)
-database.EXECUTE("INSERT INTO users VALUES (?, ?, ?)", 2, "Neha", 30)
-
-DEFLIST result
-result = database.QUERY("SELECT * FROM users WHERE age > ? ORDER BY id", 18)
-
-PRINT result[0]["name"]              ' records behave like dictionaries
-
-' Transactions: group changes, or undo them all
-database.BEGIN()
-database.EXECUTE("UPDATE users SET age = 26 WHERE id = 1")
-database.COMMIT()                    ' or database.ROLLBACK()
-
-database.CLOSE()
-```
-
-`database.LASTINSERTID()` returns the id of the row the last statement
-inserted.
-
-A failed statement raises a `DatabaseException`, so you can catch it:
-
-```basic
-TRY
-    database.EXECUTE("SELECT nope FROM missing_table")
-CATCH DatabaseException
-    PRINT "The query failed"
-ENDTRY
-```
-
----
-
-## 12. HTTP and networking
-
-```basic
-DEFSTR response
-response = HTTP.GET("https://example.com")
-PRINT response
-```
-
-All verbs work: `HTTP.GET`, `HTTP.POST`, `HTTP.PUT`, `HTTP.PATCH`,
-`HTTP.DELETE`. Calls take an optional body, headers and timeout:
-
-```basic
-DEFDICT headers
-headers.ADD("Authorization", "Bearer TOKEN")
-DEFSTR body
-body = HTTP.POST("https://api.example.com/items", "{\"name\": \"x\"}", headers, 10)
-```
-
-When you need more than the body — status code and response headers —
-use `HTTP.REQUEST`:
-
-```basic
-DEFDICT result
-result = HTTP.REQUEST("GET", "https://example.com")
-DEFINT status
-status = result["status"]
-DEFDICT responseHeaders
-responseHeaders = result["headers"]
-PRINT result["body"]
-```
-
-`HTTP.DOWNLOAD("https://.../file.zip", "file.zip")` saves a file.
-Errors raise `HttpException` — wrap calls in `TRY` when the network may
-be down.
-
-More modules: `JSON.PARSE`/`JSON.STRINGIFY`, `CSV.READ`/`CSV.READDICT`/
-`CSV.WRITE`, `URL.PARSE`, `REGEX.MATCH`/`FIND`/`FINDALL`/`REPLACE`,
-`LOG.INFO`/`WARN`/`ERROR` (with `LOG.SETFILE`), `PROCESS.OUTPUT`/`RUN`
-(`OUTPUT` returns the command's stdout, plus its stderr when the
-command fails),
-`ZIP.CREATE`/`ADD`/`EXTRACT`/`LIST`, `CONFIG.SET`/`GET` (a JSON file
-next to your program), and `CLIPBOARD.SETTEXT`/`GETTEXT`/`CLEAR` in GUI
-programs.
-
----
-
-## 13. Errors: TRY, CATCH, FINALLY
+## 7. Errors: TRY, CATCH, FINALLY, ERR
 
 ```basic
 TRY
@@ -575,13 +408,33 @@ ENDTRY
 
 - `CATCH Exception` catches everything; put it **last** — the first
   matching clause wins.
+- `CATCH SomeType AS info` binds the error message to a variable.
 - `FINALLY` always runs, even when an error was caught or the block
-  returned.
+  returned. Compile errors inside `TRY` (an unknown command, for
+  example) are caught at run time too.
 - Error types include: `Exception`, `TypeException`, `ValueException`,
   `IndexException`, `KeyException`, `NullReferenceException`,
   `DivisionByZeroException`, `FileNotFoundException`, `IOException`,
   `DatabaseException`, `HttpException`, `ArgumentException`,
   `GuiException`.
+
+The **ERR object** (also `ERROR`) describes the last caught error:
+
+```basic
+TRY
+    DEFNUM bad
+    bad = 1 / 0
+CATCH DivisionByZeroException
+    PRINT ERR.TYPE             ' DivisionByZeroException
+    PRINT ERR.MESSAGE          ' division by zero
+    PRINT ERR.LINE             ' the line of the failing statement
+    PRINT ERR.COL
+    PRINT JOIN$(ERR.STACK, CHR$(10))   ' call stack; ERR.TRACE is a synonym
+ENDTRY
+```
+
+Outside a `CATCH`, `ERR.TYPE` and `ERR.MESSAGE` are `NULL` and
+`ERR.LINE`/`ERR.COL` are `0`.
 
 ### Errors on the command line
 
@@ -610,7 +463,420 @@ call stack:
 
 ---
 
-## 14. GUI programs
+## 8. Built-in functions
+
+Every name here is callable anywhere (GUI-only ones are marked and
+explained in section 12).
+
+| Function | Returns |
+|---|---|
+| `STR$(v)` | any value as text (`TRUE`/`FALSE` render uppercase) |
+| `VAL(s)` | text to number (0 when not numeric) |
+| `STRLEN(s)` | length in characters |
+| `LEFT$(s, n)` / `RIGHT$(s, n)` | first / last `n` characters |
+| `MID$(s, start, n)` | `n` characters from `start` |
+| `INSTR(hay, needle)` | 0-based position of `needle` (-1 if absent) |
+| `INSTR(start, hay, needle)` | search from `start` |
+| `UPPER$(s)` / `LOWER$(s)` / `TRIM$(s)` | case and whitespace |
+| `REPLACE$(s, old, new)` | replace every `old` |
+| `SPLIT$(s, sep)` | LIST of parts |
+| `JOIN$(list, sep)` | inverse of `SPLIT$` |
+| `CHR$(code)` / `ASC(s)` | character from code / code of first char |
+| `CONVERT(v, "TYPE")` | explicit conversion: `NUMBER`, `INTEGER`, `STRING`, `BOOLEAN`, `DATE`, `DATETIME`, `TIME`, `BYTES` |
+| `TYPEOF(v)` | the value's type name |
+| `ISNUMBER(v)` `ISSTRING(v)` `ISBOOLEAN(v)` `ISLIST(v)` `ISDICT(v)` `ISNULL(v)` | type checks |
+| `SQR(x)` `ABS(x)` `INT(x)` `SGN(x)` | math |
+| `MIN(a, b)` / `MAX(a, b)` | extremes |
+| `SIN(x)` `COS(x)` `TAN(x)` `LN(x)` `LOG(x)` `EXP(x)` | math |
+| `RND` / `RND(n)` | random 0..1 / random whole 0..n-1 |
+| `DATE(y, m, d)` / `TIME(h, m, s)` / `DATETIME(y, m, d, h, mi, s)` | build values |
+| `TODAY()` / `NOW()` | current date / date-time |
+| `FORMATDATE(d, fmt)` / `FORMATTIME(t, fmt)` | format (`%d/%m/%Y` style) |
+| `DATEADD("days", n, date)` | shifted date (also months, years, hours, minutes, seconds) |
+| `DATEDIFF("days", later, earlier)` | difference in the named unit |
+
+`+` joins strings and adds numbers — it never mixes the two
+(`"Total: " + 5` is a type error; convert first with `STR$(5)`).
+
+---
+
+## 9. Lists and dictionaries
+
+Lists (zero-based):
+
+```basic
+DEFLIST colors
+
+colors.ADD("Red")
+colors.ADD("Green")
+colors.ADD("Blue")
+
+PRINT colors[0]              ' Red
+colors[0] = "Yellow"         ' replace an item
+PRINT colors.COUNT           ' 3
+colors.INSERT(1, "Pink")     ' insert at position
+PRINT colors.INDEX("Blue")   ' position of a value (-1 if absent)
+colors.REMOVE(2)             ' remove by position, returns the item
+colors.CLEAR()               ' empty the list
+```
+
+Build a list in one line: `marks = [10, 20, 30]`.
+
+Dictionaries (keys are unique; read and write with `["key"]`):
+
+```basic
+DEFDICT user
+
+user["name"] = "Amit"
+user["age"] = 25
+
+PRINT user["name"]               ' Amit
+PRINT user.COUNT                 ' 2
+PRINT user.CONTAINS("age")       ' TRUE
+user.ADD("city", "Pune")         ' error if the key already exists
+DEFDICT user2
+user2 = {"name": "Amit", "age": 25}      ' dictionary literal
+DEFSTR names
+names = JOIN$(user2.KEYS(), ",")         ' KEYS() and VALUES() give lists
+user2.REMOVE("city")
+user2.CLEAR()
+```
+
+`NULL` can be stored in any declared variable — useful when a function
+may return `NULL` (dialog cancellations, missing selections). Reading
+a member or calling a method on `NULL` raises `NullReferenceException`.
+
+---
+
+## 10. Standard modules
+
+The standard library lives in modules reached with a dot. Every module
+accepts both forms: `FILE.READ("a.txt")` (function form, returns a
+value) and the command form `FILE.WRITE "a.txt", "hi"` for actions.
+
+### Files, folders and the console
+
+```basic
+FILE.WRITE("note.txt", "hello")
+PRINT FILE.READ("note.txt")          ' hello
+PRINT FILE.EXISTS("note.txt")        ' TRUE
+FILE.APPEND("note.txt", CHR$(10) + "more")
+
+DEFFILE dataFile
+OPENFILE dataFile, "note.txt", "READ"
+DEFSTR line
+line = dataFile.READLINE()           ' one line without its newline
+PRINT line
+dataFile.CLOSE()
+```
+
+Modes for `OPENFILE`: `"READ"`, `"WRITE"`, `"APPEND"`, `"READWRITE"`;
+`WRITEFILE outFile, text` is the statement form of writing.
+
+```basic
+DEFBYTES imageData
+imageData = FILE.READBYTES("image.png")     ' BYTES in, BYTES out
+FILE.WRITEBYTES("copy.png", imageData)
+```
+
+The rest of the file API: `FILE.SIZE("a.txt")` (bytes),
+`FILE.NAME("/tmp/a.txt")` (no path), `FILE.EXTENSION("a.tar.gz")`
+(`"gz"`, without the dot), `FILE.LINES("a.txt")` (list of lines),
+`FILE.COPY`, `FILE.MOVE`, `FILE.DELETE`.
+
+Folders:
+
+```basic
+DIR.CREATE("docs")
+DIR.LIST(".")            ' list of names
+DIR.EXISTS("docs")
+DIR.CURRENT()
+DIR.CHANGE("docs")
+DIR.DELETE("docs")
+```
+
+### ENV, ARGS, KWARGS
+
+```basic
+PRINT ENV.OS             ' also ENV.ARCH, ENV.HOME, ENV.APPDIR,
+                         ' ENV.EXEDIR, ENV.TEMP, ENV.USER, ENV.CWD
+ENV.SETVAR("EDITOR", "notepad")
+PRINT ENV.GETVAR("EDITOR")
+
+PRINT ARGS.COUNT         ' all arguments, including the program file
+PRINT KWARGS.COUNT       ' arguments after the program file
+PRINT KWARGS.GET(0)      ' also KWARGS[0]
+```
+
+### Dates, time and math modules
+
+```basic
+DEFDATE birthday
+birthday = DATE.MAKE(2026, 12, 26)
+DEFDATE parsed
+parsed = DATE.PARSE("26/12/2026", "%d/%m/%Y")
+PRINT DATE.NOW
+
+DEFTIME alarm
+alarm = TIME.MAKE(8, 30, 0)
+PRINT TIME.FORMAT(alarm, "%H:%M")
+PRINT TIME.NOW
+
+PRINT TIMER.MILLIS           ' property: ms since program start
+PRINT TIMER.SECONDS          ' property: seconds since program start
+TIMER.RESET()                ' also TIMER.MILLIS() / TIMER.SECONDS()
+TIMER.SLEEP(0.5)             ' pause half a second (console code)
+
+PRINT MATH.POW(2, 10)        ' 1024.0
+PRINT MATH.HYPOT(3, 4)       ' 5.0
+PRINT MATH.ATAN2(1, 1)
+PRINT MATH.RANDOM(1, 6)      ' whole number in range
+```
+
+### STRING, JSON, CSV, URL, REGEX
+
+```basic
+PRINT STRING.REPEAT("ab", 3)     ' ababab
+PRINT STRING.REVERSE("abc")      ' cba
+PRINT STRING.FORMAT("Hi {0}, you are {1}", "Ann", 22)   ' Hi Ann, you are 22
+
+DEFDICT obj
+obj = JSON.PARSE("{\"a\": 1}")
+PRINT JSON.STRINGIFY(obj)        ' also JSON.TOSTRING
+
+CSV.WRITE("t.csv", [["a", 1], ["b", 2]])
+DEFINT n
+n = CSV.READ("t.csv").COUNT
+DEFDICT row
+row = CSV.READDICT("t.csv")[0]   ' first row as key/value using the header
+
+PRINT URL.ENCODE("a b")          ' a%20b
+PRINT URL.DECODE("a%20b")
+DEFDICT parts
+parts = URL.PARSE("https://host/p?q=1")   ' scheme, host, path, query...
+
+PRINT REGEX.MATCH("abc123", "^[a-z]+")     ' TRUE
+PRINT REGEX.FIND("abc123", "[0-9]+")       ' first match or NULL
+PRINT REGEX.FINDALL("a1b2", "[0-9]").COUNT ' list of all matches
+PRINT REGEX.REPLACE("a1b2", "[0-9]", "#")  ' a#b#
+```
+
+### LOG and PROCESS
+
+```basic
+LOG.SETFILE("app.log")
+LOG.SETLEVEL("DEBUG")        ' DEBUG, INFO, WARN, ERROR
+LOG.INFO "started"           ' also LOG.DEBUG, LOG.WARN, LOG.ERROR
+LOG.WARN("disk almost full") ' each line: [timestamp] [LEVEL] message
+```
+
+```basic
+DEFSTR out
+out = PROCESS.OUTPUT("python3", "-c", "print('hi')")   ' "hi" (stdout)
+PROCESS.RUN("notepad", "notes.txt")                    ' run and wait
+
+DEFSTR handle
+handle = PROCESS.START("longjob.bat")    ' start without waiting
+WHILE NOT PROCESS.DONE(handle)
+    TIMER.SLEEP(0.1)
+ENDWHILE
+PRINT PROCESS.RESULT(handle)
+```
+
+### ZIP
+
+```basic
+ZIP.CREATE("bundle.zip")
+ZIP.ADD("bundle.zip", "note.txt")
+DEFINT n
+n = ZIP.LIST("bundle.zip").COUNT
+ZIP.EXTRACT("bundle.zip", "out")
+```
+
+### CONFIG — per-user settings
+
+`CONFIG` persists application settings as JSON. Without setup it uses
+`abasic_config.json` next to the program; `CONFIG.USE "appname"`
+switches to a per-user file (`%APPDATA%\abasic\appname.config.json` on
+Windows, `~/.config/abasic/...` on Linux, `~/Library/Application
+Support/abasic/...` on macOS). Values keep their ABasic type (numbers,
+booleans, lists, dicts).
+
+```basic
+CONFIG.USE "myapp"
+CONFIG.SET("volume", 80)
+DEFNUM vol
+vol = CONFIG.GET("volume")           ' 80
+vol = CONFIG.GET("volume", 50)       ' second argument = default when absent
+IF CONFIG.HAS("volume") THEN
+    CONFIG.DELETE("volume")
+ENDIF
+```
+
+### CLIPBOARD (GUI programs)
+
+```basic
+CLIPBOARD.SETTEXT "copied!"
+DEFSTR clip
+clip = CLIPBOARD.GETTEXT()
+CLIPBOARD.CLEAR()
+```
+
+### PASSWORD — strength checking
+
+```basic
+DEFINT score
+score = PASSWORD.STRENGTH("Str0ng!pass")     ' 0..100 (PASSWORD.SCORE works too)
+PRINT PASSWORD.LABEL("abc")                  ' VERY WEAK / WEAK / FAIR /
+                                             ' STRONG / VERY STRONG
+IF PASSWORD.VALID("abc", 8) = FALSE THEN     ' minimum length + score >= 45
+    PRINT "choose a stronger password"
+ENDIF
+```
+
+### DB — SQLite databases
+
+Open a database and use the handle; `DB.*` commands accept the handle
+as first argument and mirror the handle methods.
+
+```basic
+DEFDB database
+
+database = DB.OPEN("app.db")
+
+database.EXECUTE("CREATE TABLE IF NOT EXISTS users (id INTEGER, name TEXT, age INTEGER)")
+
+' Parameterized statements are the recommended way to handle user
+' values — they cannot be used for SQL injection:
+database.EXECUTE("INSERT INTO users VALUES (?, ?, ?)", 1, "Amit", 25)
+database.EXECUTE("INSERT INTO users VALUES (?, ?, ?)", 2, "Neha", 30)
+
+DEFLIST result
+result = database.QUERY("SELECT * FROM users WHERE age > ? ORDER BY id", 18)
+
+PRINT result[0]["name"]              ' records behave like dictionaries
+```
+
+Transactions — group changes, or undo them all — in either form:
+
+```basic
+database.BEGIN()                     ' same as: DB.BEGIN database
+database.EXECUTE("UPDATE users SET age = 26 WHERE id = 1")
+database.COMMIT()                    ' or database.ROLLBACK() / DB.ROLLBACK database
+```
+
+`database.LASTINSERTID()` (or `DB.LASTID database`) returns the id of
+the row the last statement inserted. `DB.EXECMANY database, sql, rows`
+runs one statement for every row in a list of lists:
+
+```basic
+DEFLIST rows
+rows = [[3, "Kim", 28], [4, "Lee", 31]]
+DB.EXECMANY database, "INSERT INTO users VALUES (?, ?, ?)", rows
+```
+
+Schema migrations are versioned per application name; `DB.MIGRATE`
+applies a version once and skips already-applied ones:
+
+```basic
+DEFBOOL applied
+applied = DB.MIGRATE(database, "myapp", 1, ...
+    "CREATE TABLE IF NOT EXISTS meta (k TEXT, v TEXT)")
+applied = DB.MIGRATE(database, "myapp", 2, "ALTER TABLE meta ADD n INTEGER")
+```
+
+`database.PATH` gives the file the handle opened. A failed statement
+raises a `DatabaseException`, so you can catch it. Always
+`database.CLOSE()` when done — a `FINALLY` block is a good place.
+
+### HTTP
+
+```basic
+DEFSTR response
+response = HTTP.GET("https://example.com")
+PRINT response
+```
+
+All verbs work: `HTTP.GET`, `HTTP.POST`, `HTTP.PUT`, `HTTP.PATCH`,
+`HTTP.DELETE` — each takes `(url)` or `(url, body, headers, timeout)`.
+Modern style passes an options dictionary as the last argument:
+
+```basic
+DEFDICT headers
+headers.ADD("Authorization", "Bearer TOKEN")
+DEFSTR body
+body = HTTP.POST("https://api.example.com/items", "{\"name\": \"x\"}", ...
+                 {"HEADERS": headers, "TIMEOUT": 10})
+```
+
+When you need more than the body — status code, response headers,
+cookies, the final URL — use `HTTP.REQUEST(method, url, options)`:
+
+```basic
+DEFDICT result
+result = HTTP.REQUEST("GET", "https://example.com", {"TIMEOUT": 10})
+PRINT result["status"]         ' 200
+PRINT result["body"]           ' response text
+PRINT result["url"]            ' final URL after redirects
+DEFDICT responseHeaders
+responseHeaders = result["headers"]
+DEFDICT cookies
+cookies = result["cookies"]    ' Set-Cookie values, name -> value
+```
+
+`HTTP.DOWNLOAD("https://.../file.zip", "file.zip")` saves a file to
+disk. Errors raise `HttpException` — wrap calls in `TRY` when the
+network may be down. A non-2xx answer (a 404, for example) is also an
+`HttpException`.
+
+### JOBS — background jobs
+
+`JOBS.SPAWN` runs one of your SUBs or FUNCTIONs on a background thread;
+the main thread stays free for the GUI or more console work. Results
+and errors are collected per job name.
+
+```basic
+SUB work(n AS INTEGER)
+    TIMER.SLEEP(1)
+    PRINT "finished " + STR$(n)
+ENDSUB
+
+JOBS.SPAWN "first", "work", 1        ' job name, SUB name, arguments
+JOBS.SPAWN "second", "work", 2
+
+WHILE JOBS.RUNNING("first") OR JOBS.RUNNING("second")
+    TIMER.SLEEP(0.1)
+ENDWHILE
+
+PRINT JOBS.COUNT                     ' jobs started
+PRINT JOBS.DONE("first")             ' TRUE when finished
+JOBS.WAIT "second"                   ' block until this job ends
+PRINT JOBS.RESULT("first")           ' the FUNCTION's return value
+DEFSTR err
+err = JOBS.ERROR("first")            ' error message, NULL when none
+```
+
+### PRINT — printing and PDF export
+
+`PRINT.TEXT` accumulates lines on a report page, `PRINT.PAGEBREAK`
+starts a new page; the buffer can be saved as a PDF or handed to the
+platform's printing system (`PRINT.DIALOG`, `PRINT.PREVIEW` and
+`PRINT.SETUP` need a GUI and show a dialog).
+
+```basic
+PRINT.TEXT "Quarterly report"
+PRINT.TEXT "----------------"
+PRINT.PAGEBREAK
+PRINT.TEXT "Appendix"
+
+DEFINT pages
+pages = PRINT.PDFSAVE("report.pdf", "Quarterly report")   ' returns page count
+PRINT.CLEAR
+```
+
+---
+
+## 11. GUI programs
 
 ABasic ships with a full desktop GUI (wxPython, **DPI-aware**). Run GUI
 programs the same way as console programs:
@@ -672,81 +938,181 @@ width = GETWINWIDTH("mainWindow")       ' also GETWINHEIGHT,
                                         ' GETWINCAPTION, GETWINVISIBLE
 SETWINRESIZABLE "mainWindow", FALSE
 SETWINONTOP "mainWindow", TRUE
+SETWINICON "mainWindow", "app.png"
+SETWINMINSIZE "mainWindow", 600, 400
+SETWINMODAL "mainWindow", TRUE      ' dialog behaviour: other windows
+                                    ' of the app are disabled meanwhile
+SETWINDROP "mainWindow", TRUE       ' accept file drag-and-drop
+                                    ' (SUBID "mainWindow" ON DROP)
 
 ' Auto-resize: by default, controls without dock/anchor keep their
 ' proportions when the window is resized. Turn it off to pin them:
 SETWINAUTORESIZE "mainWindow", "NONE"    ' or "PROPORTIONAL" (default)
-
-' Smallest window size the user can drag down to (DPI-aware):
-SETWINMINSIZE "mainWindow", 600, 400
 ```
 
-### Controls
+### Control types
+
+```
+type              widget
+----------------  ---------------------------------------------------
+wButton           push button
+wStatic           label
+wEditbox          single-line text field
+wEditarea         multi-line text field
+wRichedit         rich text editor (RICH.* formatting commands)
+wPassword         password field (characters masked)
+wMasked           masked input (set the pattern with prop MASK)
+wCheckbox         check box
+wRadiobutton      radio button
+wToggle           toggle button
+wCombobox         drop-down list with editable text
+wListbox          list of items
+wListview         table with columns (LISTVIEW.*)
+wTreeview         hierarchy (TREE.*)
+wTabcontrol       notebook (TAB.*)
+wProgressbar      progress bar
+wSlider           slider
+wSpinner          numeric spin control
+wDatepicker       date picker
+wTimepicker       time picker
+wCalendar         month calendar
+wColorPicker      colour chooser button
+wFilePicker       file chooser button
+wHyperlink        clickable URL label
+wImage            picture
+wMarkdown         rendered Markdown text
+wStaticbox        group box with a frame
+wPanel            container (supports layout managers)
+wHbox             horizontal layout container
+wVbox             vertical layout container
+wSplitter         two-pane splitter
+wToolbar          toolbar (TOOLBAR.*)
+wStatusbar        status bar (or use STATUS.* on the window)
+wCodeEditor       syntax-highlighted code editor (CODE.*)
+wCanvas           drawing surface (section 12)
+wBrowser          embedded web browser (BROWSER.*)
+wTimer            timer (TIMER.*)
+```
+
+### Creating and addressing controls
 
 ```basic
-WIN "mainWindow" 800 600 "Widgets"
-
 ' type, x, y, width, height, parent (0 = the window), unique name
 WCONTROL wStatic       20  20 200  30 0 "lblTitle"
 WCONTROL wEditbox      20  60 250  30 0 "txtName"
-WCONTROL wEditarea     20 100 250  90 0 "txtNotes"
 WCONTROL wButton      20 200 120  35 0 "btnSave"
-WCONTROL wCheckbox    20 245 150  25 0 "chkAgree"
-WCONTROL wRadiobutton 20 275 150  25 0 "rbOne"
-WCONTROL wCombobox   200 245 150  30 0 "cboFruit"
-WCONTROL wListbox    200 285 150 100 0 "lbColors"
-WCONTROL wProgressbar 20 320 250  20 0 "pbWork"
-WCONTROL wSlider      20 350 250  30 0 "sldVolume"
-WCONTROL wImage       20 390 100  60 0 "imgLogo"
-WCONTROL wPanel      300  20 200 200 0 "panelSide"
-WCONTROL wCanvas     300 240 200 150 0 "drawingArea"
-WCONTROL wTimer        0   0   0   0 0 "tmClock"
 ```
-
-Data and advanced controls: `wListview` (tables), `wTreeview`
-(hierarchies), `wTabcontrol` (tabs), `wStaticbox` (group boxes),
-`wSplitter`, `wToolbar`, `wStatusbar`, `wDatepicker`, `wCodeEditor`,
-`wBrowser`.
 
 Every control is addressed **by name**, never by a numeric id. The
 parent can be `0` (the most recent window) or the name of a window,
-panel or tab (`"tc.tab0"` is the first tab of a tab control).
+panel, splitter pane, layout container or tab (`"tc.tab0"` is the
+first tab of a tab control).
 
-### Reading and changing controls
+### Control properties
+
+`SETCONTROLPROP` / `GETCONTROLPROP` cover the common properties; the
+per-widget sections after this list the specialized commands.
+
+| Property | Meaning |
+|---|---|
+| `TEXT` | label or text content |
+| `BGCOLOR` / `BG` | background colour, `"#RRGGBB"` |
+| `FGCOLOR` / `FG` | foreground colour |
+| `FONT` | `"Arial,10"` (points, DPI-scaled) |
+| `CHECKED` | checkbox, radio, toggle |
+| `VALUE` | progressbar, slider, spinner |
+| `MIN` / `MAX` | range of progressbar, slider, spinner |
+| `ITEMS` | list of a combobox / listbox (a LIST) |
+| `IMAGE` | image file for `wImage` |
+| `URL` | address for `wBrowser`, `wHyperlink` |
+| `PLACEHOLDER` | hint text for edit fields |
+| `READONLY` | read-only editors |
+| `MASK` | input mask for `wMasked` |
+| `FLEX` | `1` lets the control stretch with dock/anchor/layout sizing |
+| `SPACING` | spacing of a layout container |
+| `PULSE` | `1` puts a progressbar in busy-pulse mode |
+
+```basic
+SETCONTROLPROP "btnSave", "BGCOLOR", "#3366CC"
+SETCONTROLPROP "chkAgree", "CHECKED", TRUE
+SETCONTROLPROP "pbWork", "VALUE", 40
+SETCONTROLPROP "cboFruit", "ITEMS", ["Apple", "Banana", "Cherry"]
+SETCONTROLPROP "txtName", "PLACEHOLDER", "type here"
+```
+
+### Generic control commands and functions
 
 ```basic
 SETTEXT "txtName", "type here"
 DEFSTR name
 name = GETTEXT("txtName")
 
-SETCONTROLPROP "btnSave", "BGCOLOR", "#3366CC"
-SETCONTROLPROP "btnSave", "FGCOLOR", "#FFFFFF"
-SETCONTROLPROP "btnSave", "FONT", "Arial,10"
-DEFSTR color
-color = GETCONTROLPROP("btnSave", "BGCOLOR")
-
-SETCONTROLPROP "chkAgree", "CHECKED", TRUE
-DEFBOOL agreed
-agreed = GETCONTROLPROP("chkAgree", "CHECKED")
-
-SETCONTROLPROP "pbWork", "VALUE", 40       ' progress bar / slider
-SETCONTROLPROP "sldVolume", "MAX", 100
-SETCONTROLPROP "cboFruit", "ITEMS", ["Apple", "Banana", "Cherry"]
-SETCONTROLPROP "lbColors", "ITEMS", ["Red", "Green", "Blue"]
-SETCONTROLPROP "imgLogo", "IMAGE", "logo.png"
-
 SETCONTROLXY "txtName", 20, 70
 SETCONTROLSIZE "txtName", 250, 30
 SETFOCUS "txtName"
+SETTOOLTIP "btnSave", "Saves the record"
 SHOWCONTROL "txtName";    HIDECONTROL "txtName"
 ENABLECONTROL "btnSave";  DISABLECONTROL "btnSave"
 DESTROYCONTROL "txtName"
 
 DEFBOOL visible
 visible = GETCONTROLVISIBLE("txtName")
+DEFBOOL enabled
+enabled = GETCONTROLENABLED("btnSave")
 DEFINT controlWidth
-controlWidth = GETCONTROLWIDTH("txtName")
+controlWidth = GETCONTROLWIDTH("txtName")    ' also GETCONTROLHEIGHT
+DEFSTR prop
+prop = GETCONTROLPROP("btnSave", "BGCOLOR")
 ```
+
+`APPENDTEXT "txtNotes", "more"` appends text without replacing,
+`CLEARTEXT "txtNotes"` empties it, `KEYDOWN("CTRL", "S")` reports
+whether a key combination is pressed right now.
+
+### Layout managers: wHbox, wVbox and LAYOUT
+
+Absolute x/y positioning is the default, but containers can lay their
+children out automatically:
+
+```basic
+WIN "mainWindow" 600 400 "Layout"
+
+WCONTROL wVbox 0 0 600 400 0 "col"
+LAYOUT.SET "col", "VERTICAL"          ' also HORIZONTAL, GRID
+LAYOUT.SPACING "col", 8
+
+WCONTROL wStatic 0 0 0 0 "col" "lblTop"
+SETTEXT "lblTop", "Name:"
+WCONTROL wEditbox 0 0 0 0 "col" "txtName"
+WCONTROL wButton 0 0 0 0 "col" "btnSave"
+SETTEXT "btnSave", "Save"
+```
+
+Children of a managed container are packed in creation order and
+stretch to the container's width (VERTICAL) or height (HORIZONTAL);
+`GRID` packs them two per row. `LAYOUT.SPACING` sets the gap. A
+`wHbox`/`wVbox` container is the same mechanism in control form —
+create it, set its layout (HORIZONTAL for `wHbox`, VERTICAL for
+`wVbox` by default), and add children with it as parent.
+
+### Docking and anchoring
+
+```basic
+SETDOCK "panelSide", "RIGHT"     ' NONE, TOP, BOTTOM, LEFT, RIGHT, FILL
+SETANCHOR "btnSave", "RIGHT", "BOTTOM"   ' keeps its distance on resize
+SETANCHOR "edCode", "LEFT", "RIGHT", "TOP", "BOTTOM"   ' stretches both ways
+```
+
+Docking allocates the window's client area in creation order: each
+`LEFT`/`RIGHT` dock takes a full-height strip (the control keeps its
+width), each `TOP`/`BOTTOM` dock takes a full-width strip (the control
+keeps its height), and `FILL` takes whatever remains. Docked panels
+follow the window on every resize; put your controls inside a docked
+`wPanel` and anchor them to the panel to stretch with it.
+
+Anchoring a control to opposite edges stretches it: `LEFT+RIGHT` resizes
+the width with its parent, `TOP+BOTTOM` the height. Anchored children of
+a container follow the container when it is anchored and resized.
 
 ### Lists, tables and trees
 
@@ -760,27 +1126,38 @@ LISTVIEW.ADDROW "lvUsers", ["Neha", 30]
 LISTVIEW.SELECTMODE "lvUsers", "MULTI"    ' or SINGLE, EXTENDED, NONE
 LISTVIEW.STRIPES "lvUsers", TRUE          ' alternating row colours
 LISTVIEW.CHECKBOXES "lvUsers", TRUE       ' click the row's left edge
+LISTVIEW.GRID "lvUsers", TRUE             ' cell grid lines (Windows)
 LISTVIEW.SELECTROW "lvUsers", 1
-DEFINT rowCount
-rowCount = LISTVIEW.ROWCOUNT("lvUsers")
-DEFSTR cell
-cell = LISTVIEW.GETCELL("lvUsers", 0, 0)
 LISTVIEW.SETCELL "lvUsers", 0, 1, "26"
+LISTVIEW.SETCOLUMNWIDTH "lvUsers", 0, 120
 LISTVIEW.SORT "lvUsers", 0, "ASC"         ' or "DESC"
 LISTVIEW.DELETEROW "lvUsers", 1
 LISTVIEW.CLEAR "lvUsers"
+
+DEFINT rowCount
+rowCount = LISTVIEW.ROWCOUNT("lvUsers")
+DEFINT colCount
+colCount = LISTVIEW.COLUMNCOUNT("lvUsers")
+DEFSTR cell
+cell = LISTVIEW.GETCELL("lvUsers", 0, 0)
+DEFINT colWidth
+colWidth = LISTVIEW.GETCOLUMNWIDTH("lvUsers", 0)
+DEFINT picked
+picked = LISTVIEW.GETSELECTEDROW("lvUsers")       ' -1 when nothing
+DEFLIST pickedRows
+pickedRows = LISTVIEW.GETSELECTEDROWS("lvUsers")  ' MULTI/EXTENDED
 ```
 
 ```basic
 WCONTROL wTreeview 20 20 300 300 0 "tvFiles"
-TREE.ADD "tvFiles", "NULL", "nodeRoot", "project"     ' parent, node name, text
+TREE.ADD "tvFiles", "NULL", "nodeRoot", "project"   ' parent, node name, text
 TREE.ADD "tvFiles", "nodeRoot", "nodeSrc", "src"
 TREE.SETCHECKED "tvFiles", "nodeRoot", TRUE
+TREE.EXPAND "tvFiles", "nodeRoot"      ' also COLLAPSE, DELETE, CLEAR
 DEFBOOL checkedNow
 checkedNow = TREE.GETCHECKED("tvFiles", "nodeRoot")
-TREE.EXPAND "tvFiles", "nodeRoot"      ' also COLLAPSE, DELETE, CLEAR
-DEFSTR picked
-picked = TREE.GETSELECTED("tvFiles")
+DEFSTR nodePicked
+nodePicked = TREE.GETSELECTED("tvFiles")
 ```
 
 ```basic
@@ -789,8 +1166,33 @@ TAB.ADD "tcMain", "General"          ' tab frames are named tcMain.tab0 ...
 TAB.ADD "tcMain", "Advanced"
 WCONTROL wButton 10 10 100 30 "tcMain.tab0" "btnTabbed"
 TAB.SELECT "tcMain", 1
+TAB.SETTITLE "tcMain", 1, "Expert"
 DEFINT tabCount
 tabCount = TAB.COUNT("tcMain")
+DEFINT tabIndex
+tabIndex = TAB.GETSELECTED("tcMain")
+DEFSTR tabName
+tabName = TAB.GETNAME("tcMain", 0)   ' the page frame: "tcMain.tab0"
+TAB.DELETE "tcMain", 1
+```
+
+### Listboxes and comboboxes
+
+```basic
+WCONTROL wListbox 20 20 200 150 0 "lbColors"
+LISTBOX.ADD "lbColors", "Red"
+LISTBOX.INSERT "lbColors", 1, "Green"
+LISTBOX.SELECT "lbColors", 0
+LISTBOX.REMOVE "lbColors", 0
+LISTBOX.CLEAR "lbColors"
+DEFINT itemPicked
+itemPicked = LISTBOX.GETSELECTED("lbColors")
+
+WCONTROL wCombobox 240 20 200 30 0 "cboFruit"
+COMBO.ADD "cboFruit", "Apple"
+COMBO.ADD "cboFruit", "Banana"
+COMBO.SELECT "cboFruit", 1
+COMBO.CLEAR "cboFruit"
 ```
 
 ### Menus, toolbar, statusbar
@@ -804,18 +1206,253 @@ ADDMENUSEPARATOR "mainMenu", "File"
 SETMENU "mainWindow", "mainMenu"
 MENU.SHORTCUT "menuSave", "CTRL+S"
 MENU.DISABLE "menuSave"                ' MENU.ENABLE brings it back
+MENU.SETLABEL "menuSave", "Save all"
+MENU.SETCHECKED "menuAuto", TRUE
+MENU.SETICON "menuSave", "save.png"
+INSERTMENUITEM "mainMenu.File", 0, "Open", "menuOpen"  ' by position
+REMOVEMENUITEM "menuOpen"
 
 WCONTROL wToolbar 0 0 800 34 0 "mainToolbar"
 TOOLBAR.ADDBUTTON "mainToolbar", "btnNew", "New"
 TOOLBAR.ADDBUTTON "mainToolbar", "btnSave", "Save", "", "Save the document"
 TOOLBAR.ADDSEPARATOR "mainToolbar"
 
-STATUS.SETTEXT "mainWindow", "Ready"
+STATUS.SETTEXT "mainWindow", "Ready"       ' panel 0; accepts the window
+                                           ' name or the wStatusbar's name
 STATUS.ADDPANEL "mainWindow", 150
-STATUS.SETPANELTEXT "mainWindow", 0, "Saved"
+STATUS.SETPANELTEXT "mainWindow", 1, "Saved"
 ```
 
-### Events — `SUBID ... ON ...`
+### Timers
+
+```basic
+WCONTROL wTimer 0 0 0 0 0 "tmClock"
+TIMER.SETINTERVAL "tmClock", 1000
+TIMER.START "tmClock"
+
+SUBID "tmClock" ON TICK
+    STATUS.SETTEXT "mainWindow", TIME.FORMAT(TIME.NOW, "%H:%M:%S")
+ENDSUB
+```
+
+Timers run on the GUI event loop and never block the window.
+`TIMER.STOP "tmClock"` pauses.
+
+### Drawing on a canvas
+
+```basic
+WCONTROL wCanvas 10 10 500 300 0 "drawingArea"
+
+FILLCOLOR "drawingArea", "#3366CC"
+PSET   "drawingArea", 10, 10
+LINE   "drawingArea", 10, 10, 100, 100
+RECT   "drawingArea", 20, 20, 100, 80
+CIRCLE "drawingArea", 100, 100, 50
+ELLIPSE "drawingArea", 100, 100, 80, 40
+LOADIMAGE "drawingArea", "logo.png"
+SHOWIMAGE "drawingArea", 200, 10
+SAVEBITMAP "drawingArea", "out.png"
+```
+
+### The code editor widget
+
+```basic
+WCONTROL wCodeEditor 10 10 780 560 0 "txtCode"
+
+SETTEXT "txtCode", "PRINT Hello"
+CODE.SETLANGUAGE "txtCode", "ABASIC"   ' also BASIC, PYTHON, JSON, SQL,
+                                       ' C, CPP, RUST, JAVASCRIPT, HTML,
+                                       ' XML, CSS, MARKDOWN, NONE
+CODE.SETTHEME "txtCode", "DARK"        ' or LIGHT
+CODE.SETFONT "txtCode", "Consolas,10"  ' editor font, size in points
+CODE.SETLINENUMBERS "txtCode", TRUE
+CODE.SETWORDWRAP "txtCode", FALSE
+CODE.SETREADONLY "txtCode", FALSE
+CODE.SETTABS "txtCode", 4              ' spaces per tab
+CODE.SETWHITESPACE "txtCode", TRUE     ' show whitespace
+CODE.SETAUTINDENT "txtCode", TRUE      ' indent new lines like the last
+CODE.SETAUTOPAIR "txtCode", TRUE       ' auto-close brackets and quotes
+CODE.SETBRACKETMATCH "txtCode", TRUE   ' highlight the matching bracket
+CODE.SETMINIMAP "txtCode", TRUE        ' minimap overview column
+CODE.SETFOLDING "txtCode", TRUE        ' code-folding margin
+CODE.SETCARET "txtCode", "BLOCK"       ' or LINE, INVISIBLE
+
+CODE.SETCURSOR "txtCode", 10, 5        ' line, column
+CODE.SELECT "txtCode", 0, 0, 0, 20     ' start line/col, end line/col
+CODE.SELECTALL "txtCode"
+
+DEFINT cursorLine
+cursorLine = CODE.GETLINE("txtCode")            ' zero-based
+DEFINT cursorCol
+cursorCol = CODE.GETCOLUMN("txtCode")
+DEFSTR selectedText
+selectedText = CODE.GETSELECTED("txtCode")
+DEFBOOL hasSel
+hasSel = CODE.HASSELECTED("txtCode")
+
+DEFINT lineCount
+lineCount = CODE.LINECOUNT("txtCode")
+DEFSTR lineText
+lineText = CODE.GETLINECONTENT("txtCode", 5)
+CODE.SETLINECONTENT "txtCode", 5, "PRINT Hello"
+CODE.INSERTLINE "txtCode", 6, "PRINT World"
+CODE.DELETELINE "txtCode", 6
+
+CODE.FIND "txtCode", "PRINT"                  ' with options:
+CODE.FIND "txtCode", "print", FALSE           ' case-insensitive
+CODE.FIND "txtCode", "print", TRUE, TRUE      ' whole word
+CODE.FIND "txtCode", "P\\w+", TRUE, FALSE, TRUE   ' regex
+CODE.REPLACE "txtCode", "PRINT", "WRITE"
+CODE.REPLACEALL "txtCode", "PRINT", "WRITE"
+
+CODE.UNDO "txtCode";     CODE.REDO "txtCode"
+CODE.CUT "txtCode";      CODE.COPY "txtCode";  CODE.PASTE "txtCode"
+CODE.DELETESELECTION "txtCode"
+CODE.SETSAVEPOINT "txtCode"          ' mark the save position
+CODE.CLEARMARKS "txtCode"
+CODE.FOLD "txtCode", 5;   CODE.UNFOLD "txtCode", 5
+CODE.FOLDALL "txtCode";  CODE.UNFOLDALL "txtCode"
+DEFBOOL dirty
+dirty = CODE.ISMODIFIED("txtCode")
+
+SUBID "txtCode" ON CHANGE
+    PRINT "Code changed"
+ENDSUB
+```
+
+The editor draws its own caret overlay, so the caret stays visible with
+every theme. The caret line gets a subtle background tint from the
+active theme.
+
+Editor events: `CHANGE`, `CURSORCHANGE`, `SELECTIONCHANGE`, `SCROLL`,
+`SAVE` (Ctrl+S), `GOTFOCUS`, `LOSTFOCUS`, `KEYDOWN`, `KEYUP`.
+
+### Rich text
+
+`wRichedit` is a formatted editor; the `RICH.*` commands apply
+formatting to the current selection:
+
+```basic
+WCONTROL wRichedit 10 10 400 300 0 "rteNotes"
+SETTEXT "rteNotes", "Hello rich world"
+RICH.BOLD "rteNotes"
+RICH.ITALIC "rteNotes"
+RICH.UNDERLINE "rteNotes"
+RICH.FONTSIZE "rteNotes", 16
+```
+
+### Markdown
+
+`wMarkdown` renders Markdown source as HTML in place:
+
+```basic
+WCONTROL wMarkdown 10 10 400 300 0 "mdHelp"
+SETTEXT "mdHelp", "# Title\nSome **bold** text"
+DEFSTR source
+source = GETTEXT("mdHelp")      ' returns the Markdown source
+```
+
+### The web browser widget
+
+```basic
+WCONTROL wBrowser 10 10 780 560 0 "wbHome"
+SETCONTROLPROP "wbHome", "URL", "https://example.com"
+DEFSTR currentUrl
+currentUrl = GETCONTROLPROP("wbHome", "URL")
+```
+
+With `wx.html2.WebView` available (WebKit/Edge) this renders real web
+pages and runs JavaScript; otherwise the control falls back to a
+lightweight HTML view. Navigation commands and JavaScript round-trips:
+
+```basic
+BROWSER.BACK "wbHome"       ' also FORWARD, RELOAD, STOP
+BROWSER.EVALJS "wbHome", "document.title = 'set by abasic'"
+BROWSER.CALLJS "wbHome", "myFunction", "arg1", 2   ' JSON-encoded arguments
+BROWSER.ONNAVIGATE "wbHome", "onNav"
+SUBID "onNav" ON NAVIGATE
+    PRINT EVENT.VALUE       ' the URL being loaded
+ENDSUB
+```
+
+### Focus chain
+
+Professional forms need keyboard navigation; `FOCUS.NEXT`/`FOCUS.PREV`
+move the focus in creation order across containers, `FOCUS.SET` jumps
+directly:
+
+```basic
+FOCUS.SET "txtName"
+FOCUS.NEXT                    ' moves to the next control
+FOCUS.PREV
+```
+
+`SETFOCUS "txtName"` is the per-control form. Tab order is creation
+order.
+
+### Toasts, tray icon, progress and wizards
+
+```basic
+TOAST.SHOW "Saved", 3, "My App"     ' message, seconds, title (non-blocking)
+
+TRAY.CREATE "trayMain", "My App", "app.png"     ' name, tooltip, icon
+TRAY.NOTIFY "trayMain", "Backup done", "info"   ' balloon notification
+TRAY.REMOVE "trayMain"
+
+PROGRESS.OPEN "dl", "Downloading", "Please wait", 100
+PROGRESS.UPDATE "dl", 42
+PROGRESS.CLOSE "dl"
+```
+
+A wizard walks the user through pages; each page is a `wPanel` you can
+fill with controls. `WIZARD.RUN` shows the dialog and returns TRUE when
+the user pressed Finish:
+
+```basic
+WIZARD.START "Setup"
+WIZARD.PAGE "wizWelcome", "Welcome"
+WCONTROL wStatic 20 20 300 60 "wizWelcome" "wizText"
+SETTEXT "wizText", "This wizard installs the app."
+WIZARD.PAGE "wizOptions", "Options"
+DEFBOOL finished
+finished = WIZARD.RUN
+```
+
+### Mouse and cursor
+
+```basic
+DEFINT mouseX
+mouseX = MOUSE.X            ' also MOUSE.Y, MOUSE.LEFT, MOUSE.RIGHT
+MOUSE.SETPOSITION 200, 150
+SETCURSOR "btnSave", "WAIT"  ' ARROW, CROSS, HAND, IBEAM...
+```
+
+### Themes
+
+```basic
+THEME.SET "DARK"       ' or "LIGHT", "SYSTEM"
+```
+
+With the default `SYSTEM` theme, windows use the classic light gray
+(`SYS_COLOUR_BTNFACE`) rather than the wx/GTK default; `LIGHT` and `DARK`
+recolor windows and controls explicitly. The code editor picks up the
+theme for its syntax colours, caret-line tint and caret overlay.
+
+### Keyboard shortcuts
+
+```basic
+HOTKEY "CTRL+S", "saveShortcut"
+SUBID "saveShortcut" ON HOTKEY
+    PRINT "Saving..."
+ENDSUB
+```
+
+`MENU.SHORTCUT "menuSave", "CTRL+S"` binds a shortcut to a menu item's
+`CLICK` event.
+
+---
+
+## 12. Events — `SUBID ... ON ...`
 
 ```basic
 SUBID "btnSave" ON CLICK
@@ -836,7 +1473,8 @@ The event vocabulary, consistent across controls: `CLICK`,
 `DESELECT`, `FOCUS`, `BLUR`, `KEYDOWN`, `KEYUP`, `MOUSEDOWN`,
 `MOUSEUP`, `MOUSEMOVE`, `SCROLL`, `ENTER`, `LEAVE`, `TICK` (timers),
 `CHECK` (checkbox rows and tree nodes), `HEADERCLICK` (list view
-columns), `EXPAND`/`COLLAPSE` (trees).
+columns), `EXPAND`/`COLLAPSE` (trees), `NAVIGATE` (browser), `DROP`
+(file drag-and-drop on a window), `SAVE` (code editor).
 
 Windows take: `CREATE`, `CLOSE` (cancellable), `RESIZE`, `MOVE`,
 `FOCUS`, `BLUR`, `MINIMIZE`, `MAXIMIZE`, `RESTORE`, `KEYDOWN`, `KEYUP`.
@@ -864,47 +1502,9 @@ SUBID "mainWindow" ON CLOSE
 ENDSUB
 ```
 
-Keyboard shortcuts:
+---
 
-```basic
-HOTKEY "CTRL+S", "saveShortcut"
-SUBID "saveShortcut" ON HOTKEY
-    PRINT "Saving..."
-ENDSUB
-```
-
-### Timers
-
-```basic
-WCONTROL wTimer 0 0 0 0 0 "tmClock"
-TIMER.SETINTERVAL "tmClock", 1000
-TIMER.START "tmClock"
-
-SUBID "tmClock" ON TICK
-    STATUS.SETTEXT "mainWindow", TIME.NOW()
-ENDSUB
-```
-
-Timers run on the GUI event loop and never block the window.
-`TIMER.STOP "tmClock"` pauses.
-
-### Drawing on a canvas
-
-```basic
-WCONTROL wCanvas 10 10 500 300 0 "drawingArea"
-
-FILLCOLOR "drawingArea", "#3366CC"
-PSET   "drawingArea", 10, 10
-LINE   "drawingArea", 10, 10, 100, 100
-RECT   "drawingArea", 20, 20, 100, 80
-CIRCLE "drawingArea", 100, 100, 50
-ELLIPSE "drawingArea", 100, 100, 80, 40
-LOADIMAGE "drawingArea", "logo.png"
-SHOWIMAGE "drawingArea", 200, 10
-SAVEBITMAP "drawingArea", "out.ps"
-```
-
-### Dialogs
+## 13. Dialogs
 
 ```basic
 MESSAGEBOX "Saved successfully"
@@ -915,130 +1515,33 @@ confirmed = CONFIRM("Do you want to delete this record?")
 DEFSTR userName
 userName = INPUTBOX("Enter your name")        ' NULL when cancelled
 
+DEFSTR answer
+answer = ASK("Delete record", "This cannot be undone.", ...
+             "YESNOCANCEL", "WARNING")        ' returns "OK", "CANCEL",
+                                              ' "YES" or "NO"
+DEFSTR pick
+pick = TASKDIALOG("Delete?", "Remove this record permanently?", ...
+                  "The record stays in the recycle bin for 30 days.", ...
+                  ["Delete", "Keep"], "QUESTION")   ' expanding detail,
+                                                    ' returns the label
 DEFSTR fileName
-fileName = FILEDIALOG.OPEN()                  ' also FILEDIALOG.SAVE(),
+fileName = FILEDIALOG.OPEN("*.*")             ' also FILEDIALOG.SAVE(),
                                               ' FILEDIALOG.FOLDER
+DEFLIST fileNames
+fileNames = FILEDIALOG.OPENMULTI("*.bas")     ' list of paths
 DEFSTR pickedColor
 pickedColor = COLORDIALOG.OPEN()
 DEFSTR pickedFont
 pickedFont = FONTDIALOG.OPEN()
 ```
 
-Cancellation always returns `NULL`.
-
-### The code editor widget
-
-```basic
-WCONTROL wCodeEditor 10 10 780 560 0 "txtCode"
-
-SETTEXT "txtCode", "PRINT Hello"
-CODE.SETLANGUAGE "txtCode", "ABASIC"   ' also BASIC, PYTHON, JSON, SQL,
-                                       ' C, CPP, RUST, JAVASCRIPT, HTML,
-                                       ' XML, CSS, MARKDOWN, NONE
-CODE.SETTHEME "txtCode", "DARK"        ' or LIGHT
-CODE.SETFONT "txtCode", "Consolas,10"  ' editor font, size in points
-CODE.SETLINENUMBERS "txtCode", TRUE
-CODE.SETWORDWRAP "txtCode", FALSE
-CODE.SETREADONLY "txtCode", FALSE
-
-DEFINT cursorLine
-cursorLine = CODE.GETLINE("txtCode")            ' zero-based
-DEFSTR selectedText
-selectedText = CODE.GETSELECTED("txtCode")
-CODE.SETCURSOR "txtCode", 10, 5
-CODE.SELECT "txtCode", 0, 0, 0, 20
-
-DEFINT lineCount
-lineCount = CODE.LINECOUNT("txtCode")
-DEFSTR lineText
-lineText = CODE.GETLINECONTENT("txtCode", 5)
-CODE.SETLINECONTENT "txtCode", 5, "PRINT Hello"
-CODE.INSERTLINE "txtCode", 6, "PRINT World"
-CODE.DELETELINE "txtCode", 6
-
-CODE.FIND "txtCode", "PRINT"                  ' with options:
-CODE.FIND "txtCode", "print", FALSE           ' case-insensitive
-CODE.FIND "txtCode", "print", TRUE, TRUE      ' whole word
-CODE.FIND "txtCode", "P\\w+", TRUE, FALSE, TRUE   ' regex
-CODE.REPLACE "txtCode", "PRINT", "WRITE"
-CODE.REPLACEALL "txtCode", "PRINT", "WRITE"
-CODE.UNDO "txtCode";     CODE.REDO "txtCode"
-CODE.CUT "txtCode";      CODE.COPY "txtCode";  CODE.PASTE "txtCode"
-DEFBOOL dirty
-dirty = CODE.ISMODIFIED("txtCode")
-
-SUBID "txtCode" ON CHANGE
-    PRINT "Code changed"
-ENDSUB
-```
-
-Editor events: `CHANGE`, `CURSORCHANGE`, `SELECTIONCHANGE`, `SCROLL`,
-`SAVE` (Ctrl+S), `GOTFOCUS`, `LOSTFOCUS`, `KEYDOWN`, `KEYUP`.
-
-### The web browser widget
-
-```basic
-WCONTROL wBrowser 10 10 780 560 0 "wbHome"
-SETCONTROLPROP "wbHome", "URL", "https://example.com"
-DEFSTR currentUrl
-currentUrl = GETCONTROLPROP("wbHome", "URL")
-```
-
-With `wx.html2.WebView` available (WebKit/Edge) this renders real web
-pages; otherwise the control falls back to a lightweight HTML view.
-
-### Arranging things: dock, anchor, layout
-
-```basic
-SETDOCK "panelSide", "RIGHT"     ' NONE, TOP, BOTTOM, LEFT, RIGHT, FILL
-SETANCHOR "btnSave", "RIGHT", "BOTTOM"   ' keeps its distance on resize
-SETANCHOR "edCode", "LEFT", "RIGHT", "TOP", "BOTTOM"   ' stretches both ways
-```
-
-Docking allocates the window's client area in creation order: each
-`LEFT`/`RIGHT` dock takes a full-height strip (the control keeps its
-width), each `TOP`/`BOTTOM` dock takes a full-width strip (the control
-keeps its height), and `FILL` takes whatever remains. Docked panels
-follow the window on every resize; put your controls inside a docked
-`wPanel` and anchor them to the panel to stretch with it.
-
-Anchoring a control to opposite edges stretches it: `LEFT+RIGHT` resizes
-the width with its parent, `TOP+BOTTOM` the height. Anchored children of
-a container follow the container when it is anchored and resized.
-
-```basic
-LAYOUT.SET "panelSide", "VERTICAL"   ' or HORIZONTAL, GRID
-LAYOUT.SPACING "panelSide", 6
-' controls created with the panel as parent are packed automatically
-```
-
-### Clipboard, mouse and cursor
-
-```basic
-CLIPBOARD.SETTEXT "copied!"
-DEFSTR clip
-clip = CLIPBOARD.GETTEXT()
-CLIPBOARD.CLEAR()
-
-DEFINT mouseX
-mouseX = MOUSE.X            ' also MOUSE.Y, MOUSE.LEFT, MOUSE.RIGHT
-
-SETCURSOR "btnSave", "WAIT"  ' ARROW, CROSS, HAND, IBEAM...
-```
-
-### Themes
-
-```basic
-THEME.SET "DARK"       ' or "LIGHT", "SYSTEM"
-```
-
-With the default `SYSTEM` theme, windows use the classic light gray
-(`SYS_COLOUR_BTNFACE`) rather than the wx/GTK default; `LIGHT` and `DARK`
-recolor windows and controls explicitly.
+Cancellation always returns `NULL` (`FILEDIALOG.OPENMULTI` returns an
+empty list). Dialogs are modal: they need a running GUI and block until
+answered, so never call them from a timer `TICK` handler.
 
 ---
 
-## 15. Application lifecycle
+## 14. Application lifecycle
 
 ```basic
 SUBAPP ON START
@@ -1056,13 +1559,100 @@ APP.SETICON "app.png"
 WAIT                    ' starts the GUI event loop
 ```
 
-The application stays active until every window is closed (or
-`APP.EXIT` / `END` is reached). `APP.EXIT` performs a graceful shutdown
-and triggers the exit lifecycle; `END` terminates immediately.
+`APP.TITLE` (read it back as a value), `APP.VERSION` and `APP.SETICON`
+describe the program; `APP.EXIT` ends it gracefully — it triggers the
+exit lifecycle handlers, or terminates a console program. `END`
+terminates immediately.
 
 ---
 
-## 16. Compiling: checks, dependencies, executables
+## 15. The programs in this repository
+
+| File | What it is |
+|---|---|
+| `abasic/` | The whole language: lexer, parser, interpreter, compiler, GUI |
+| `examples/hello.bas` | Console tour of the core language |
+| `examples/calculator.bas` | A working GUI calculator (buttons, keyboard, confirm-on-close) |
+| `examples/data.bas` | JSON, CSV, SQLite transactions, parameterized queries, HTTP |
+| `examples/prodemo.bas` | Tour of the professional-grade additions: classes, layout, printing, JOBS, CONFIG |
+| `examples/editor.bas` | A code editor IDE written in ABasic: multi-tab editing, menus, icon toolbar, Find/Replace dialog, navigation panel |
+| `examples/demogui.bas` | Six-tab tour of the GUI toolkit: every widget, dialogs, browser, canvas, themes |
+| `examples/test.bas` | In-language regression suite: 338 checks over the whole implementation |
+| `tests/` | Pytest suite covering the language, stdlib, compiler, GUI and the editor |
+
+Try the calculator — it is a real application built with ABasic:
+
+```
+python -m abasic examples/calculator.bas
+```
+
+Or the editor — the ABasic IDE, written in ABasic itself:
+
+```
+python -m abasic examples/editor.bas examples/hello.bas
+```
+
+Run the in-language test suite (prints `PASS`/`FAIL` per check and ends
+with `CHECKS: n  FAILURES: m`):
+
+```
+python -m abasic examples/test.bas
+```
+
+---
+
+## 16. Running the test suite
+
+ABasic ships with a full pytest suite covering the language, standard library, GUI
+backend, and resize behaviour. Run everything, including the GUI tests, with:
+
+```
+python -m pytest tests -v
+```
+
+Or use the bundled harness, which prints the environment (OS, Python, wxPython,
+pytest versions), runs the whole suite verbosely, syntax-checks every example,
+and wraps the result in `=== BEGIN REPORT ===` / `=== END REPORT ===` markers
+that you can copy and paste back into an issue or chat:
+
+```
+python tools/test_harness.py
+```
+
+The harness works in the plain Windows console and writes nothing to disk.
+
+---
+
+## 17. Good to know (small print)
+
+- **High-DPI is automatic.** All `WIN`/`WCONTROL` coordinates are
+  logical pixels on a 96-dpi grid; ABasic scales them by the real
+  display scaling (100%, 125%, 150%, 200%...), so windows look the same
+  and stay sharp on every display. Fonts given as `"Arial,10"` are
+  points and scale by themselves.
+- Lists are **zero-based**; `LIST.INDEX` gives `-1` when a value is
+  not found.
+- `NUMBER` variables holding whole numbers print as `3.0` — declare
+  `DEFINT` when you want `3`.
+- `+` never mixes text and numbers; convert explicitly with `STR$`/`VAL`.
+- GUI events run on the GUI thread; long work in a handler freezes the
+  window — use `JOBS.SPAWN` for background work or timers to chunk it.
+- Blocking dialogs (`MESSAGEBOX`, `CONFIRM`, `INPUTBOX`, `ASK`,
+  `TASKDIALOG`, `FILEDIALOG.*`, `WIZARD.RUN`, `PRINT.DIALOG`,
+  `PRINT.PREVIEW`, `PRINT.SETUP`) must not be called from event
+  handlers that the GUI expects to stay responsive — call them from
+  click handlers and lifecyle handlers.
+- File handles and databases are plain values: `CLOSEFILE` and
+  `database.CLOSE()` release them; a `CLOSE` in a `FINALLY` block is a
+  good habit.
+- The working folder of a program is the folder the program file lives
+  in (`ENV.APPDIR`), so files and databases are created beside it.
+  `CONFIG` without `CONFIG.USE` writes its JSON next to the program;
+  with it, into the user's profile.
+
+---
+
+## 18. Compiling: checks, dependencies, executables
 
 ```
 python -m abasic program.bas              ' run
@@ -1102,378 +1692,4 @@ Build modes:
 
 ---
 
-## 17. Good to know (small print)
-
-- **High-DPI is automatic.** All `WIN`/`WCONTROL` coordinates are
-  logical pixels on a 96-dpi grid; ABasic scales them by the real
-  display scaling (100%, 125%, 150%, 200%...), so windows look the same
-  and stay sharp on every display. Fonts given as `"Arial,10"` are
-  points and scale by themselves.
-- Lists are **zero-based**; `LIST.INDEX` gives `-1` when a value is
-  not found.
-- `NUMBER` variables holding whole numbers print as `3.0` — declare
-  `DEFINT` when you want `3`.
-- `+` never mixes text and numbers; convert explicitly with `STR$`/`VAL`.
-- GUI events run on the GUI thread; long work in a handler freezes the
-  window — use timers to chunk work.
-- File handles and databases are plain values: `CLOSEFILE` and
-  `database.CLOSE()` release them; a `CLOSE` in a `FINALLY` block is a
-  good habit.
-- The working folder of a program is the folder the program file lives
-  in (`ENV.APPDIR`), so files and databases are created beside it.
-
----
-
-## 18. The programs in this repository
-
-| File | What it is |
-|---|---|
-| `abasic/` | The whole language: lexer, parser, interpreter, compiler, GUI |
-| `examples/hello.bas` | Console tour of the core language |
-| `examples/calculator.bas` | A working GUI calculator (buttons, keyboard, confirm-on-close) |
-| `examples/data.bas` | JSON, CSV, SQLite transactions, parameterized queries, HTTP |
-| `examples/editor.bas` | A code editor IDE written in ABasic: multi-tab editing, menus, icon toolbar, Find/Replace dialog, SUB.FN.ID / GUI / VARS navigation panel |
-| `tests/` | 185 automated checks covering the language, stdlib, compiler, GUI and the editor |
-
-Try the calculator — it is a real application built with ABasic:
-
-```
-python -m abasic examples/calculator.bas
-```
-
-Or the editor — the ABasic IDE, written in ABasic itself: multiple
-open files in tabs, a toolbar with icons, a built-in Find/Replace
-dialog, and a navigation panel that lists every SUB, FUNCTION and
-SUBID (with its event) — plus the GUI elements and the variables of
-the current file — and jumps to the one you click:
-
-```
-python -m abasic examples/editor.bas examples/hello.bas
-```
-
----
-
-## 19. Fill-in-the-blanks templates
-
-Copy a template, replace every `___` with your own words, and it runs.
-Each line below is one instruction.
-
-### The basics
-
-```basic
-PRINT ___
-PRINT ___ + ___                          ' strings join with +
-___ = ___                                ' put a value into a variable
-DEFINT ___ , ___                         ' whole numbers (also: DEFNUM, DEFSTR,
-                                         ' DEFBOOL, DEFLIST, DEFDICT, DEFBYTES,
-                                         ' DEFFILE, DEFDB, DEFDATE, DEFTIME,
-                                         ' DEFDATETIME)
-CONST ___ = ___                          ' a constant that never changes
-___ = STR$(___)                          ' any value to text
-___ = VAL("___")                         ' numeric text to a number
-___ = CONVERT(___, "NUMBER")             ' target: NUMBER, INTEGER, STRING,
-                                         ' BOOLEAN, DATE, DATETIME, TIME
-TYPEOF(___)                              ' the name of a value's type
-```
-
-### Decisions and loops
-
-```basic
-IF ___ THEN
-      ___
-ENDIF
-IF ___ THEN
-      ___
-ELSE
-      ___
-ENDIF
-IF ___ THEN
-      ___
-ELSEIF ___ THEN
-      ___
-ENDIF
-
-FOR ___ = ___ TO ___
-      ___
-NEXT
-FOR ___ = ___ TO ___ STEP ___
-      ___
-NEXT
-
-WHILE ___
-      ___
-ENDWHILE
-
-DO
-      ___
-UNTIL ___
-
-EXIT FOR                                 ' also EXIT WHILE, EXIT DO
-CONTINUE FOR                             ' also CONTINUE WHILE, CONTINUE DO
-```
-
-### Functions and SUBs
-
-```basic
-FUNCTION ___( ___ AS INTEGER ) AS INTEGER
-      RETURN ___
-ENDFUNCTION
-
-FUNCTION ___( ___ AS STRING, ___ AS STRING = "___" ) AS STRING
-      RETURN ___
-ENDFUNCTION
-
-___ = ___( ___ )                         ' call and use the result
-___ = ___( ___ = ___ )                   ' call with keyword arguments
-
-SUB ___( ___ AS STRING )
-      ___
-ENDSUB
-
-___( "___" )                             ' call a SUB
-```
-
-### Lists and dictionaries
-
-```basic
-DEFLIST ___
-___.ADD(___)
-___.INSERT(___, ___)
-___.REMOVE(___)
-___ = ___[___]                           ' read item number ___ (starts at 0)
-___[___] = ___                           ' change item number ___
-PRINT ___.COUNT
-___ = ___.INDEX(___)                     ' position or -1
-___.CLEAR()
-
-DEFDICT ___
-___["___"] = ___
-___ = ___["___"]                         ' read a value by key
-___.ADD("___", ___)                      ' error if the key exists
-___ = ___.CONTAINS("___")                ' TRUE / FALSE
-___.REMOVE("___")
-___ = ___.KEYS()                         ' list of keys (also VALUES())
-___ = { "___": ___, "___": ___ }         ' dictionary literal
-```
-
-### Text, numbers and time
-
-```basic
-___ = STRLEN(___)                        ' also LEFT$, RIGHT$, MID$, INSTR,
-                                         ' UPPER$, LOWER$, TRIM$, REPLACE$,
-                                         ' CHR$, SPLIT$, JOIN$
-___ = SQR(___)                           ' also SIN, COS, TAN, INT, LN, LOG,
-                                         ' EXP, ABS, SGN
-___ = MIN(___, ___)                      ' also MAX
-___ = RND                                ' random decimal; RND(n) gives 0..n-1
-___ = DATE(___, ___, ___)                ' year, month, day
-___ = NOW()                              ' also TODAY(), TIME(h, m, s)
-___ = FORMATDATE(___, "%d/%m/%Y")
-___ = DATEADD("days", ___, ___)          ' also months, years, hours...
-___ = DATEDIFF("days", ___, ___)
-```
-
-### Errors
-
-```basic
-TRY
-      ___
-CATCH FileNotFoundException
-      ___
-CATCH Exception
-      ___
-FINALLY
-      ___
-ENDTRY
-```
-
-### Files, folders and the console
-
-```basic
-FILE.WRITE(___, ___)
-___ = FILE.READ(___)
-IF FILE.EXISTS(___) THEN
-      ___
-ENDIF
-FILE.COPY(___, ___)
-FILE.MOVE(___, ___)
-FILE.DELETE(___)
-___ = FILE.SIZE(___)
-___ = FILE.NAME(___)
-___ = FILE.EXTENSION(___)
-
-DEFFILE ___
-OPENFILE ___, ___, "READ"                ' modes: READ, WRITE, APPEND, READWRITE
-___ = ___.READLINE()
-WRITEFILE ___, ___
-___.CLOSE()
-
-DEFBYTES ___
-___ = FILE.READBYTES(___)
-FILE.WRITEBYTES(___, ___)
-
-DIR.CREATE(___)
-___ = DIR.LIST(___)
-DIR.DELETE(___)
-
-PRINT ENV.OS                             ' also ENV.HOME, ENV.APPDIR, ENV.TEMP,
-                                         ' ENV.USER, ENV.ARCH
-PRINT KWARGS[___]                        ' command-line arguments
-```
-
-### Databases
-
-```basic
-DEFDB ___
-___ = DB.OPEN("___")
-___.EXECUTE("CREATE TABLE IF NOT EXISTS ___ (___)")
-___.EXECUTE("INSERT INTO ___ VALUES (?, ?)", ___, ___)     ' parameterized
-___ = ___.QUERY("SELECT * FROM ___ WHERE ___ > ?", ___)    ' list of records
-PRINT ___[0]["___"]
-
-___.BEGIN()
-___.EXECUTE("___")
-___.COMMIT()                             ' or ___.ROLLBACK()
-___.CLOSE()
-```
-
-### Windows and controls
-
-```basic
-WIN "___" ___ ___ "___"                  ' name, width, height, title
-
-WCONTROL wButton ___ ___ ___ ___ 0 "___"
-WCONTROL wStatic ___ ___ ___ ___ 0 "___"
-WCONTROL wEditbox ___ ___ ___ ___ 0 "___"
-WCONTROL wEditarea ___ ___ ___ ___ 0 "___"
-WCONTROL wCheckbox ___ ___ ___ ___ 0 "___"
-WCONTROL wCombobox ___ ___ ___ ___ 0 "___"
-WCONTROL wListbox ___ ___ ___ ___ 0 "___"
-WCONTROL wListview ___ ___ ___ ___ 0 "___"
-WCONTROL wTreeview ___ ___ ___ ___ 0 "___"
-WCONTROL wTabcontrol ___ ___ ___ ___ 0 "___"
-WCONTROL wCanvas ___ ___ ___ ___ 0 "___"
-WCONTROL wCodeEditor ___ ___ ___ ___ 0 "___"
-WCONTROL wTimer 0 0 0 0 0 "___"
-
-SETTEXT "___", "___"
-___ = GETTEXT("___")
-SETCONTROLPROP "___", "BGCOLOR", "___"   ' also FGCOLOR, FONT, CHECKED,
-                                         ' VALUE, MAX, ITEMS, IMAGE, URL
-___ = GETCONTROLPROP("___", "CHECKED")
-SETCONTROLXY "___", ___, ___
-SETCONTROLSIZE "___", ___, ___
-SETFOCUS "___"
-SHOWCONTROL "___"                        ' also HIDECONTROL, ENABLECONTROL,
-                                         ' DISABLECONTROL, DESTROYCONTROL
-```
-
-### Events
-
-```basic
-SUBID "___" ON CLICK
-      ___
-ENDSUB
-SUBID "___" ON CHANGE
-      ___
-ENDSUB
-SUBID "___" ON SELECT
-      PRINT EVENT.INDEX
-ENDSUB
-SUBID "___" ON KEYDOWN
-      PRINT EVENT.KEY
-ENDSUB
-SUBID "___" ON TICK                      ' wTimer controls
-      ___
-ENDSUB
-SUBID "___" ON CLOSE                     ' windows; cancellable:
-      EVENT.CANCEL = TRUE
-ENDSUB
-
-HOTKEY "CTRL+S", "___"
-SUBID "___" ON HOTKEY
-      ___
-ENDSUB
-```
-
-### Tables, trees and tabs
-
-```basic
-LISTVIEW.ADDCOLUMN "___", "___", ___
-LISTVIEW.ADDROW "___", [ ___, ___ ]
-LISTVIEW.SELECTMODE "___", "MULTI"
-LISTVIEW.STRIPES "___", TRUE
-LISTVIEW.CHECKBOXES "___", TRUE
-___ = LISTVIEW.ROWCOUNT("___")
-LISTVIEW.SORT "___", ___, "ASC"
-
-TREE.ADD "___", "NULL", "___", "___"     ' parent node, node name, text
-TREE.ADD "___", "___", "___", "___"
-TREE.SETCHECKED "___", "___", TRUE
-___ = TREE.GETSELECTED("___")
-
-TAB.ADD "___", "___"
-TAB.SELECT "___", ___
-```
-
-### Menus, toolbar, statusbar, dialogs
-
-```basic
-CREATEMENU "___"
-ADDMENU "___", "___"
-ADDMENUITEM "___", "___", "___", "___"
-ADDMENUCHECK "___", "___", "___", "___"
-ADDMENUSEPARATOR "___", "___"
-SETMENU "___", "___"
-MENU.SHORTCUT "___", "CTRL+___"
-MENU.DISABLE "___"                       ' MENU.ENABLE brings it back
-
-WCONTROL wToolbar 0 0 ___ ___ 0 "___"
-TOOLBAR.ADDBUTTON "___", "___", "___", "", "tooltip text"
-TOOLBAR.ADDSEPARATOR "___"
-
-STATUS.SETTEXT "___", "___"
-STATUS.ADDPANEL "___", ___
-
-MESSAGEBOX "___"
-___ = CONFIRM("___")                     ' TRUE / FALSE
-___ = INPUTBOX("___")                    ' NULL when cancelled
-___ = FILEDIALOG.OPEN()                  ' also SAVE, FOLDER
-```
-
-### Starting and stopping
-
-```basic
-SUBAPP ON START
-      ___
-ENDSUB
-SUBAPP ON EXIT
-      ___
-ENDSUB
-APP.TITLE "___"
-APP.EXIT                                 ' graceful shutdown
-WAIT                                     ' runs the GUI event loop
-END                                      ' stop right here
-```
-
 Happy coding!
-
-## Running the test suite
-
-ABasic ships with a full pytest suite covering the language, standard library, GUI
-backend, and resize behaviour. Run everything, including the GUI tests, with:
-
-```
-python -m pytest tests -v
-```
-
-Or use the bundled harness, which prints the environment (OS, Python, wxPython,
-pytest versions), runs the whole suite verbosely, syntax-checks every example,
-and wraps the result in `=== BEGIN REPORT ===` / `=== END REPORT ===` markers
-that you can copy and paste back into an issue or chat:
-
-```
-python tools/test_harness.py
-```
-
-The harness works in the plain Windows console and writes nothing to disk.

@@ -939,10 +939,11 @@ LOG.ERROR "bad thing"
         assert "bad thing" in content
         assert "hidden info" not in content
         assert "hidden debug" not in content
+        assert getattr(LogModule, "_file", None) is None
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write("append without a lock conflict")
     finally:
-        if LogModule._file is not None:
-            LogModule._file.close()
-            LogModule._file = None
+        LogModule._path = None
         LogModule._level = 20
 
 

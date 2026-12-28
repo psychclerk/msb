@@ -775,12 +775,12 @@ class LogModule(Module):
 
     LEVELS = {"DEBUG": 10, "INFO": 20, "WARN": 30, "ERROR": 40}
     _stream = _sys.stderr
-    _file = None
+    _path = None
     _level = 20
 
     def call(self, func, args, line=None):
         if func == "SETFILE" and len(args) == 1:
-            LogModule._file = open(str(args[0]), "a", encoding="utf-8")
+            LogModule._path = str(args[0])
             return None
         if func == "SETLEVEL" and len(args) == 1:
             level = str(args[0]).upper()
@@ -803,9 +803,16 @@ class LogModule(Module):
         stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         text = f"[{stamp}] [{level}] " + " ".join(parts)
         print(text, file=LogModule._stream)
-        if LogModule._file is not None:
-            LogModule._file.write(text + "\n")
-            LogModule._file.flush()
+        if LogModule._path is not None:
+            # open/append/close per line: a permanently held handle
+            # would keep the file locked on Windows (WinError 32)
+            try:
+                with open(LogModule._path, "a", encoding="utf-8") as fh:
+                    fh.write(text + "\n")
+            except OSError as exc:
+                raise RuntimeAbasicError(
+                    "IOException", f"LOG: cannot write log file: {exc}",
+                    None) from None
 
 
 class ProcessModule(Module):
