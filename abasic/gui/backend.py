@@ -273,48 +273,56 @@ class GuiManager:
         return wx.Font(info)
 
     def process_events(self, seconds=0.05):
-        """Pump the wx event loop without returning to the caller; used by
-        tests and by WAIT-less embedding.
+        """Pump the event loop for a bounded time without returning to
+        the caller's statement flow.
 
-        Pending-event processing and Yield alone do not deliver native
-        messages such as WM_TIMER or the size messages behind maximize
-        and iconize on wxMSW, so a real event loop is run for the
-        requested time and exited with a one-shot timer.
+        Pending-event processing and Yield alone do not deliver every
+        native message (WM_TIMER, deferred window destruction on MSW),
+        so a real event loop is driven manually. On MSW Pending() can
+        return TRUE while the native queue is momentarily empty, and the
+        Dispatch() that follows then blocks in GetMessage forever - the
+        frozen-window, never-finishes wedge. A continuous native timer
+        wakes every Dispatch within ~10 ms, and the wall-clock deadline
+        bounds the whole pump.
         """
         import time
         import wx
-        loop = getattr(self, "_pump_loop", None)
-        if loop is None:
-            loop = wx.EventLoopBase.GetActive()
-            if loop is None:
-                loop = wx.GUIEventLoop()
-            self._pump_loop = loop
-        if loop.IsRunning():
-            deadline = time.monotonic() + seconds
-            while time.monotonic() < deadline:
-                self.app.ProcessPendingEvents()
-                self.app.Yield(True)
-                wx.MilliSleep(5)
+        if getattr(self, "_pumping", False):
             return
-        # No loop is running (headless tests, console pumps). Drive the
-        # loop manually and stay bounded by construction: a loop.Run()
-        # here depended on a one-shot wx.Timer to come back and has been
-        # seen never returning under GTK.
-        previous = wx.EventLoopBase.GetActive()
-        activator = wx.EventLoopActivator(loop)
+        self._pumping = True
         try:
-            import time
-            deadline = time.monotonic() + seconds
-            while time.monotonic() < deadline:
-                while loop.Pending():
-                    loop.Dispatch()
-                self.app.ProcessPendingEvents()
-                self.app.Yield(True)
-                wx.MilliSleep(5)
+            loop = getattr(self, "_pump_loop", None)
+            if loop is None:
+                loop = wx.EventLoopBase.GetActive()
+                if loop is None:
+                    loop = wx.GUIEventLoop()
+                self._pump_loop = loop
+            if loop.IsRunning():
+                deadline = time.monotonic() + seconds
+                while time.monotonic() < deadline:
+                    self.app.ProcessPendingEvents()
+                    self.app.Yield(True)
+                    wx.MilliSleep(1)
+                return
+            previous = wx.EventLoopBase.GetActive()
+            activator = wx.EventLoopActivator(loop)
+            wake = wx.Timer(self.app)
+            wake.Start(10, wx.TIMER_CONTINUOUS)
+            try:
+                deadline = time.monotonic() + seconds
+                while time.monotonic() < deadline:
+                    while loop.Pending():
+                        loop.Dispatch()
+                    self.app.ProcessPendingEvents()
+                    self.app.Yield(True)
+                    wx.MilliSleep(1)
+            finally:
+                wake.Stop()
+                del activator
+                if previous is not None:
+                    wx.EventLoopActivator(previous)
         finally:
-            del activator
-            if previous is not None:
-                wx.EventLoopActivator(previous)
+            self._pumping = False
 
     def require_control(self, name, line=None) -> Control:
         control = self.controls.get(str(name))
@@ -4068,6 +4076,14 @@ class GuiManager:
             self.controls.clear()
             try:
                 self.root.Destroy()
+            except Exception:
+                pass
+            # wx defers Destroy() until native messages are pumped. A
+            # program that never ran WAIT (bare runs, --nowait) would
+            # otherwise leave windows undestroyed and wedge the process
+            # at exit on MSW, leaving a dead window on screen.
+            try:
+                self.process_events(0.1)
             except Exception:
                 pass
             try:
