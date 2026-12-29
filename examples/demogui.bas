@@ -154,8 +154,8 @@ WCONTROL wButton 16 148 190 28 "btnCopy" pg3
 SETTEXT "btnCopy", "Copy to clipboard"
 WCONTROL wButton 222 148 190 28 "btnPaste" pg3
 SETTEXT "btnPaste", "Paste below"
-WCONTROL wEditbox 16 192 400 26 "txtPasteTarget" pg3
-WCONTROL wStatic 16 236 700 60 "lblInfo" pg3
+WCONTROL wEditbox 16 226 400 26 "txtPasteTarget" pg3
+WCONTROL wStatic 16 262 700 60 "lblInfo" pg3
 SETTEXT "lblInfo", "Drop files onto the window, press F1, right-click the canvas,\nresize the window - everything is logged on the Log tab."
 
 ' -- page 4: spinner, toggle, hyperlink, pickers
