@@ -137,6 +137,7 @@ def test_tray_create_and_remove():
         pytest.skip(f"tray icons unavailable on this platform: {exc}")
 
 
+import time
 def test_browser_evaljs_and_onnavigate():
     src = """
 WIN "w" 600 400 "b"
@@ -148,6 +149,10 @@ WAIT
     mg = interp.gui
     browser = mg.controls["br"]
     assert browser.extra["engine"] == "webview"
+    deadline = time.monotonic() + 15
+    while not browser.extra.get("loaded") and time.monotonic() < deadline:
+        mg.process_events(0.1)
+    assert browser.extra.get("loaded"), "webview page never signalled LOADED"
     mg.module_command("BROWSER", "EVALJS",
                       ["br", "document.getElementById('h').textContent = "
                        "'changed'"], 1)

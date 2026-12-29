@@ -1286,7 +1286,10 @@ SAVEBITMAP "cv", "abasic_test_canvas.png"
 check("SAVEBITMAP wrote file", FILE.EXISTS("abasic_test_canvas.png"))
 FILE.DELETE "abasic_test_canvas.png"
 
-' ============= 28. GUI: editor, browser, focus, toast, theme, events
+' ============= 28. GUI: editor, focus, mouse, progress, tray, theme
+' (the browser control is not exercised here: its native backend can
+'t block without a running event loop on some platforms; EVALJS and
+' ONNAVIGATE are covered by the pytest GUI suite instead)
 WCONTROL wCodeEditor 0 0 0 0 "code" "col"
 SETCONTROLPROP "code", "FLEX", 1
 SETTEXT "code", "PRINT \"hi\"\nPRINT \"bye\""
@@ -1303,21 +1306,6 @@ CODE.SETLINENUMBERS "code", FALSE
 CODE.SETLINENUMBERS "code", TRUE
 check("CODE commands run", TRUE)
 
-s1 = ""
-TRY
-    WCONTROL wBrowser 0 0 0 0 "br" "col"
-    SETCONTROLPROP "br", "FLEX", 1
-    SETCONTROLPROP "br", "URL", "data:text/html,<h1 id='h'>abasic</h1>"
-    BROWSER.ONNAVIGATE "br", "onNav"
-    BROWSER.BACK "br"
-    BROWSER.FORWARD "br"
-    BROWSER.RELOAD "br"
-    BROWSER.STOP "br"
-    s1 = "ran"
-CATCH Exception
-    s1 = "unavailable"
-ENDTRY
-check("browser commands run", (s1 = "ran" OR s1 = "unavailable"))
 
 FOCUS.SET "txtU"
 FOCUS.NEXT "testWin"

@@ -188,6 +188,7 @@ class GuiManager:
         self._exit_requested = False
         self._ended = False
         self._loop_running = False
+        self._deferred_browsers: list = []
         self._hotkeys: list[dict] = []
         self._modal_blocked: dict[str, list[str]] = {}
         self._main_thread = _threading.get_ident()
@@ -1386,10 +1387,31 @@ class GuiManager:
                 dc.DrawBitmap(bitmap, self.S(x), self.S(y), True)
 
     def _build_browser(self, name, container, x, y, w, h, line):
+        import sys as _sys
         import wx
         control = Control(name, "wBrowser", None, "", "", x, y, w, h)
         try:
+            parent_shown = bool(container.IsShownOnScreen())
+        except Exception:
+            parent_shown = True
+        if _sys.platform == "win32" and not self._loop_running \
+                and not parent_shown:
+            # The MSW Edge (WebView2) backend needs a pumped message loop
+            # while it initializes; creating it inside a bare script whose
+            # window is hidden and has no running event loop can block
+            # forever. Defer the real webview to WAIT (or the next pump)
+            # and keep a plain placeholder in the layout meanwhile.
+            placeholder = wx.Panel(container)
+            control.widget = placeholder
+            control.extra = {"engine": "webview-deferred", "url": "",
+                             "loaded": False,
+                             "defer_container": placeholder}
+            self._deferred_browsers.append(control)
+            self._place(control, x, y, w, h)
+            return control
+        try:
             from wx import html2
+            from wx.html2 import WebView
             from wx.html2 import WebView
             widget = WebView.New(container)
 
@@ -1419,6 +1441,8 @@ class GuiManager:
                 and not url.startswith("data:"):
             url = "https://" + url
         control.extra["url"] = url
+        if control.extra.get("engine") == "webview-deferred":
+            return  # applied when the webview is realized
         control.extra["loaded"] = False
         engine = control.extra["engine"]
         if engine == "webview":
@@ -3577,29 +3601,22 @@ class GuiManager:
         return None
 
     def _browser_onnavigate(self, args, line):
-        import wx.html2
         control = self._browser(args, line)
         if len(args) < 2:
             raise RuntimeAbasicError(
                 "ArgumentException",
                 "BROWSER.ONNAVIGATE needs a handler name", line)
         handler = str(args[1])
+        engine = control.extra.get("engine")
+        if engine == "webview-deferred":
+            control.extra["pending_navigate_handler"] = handler
+            return None
         widget = control.widget
-        if control.extra.get("engine") != "webview":
+        if engine != "webview":
             raise RuntimeAbasicError(
                 "GuiException",
                 f"'{control.name}' has no navigation events", line)
-        name = control.name
-
-        def on_navigating(event):
-            info = self.fire(name, "NAVIGATE", value=event.GetURL())
-            if info is not None and info.get("CANCEL"):
-                event.Veto()
-                return
-            event.Skip()
-
-        widget.Bind(wx.html2.EVT_WEBVIEW_NAVIGATING, on_navigating)
-        control.extra["navigateHandler"] = handler
+        self._bind_navigate(widget, control, handler)
         return None
 
     def _focus_set(self, args, line):
@@ -4025,6 +4042,60 @@ class GuiManager:
         if self._loop_running:
             self.app.ExitMainLoop()
 
+    def _realize_deferred_browsers(self):
+        for ctrl in list(self._deferred_browsers):
+            try:
+                self._realize_browser(ctrl)
+            except Exception:
+                pass
+            self._deferred_browsers.remove(ctrl)
+
+    def _realize_browser(self, control):
+        import wx
+        from wx import html2
+        from wx.html2 import WebView
+        host = control.extra.get("defer_container")
+        if host is None:
+            return
+        widget = WebView.New(host)
+        widget.SetSize(host.GetClientSize())
+
+        def on_host_size(_e):
+            widget.SetSize(host.ClientSize)
+
+        host.Bind(wx.EVT_SIZE, on_host_size)
+
+        def on_web_loaded(_e):
+            control.extra["loaded"] = True
+            self.fire(control.name, "LOADED")
+
+        widget.Bind(html2.EVT_WEBVIEW_LOADED, on_web_loaded)
+        handler = control.extra.pop("pending_navigate_handler", None)
+        if handler:
+            self._bind_navigate(widget, control, handler)
+        control.widget = widget
+        control.extra["engine"] = "webview"
+        url = control.extra.get("url", "")
+        control.extra["url"] = ""
+        widget.Show()
+        if url:
+            control.extra["loaded"] = False
+            widget.LoadURL(url)
+
+    def _bind_navigate(self, widget, control, handler_name):
+        import wx.html2
+        name = control.name
+
+        def on_navigating(event):
+            info = self.fire(name, "NAVIGATE", value=event.GetURL())
+            if info is not None and info.get("CANCEL"):
+                event.Veto()
+                return
+            event.Skip()
+
+        widget.Bind(wx.html2.EVT_WEBVIEW_NAVIGATING, on_navigating)
+        control.extra["navigateHandler"] = handler_name
+
     def run_event_loop(self):
         """WAIT: run START handlers, the wx main loop, then EXIT handlers."""
         if self.root is None:
@@ -4033,6 +4104,7 @@ class GuiManager:
         if self._ended or not self.windows:
             return
         self.apply_initial_layout()
+        self._realize_deferred_browsers()
         # APP.EXIT or END inside a START handler must take effect even
         # though the loop never ran: the exit request was recorded
         # before _loop_running was set, so check it here as well.
@@ -4074,6 +4146,7 @@ class GuiManager:
                         pass
             self.windows.clear()
             self.controls.clear()
+            self._deferred_browsers.clear()
             try:
                 self.root.Destroy()
             except Exception:
