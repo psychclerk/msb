@@ -894,7 +894,7 @@ SUB doRun()
     IF curPath() = "" THEN
         RETURN
     ENDIF
-    runJob = PROCESS.START(pythonCommand(), "-m", "abasic", curPath())
+    runJob = PROCESS.START(pythonCommand(), "-u", "-m", "abasic", curPath())
     runActive = TRUE
     STATUS.SETPANELTEXT "mainWindow", 1, "Running " + baseName(curPath()) + "..."
 ENDSUB
@@ -904,15 +904,21 @@ SUB checkRun()
     IF runActive = FALSE THEN
         RETURN
     ENDIF
-    IF PROCESS.DONE(runJob) = FALSE THEN
+    IF PROCESS.DONE(runJob) THEN
+        out = PROCESS.READLINE(runJob)
+        WHILE NOT ISNULL(out)
+            PRINT out
+            out = PROCESS.READLINE(runJob)
+        ENDWHILE
+        runActive = FALSE
+        STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
         RETURN
     ENDIF
-    runActive = FALSE
-    out = PROCESS.RESULT(runJob)
-    IF out <> "" THEN
+    out = PROCESS.READLINE(runJob)
+    WHILE NOT ISNULL(out)
         PRINT out
-    ENDIF
-    STATUS.SETPANELTEXT "mainWindow", 1, "Run finished"
+        out = PROCESS.READLINE(runJob)
+    ENDWHILE
 ENDSUB
 
 ' ---------------------------------------------------------------- find / replace logic

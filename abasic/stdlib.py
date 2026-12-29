@@ -905,27 +905,45 @@ class ProcessModule(Module):
                                         line) from None
         if func == "START" and len(args) >= 1:
             import threading
-            state = {"done": False, "output": "", "code": None}
+            state = {"done": False, "output": "", "code": None,
+                     "pending": [], "lock": threading.Lock()}
 
             def _execute():
+                lines = []
                 try:
-                    completed = _subprocess.run([str(a) for a in args],
-                                                capture_output=True,
-                                                text=True)
-                    state["output"] = completed.stdout
-                    state["code"] = completed.returncode
-                    if completed.returncode != 0 and completed.stderr:
-                        state["output"] = state["output"] + completed.stderr
+                    proc = _subprocess.Popen(
+                        [str(a) for a in args],
+                        stdout=_subprocess.PIPE,
+                        stderr=_subprocess.STDOUT, text=True, bufsize=1)
+                    for raw in proc.stdout:
+                        line = raw.rstrip("\r\n")
+                        lines.append(line)
+                        with state["lock"]:
+                            state["pending"].append(line)
+                    proc.wait()
+                    state["code"] = proc.returncode
+                    state["output"] = "\n".join(lines)
                 except FileNotFoundError:
                     state["output"] = f"command not found: {args[0]}"
+                    state["code"] = -1
                 except OSError as exc:
                     state["output"] = str(exc)
-                state["done"] = True
+                    state["code"] = -1
+                finally:
+                    state["done"] = True
 
             worker = threading.Thread(target=_execute, daemon=True)
             worker.start()
             ProcessModule._jobs[id(worker)] = state
             return id(worker)
+        if func == "READLINE" and len(args) == 1:
+            state = ProcessModule._jobs.get(int(args[0]))
+            if state is None:
+                return None
+            with state["lock"]:
+                if state["pending"]:
+                    return state["pending"].pop(0)
+            return None
         if func == "DONE" and len(args) == 1:
             state = ProcessModule._jobs.get(int(args[0]))
             return bool(state and state["done"])

@@ -1072,12 +1072,20 @@ class GuiManager:
 
     def _listview_retint(self, control):
         widget = control.widget
-        if control.extra.get("stripes"):
-            for position in range(widget.GetItemCount()):
+        palette = self._theme_palette(control.ctype)
+        themed = bool(palette[0])
+        stripes = control.extra.get("stripes")
+        for position in range(widget.GetItemCount()):
+            if themed:
+                widget.SetItemTextColour(position, _colour(palette[1]))
+            if stripes:
                 if position % 2 == 1:
-                    widget.SetItemBackgroundColour(position, "#F2F2F2")
+                    widget.SetItemBackgroundColour(
+                        position, _colour("#2A2A2E" if themed else "#F2F2F2"))
                 else:
-                    widget.SetItemBackgroundColour(position, "white")
+                    widget.SetItemBackgroundColour(
+                        position,
+                        _colour(palette[0] if themed else "white"))
         widget.Refresh()
 
     def _lv_selectmode(self, args, line):
@@ -2893,22 +2901,37 @@ class GuiManager:
         if palette[0]:
             frame.SetBackgroundColour(_colour(palette[0]))
 
-    def _theme_palette(self):
-        return {
-            "DARK": ("#1E1E1E", "#D4D4D4"),
-            "LIGHT": ("#F0F0F0", "#202020"),
-        }.get(self.theme, ("", ""))
+    # native widgets where forced colours break the MSW themed renderer
+    _THEME_NATIVE_TYPES = ("wTimer", "wMenuItem", "wProgressbar",
+                           "wDatepicker", "wTimepicker", "wCalendar",
+                           "wStatusbar", "wTabcontrol", "wProgress")
+    # text-entry surfaces get an elevated dark shade with brighter text
+    _THEME_INPUT_TYPES = ("wEditbox", "wEditarea", "wPassword", "wMasked",
+                          "wRichedit", "wCombobox", "wSpinner", "wListbox",
+                          "wListview", "wStaticbox")
+
+    def _theme_palette(self, for_type=None):
+        if self.theme == "DARK":
+            bg, fg = "#1E1E1E", "#E8E8E8"
+            if for_type in self._THEME_INPUT_TYPES:
+                bg = "#2A2A2E"
+            return (bg, fg)
+        if self.theme == "LIGHT":
+            return ("#F0F0F0", "#202020")
+        return ("", "")
 
     def _apply_theme_to(self, control):
-        palette = self._theme_palette()
-        if not palette[0] or control.ctype in ("wTimer", "wMenuItem",
-                                               "wProgressbar"):
+        if control.ctype in self._THEME_NATIVE_TYPES:
             # the gauge is left native: on Windows its fill follows the
             # foreground colour, and custom colours switch off the themed
-            # renderer leaving the bar empty
+            # renderer leaving the bar empty; pickers, tabs, tray and
+            # statusbar keep their platform rendering
             return
         widget = control.widget
         if widget is None:
+            return
+        palette = self._theme_palette(control.ctype)
+        if not palette[0]:
             return
         try:
             widget.SetBackgroundColour(_colour(palette[0]))
@@ -2916,6 +2939,8 @@ class GuiManager:
             widget.Refresh()
         except Exception:
             pass
+        if control.ctype == "wListview":
+            self._listview_retint(control)
 
     def layout_command(self, cmd, args, line=None):
         import wx
