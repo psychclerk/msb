@@ -257,6 +257,8 @@ class Interpreter:
             kind = "EXIT" if isinstance(signal, BreakSignal) else "CONTINUE"
             raise CompileError(f"{kind} {signal.loop} outside a loop") \
                 from None
+        except ExitProgram:
+            pass
         except AbasicError as exc:
             if exc.stack is None and self.call_stack:
                 exc.stack = list(self.call_stack)

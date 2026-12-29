@@ -63,7 +63,8 @@ check that everything is installed correctly:
 ```
 python -m abasic examples/hello.bas             # console tour of the language
 python -m abasic examples/calculator.bas        # opens a working GUI calculator
-python -m abasic examples/test.bas              # in-language regression suite
+python -m abasic examples/test.bas              # in-language regression suite (413 checks)
+python -m abasic examples/benchmark.bas         # performance suite
 python -m abasic --check examples/data.bas      # compiles: parse + semantic analysis
 ```
 
@@ -1705,7 +1706,8 @@ terminates immediately.
 | `examples/editor.bas` | A code editor IDE written in ABasic: multi-tab editing, menus, icon toolbar, Find/Replace dialog, navigation panel |
 | `examples/editor1.bas` | The same editor written without one absolute coordinate: docking (TOP/LEFT/FILL), wVbox/wHbox sizers and the FLEX property place everything |
 | `examples/demogui.bas` | Six-tab tour of the GUI toolkit: every widget, dialogs, browser, canvas, themes |
-| `examples/test.bas` | In-language regression suite: 338 checks over the whole implementation |
+| `examples/test.bas` | In-language regression suite: 413 checks over every API — language, stdlib modules, GUI |
+| `examples/benchmark.bas` | Performance suite: ops/second for the core paths, runnable under the tree-walker and `--jit` for comparison |
 | `tests/` | Pytest suite covering the language, stdlib, compiler, GUI and the editor |
 
 Try the calculator — it is a real application built with ABasic:

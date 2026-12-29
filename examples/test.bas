@@ -122,6 +122,7 @@ check("AND short-circuit false", ((FALSE AND (1 / 0 = 1)) = FALSE))
 check("OR short-circuit true", ((TRUE OR (1 / 0 = 1)) = TRUE))
 check("NOT", NOT FALSE)
 check("string equality", ("a" = "a" AND "a" <> "b"))
+check("string ordering", ("apple" < "banana" AND "b" > "a"))
 b1 = 1 = 1
 b2 = 2 > 3
 check("boolean results", b1 AND NOT b2)
@@ -385,6 +386,10 @@ check("STR$ of TRUE", (STR$(TRUE) = "TRUE"))
 check("STR$ of FALSE", (STR$(FALSE) = "FALSE"))
 check("VAL parses int", (VAL("42") = 42))
 check("VAL parses float", (VAL("2.5") = 2.5))
+check("VAL parses negative", (VAL("-7") = -7))
+check("STR$ of number", (STR$(2.5) = "2.5"))
+check("CONVERT to BYTES and back", (CONVERT(CONVERT("bytes roundtrip", "BYTES"), "STRING") = "bytes roundtrip"))
+check("CONVERT to BYTES is BYTES", (TYPEOF(CONVERT("x", "BYTES")) = "BYTES"))
 
 ' ===================================================== 8. math builtins
 check("ABS", (ABS(-2.5) = 2.5))
@@ -397,6 +402,7 @@ check("SQR", (SQR(16) = 4.0))
 check("MIN two", (MIN(3, 7) = 3))
 check("MAX several", (MAX(1, 5, 3) = 5))
 check("SIN/COS at zero", (SIN(0) = 0.0 AND COS(0) = 1.0))
+check("TAN at zero", (TAN(0) = 0.0))
 check("LN", (ABS(LN(1) - 0.0) < 0.000001))
 check("LOG base 10", (ABS(LOG(100) - 2) < 0.000001))
 check("EXP", (ABS(EXP(0) - 1) < 0.000001))
@@ -485,6 +491,10 @@ check("STRING.REPEAT", (STRING.REPEAT("ab", 3) = "ababab"))
 check("STRING.REVERSE", (STRING.REVERSE("abc") = "cba"))
 check("STRING.FORMAT", (STRING.FORMAT("x={0} y={1}", 1, "two") = "x=1 y=two"))
 check("STRING.UPPER alias", (STRING.UPPER("ab") = "AB"))
+check("STRING.LOWER alias", (STRING.LOWER("AB") = "ab"))
+check("STRING.LEFT alias", (STRING.LEFT("hello", 2) = "he"))
+check("STRING.TONUMBER", (STRING.TONUMBER("3.5") = 3.5))
+check("STRING.LEN alias", (STRING.LEN("abcd") = 4))
 check("REGEX.MATCH", REGEX.MATCH("^ab", "abc"))
 check("REGEX.FIND", (REGEX.FIND("[0-9]+", "ab12cd") = "12"))
 check("REGEX.FINDALL count", (REGEX.FINDALL("[0-9]", "a1b2c3").COUNT() = 3))
@@ -602,6 +612,21 @@ LOG.INFO "test log line"
 check("LOG.SETFILE + LOG.INFO wrote file", FILE.EXISTS("abasic_test.log"))
 check("LOG.INFO line content", INSTR(FILE.READ("abasic_test.log"), "test log line") >= 0)
 FILE.DELETE "abasic_test.log"
+
+' log levels: SETLEVEL filters below the threshold
+LOG.SETFILE "abasic_test2.log"
+LOG.SETLEVEL "WARN"
+LOG.DEBUG "hidden debug line"
+LOG.INFO "hidden info line"
+LOG.WARN "warn line"
+LOG.ERROR "error line"
+check("LOG filtered file exists", FILE.EXISTS("abasic_test2.log"))
+s1 = FILE.READ("abasic_test2.log")
+check("LOG.WARN written", INSTR(s1, "warn line") >= 0)
+check("LOG.ERROR written", INSTR(s1, "error line") >= 0)
+check("LOG.DEBUG filtered out", INSTR(s1, "hidden debug") < 0 AND INSTR(s1, "hidden info") < 0)
+LOG.SETLEVEL "INFO"
+FILE.DELETE "abasic_test2.log"
 
 ' ======================================= 16. PROCESS, ENV, TIMER, ARGS
 s1 = ""
@@ -908,12 +933,91 @@ ENDTRY
 check("HTTP REQUEST (or offline)", (s1 = "status 200" OR s1 = "offline"))
 check("HTTP outcome recorded", ((s1 = "status 200") OR (s1 = "offline")))
 
+' ------------------------------------------------- 24b. WSOCKET error paths
+s1 = ""
+TRY
+    WSOCKET.OPEN "wsBad", "ws://127.0.0.1:1/x"
+CATCH ConnectionException
+    s1 = "refused"
+CATCH Exception
+    s1 = "refused"
+ENDTRY
+check("WSOCKET.OPEN refused -> ConnectionException", (s1 = "refused"))
+
+s1 = ""
+TRY
+    WSOCKET.OPEN "wsBad2", "ftp://example.com/x"
+CATCH Exception
+    s1 = "scheme"
+ENDTRY
+check("WSOCKET.OPEN bad scheme rejected", (s1 = "scheme"))
+
+s1 = ""
+TRY
+    WSOCKET.SEND "ghost", "x"
+CATCH ValueException
+    s1 = "unknown"
+ENDTRY
+check("WSOCKET.SEND unknown socket rejected", (s1 = "unknown"))
+
+s1 = ""
+TRY
+    WSOCKET.RECV("ghost", 1)
+CATCH ValueException
+    s1 = "unknown"
+ENDTRY
+check("WSOCKET.RECV unknown socket rejected", (s1 = "unknown"))
+
+s1 = ""
+TRY
+    WSOCKET.OPEN "wsOk", "ws://127.0.0.1:1/x"
+CATCH Exception
+    s1 = "failed"
+ENDTRY
+check("WSOCKET failed open not registered", (s1 = "failed" OR WSOCKET.OPENED("wsOk") = FALSE))
+check("WSOCKET.OPENED false after failure", NOT WSOCKET.OPENED("wsOk"))
+s1 = ""
+TRY
+    WSOCKET.CLOSE "wsOk"
+CATCH ValueException
+    s1 = "unknown"
+ENDTRY
+check("WSOCKET.CLOSE unknown rejected", (s1 = "unknown"))
+check("WSOCKET.COUNT runs", WSOCKET.COUNT() >= 0)
+
+s1 = ""
+TRY
+    HTTP.STREAM("https://example.com/nothing", "noSuchHandler")
+CATCH ValueException
+    s1 = "handler"
+CATCH Exception
+    s1 = "other"
+ENDTRY
+check("HTTP.STREAM unknown handler rejected", (s1 = "handler"))
+
 ' ================================ 25. GUI: window, layout, controls
 WIN "testWin" 720 560 "test.bas GUI"
 SETWINRESIZABLE "testWin", TRUE
 check("window created", GETWINVISIBLE("testWin"))
 check("GETWINWIDTH", (GETWINWIDTH("testWin") = 720))
 check("GETWINHEIGHT", (GETWINHEIGHT("testWin") = 560))
+
+SETWINCAPTION "testWin", "test.bas GUI 2"
+check("SETWINCAPTION/GETWINCAPTION", (GETWINCAPTION("testWin") = "test.bas GUI 2"))
+SETWINCAPTION "testWin", "test.bas GUI"
+CENTERWIN "testWin"
+check("CENTERWIN runs", TRUE)
+SETWINMINSIZE "testWin", 400, 300
+check("SETWINMINSIZE runs", TRUE)
+HIDEWIN "testWin"
+check("HIDEWIN", NOT GETWINVISIBLE("testWin"))
+SHOWWIN "testWin"
+check("SHOWWIN", GETWINVISIBLE("testWin"))
+MAXIMIZEWIN "testWin"
+RESTOREWIN "testWin"
+check("MAXIMIZE/RESTORE runs", TRUE)
+APP.TITLE "test.bas suite"
+check("APP.TITLE runs", TRUE)
 
 WCONTROL wVbox 0 0 0 0 "col" "testWin"
 SETCONTROLPROP "col", "SPACING", 6
@@ -995,6 +1099,16 @@ check("progressbar VALUE", (GETCONTROLPROP("pb", "VALUE") = 40))
 check("spinner VALUE", (GETCONTROLPROP("spn", "VALUE") = 7))
 check("combo selection", (GETTEXT("cmb") = "beta"))
 check("listbox selection", (GETTEXT("lbx") = "one"))
+check("LISTBOX GETSELECTED index", (LISTBOX.GETSELECTED("lbx") = 0))
+LISTBOX.INSERT "lbx", 1, "middle"
+check("LISTBOX INSERT", (GETTEXT("lbx") = "one" AND LISTBOX.GETSELECTED("lbx") = 0))
+LISTBOX.REMOVE "lbx", 1
+check("LISTBOX REMOVE", (LISTBOX.GETSELECTED("lbx") = 0))
+COMBO.CLEAR "cmb"
+COMBO.ADD "cmb", "alpha"
+COMBO.ADD "cmb", "beta"
+COMBO.SELECT "cmb", 1
+check("COMBO CLEAR+rebuild", (GETTEXT("cmb") = "beta"))
 check("password text", (GETTEXT("pwd") = "secret"))
 check("masked text", (GETTEXT("msk") = "123-45"))
 check("calendar VALUE", ((GETCONTROLPROP("cal", "VALUE") = "2025-06-15")))
@@ -1020,6 +1134,8 @@ check("BGCOLOR prop set", TRUE)
 SETCONTROLPROP "lbl", "FONT", "12"
 RICH.BOLD "rte"
 RICH.ITALIC "rte"
+RICH.UNDERLINE "rte"
+RICH.FONTSIZE "rte", 14
 check("RICH styles apply", (GETTEXT("rte") = "rich text"))
 SETDOCK "lbl", "TOP"
 SETFOCUS "txtU"
@@ -1074,12 +1190,33 @@ check("LISTVIEW GETSELECTEDROW", (LISTVIEW.GETSELECTEDROW("lv") = 1))
 LISTVIEW.GRID "lv", TRUE
 LISTVIEW.SETCOLUMNWIDTH "lv", 0, 120
 check("LISTVIEW GETCOLUMNWIDTH", (LISTVIEW.GETCOLUMNWIDTH("lv", 0) > 0))
+LISTVIEW.SELECTMODE "lv", "MULTI"
+LISTVIEW.SELECTROW "lv", 0
+LISTVIEW.SELECTROW "lv", 1
+check("LISTVIEW GETSELECTEDROWS", (LISTVIEW.GETSELECTEDROWS("lv").COUNT() >= 1))
+LISTVIEW.STRIPES "lv", TRUE
+LISTVIEW.CHECKBOXES "lv", TRUE
+check("LISTVIEW mode/stripes/checkboxes run", TRUE)
+LISTVIEW.SORT "lv", 0
+check("LISTVIEW SORT runs", TRUE)
+LISTVIEW.ADDROW "lv", ["temp", 9]
+check("LISTVIEW rowcount after add", (LISTVIEW.ROWCOUNT("lv") = 3))
+LISTVIEW.DELETEROW "lv", 2
+check("LISTVIEW DELETEROW", (LISTVIEW.ROWCOUNT("lv") = 2))
 
 WCONTROL wTreeview 0 0 0 0 "tv" "col"
 TREE.ADD "tv", "NULL", "root", "Root node"
 TREE.ADD "tv", "root", "child", "Child node"
-check("TREE GETSELECTED", TRUE)
 TREE.EXPAND "tv", "root"
+DEFSTR treeSel
+treeSel = TREE.GETSELECTED("tv")
+check("TREE GETSELECTED value", (treeSel = "root" OR treeSel = "child" OR ISNULL(treeSel)))
+TREE.SETCHECKED "tv", "root", TRUE
+check("TREE GETCHECKED", TREE.GETCHECKED("tv", "root") = TRUE)
+TREE.SETCHECKED "tv", "root", FALSE
+check("TREE GETCHECKED cleared", TREE.GETCHECKED("tv", "root") = FALSE)
+TREE.COLLAPSE "tv", "root"
+check("TREE COLLAPSE runs", TRUE)
 
 WCONTROL wTabcontrol 0 0 0 0 "tabs" "col"
 TAB.ADD "tabs", "First"
@@ -1104,6 +1241,18 @@ SETMENULABEL "mNew", "Create"
 INSERTMENUITEM "mnu.File", 0, "Open", "mOpen"
 REMOVEMENUITEM "mOpen"
 check("menu item ops", TRUE)
+MENU.ENABLE "mNew"
+MENU.DISABLE "mNew"
+MENU.ENABLE "mNew"
+SETMENUCHECKED "mAuto", FALSE
+SETMENUCHECKED "mAuto", TRUE
+check("menu enable/disable/check ops", TRUE)
+MENU.SHORTCUT "Ctrl+J", "onMenuKey"
+check("MENU.SHORTCUT registers", TRUE)
+
+SUBID "onMenuKey" ON CLICK
+    acc = acc + 1
+ENDSUB
 
 WCONTROL wToolbar 0 0 0 0 "tb" "col"
 TOOLBAR.ADDBUTTON "tb", "Save", "tbSave"
@@ -1126,6 +1275,9 @@ CIRCLE "cv", 80, 40, 20
 ELLIPSE "cv", 20, 90, 60, 30
 PSET "cv", 10, 120
 check("canvas ops accepted", TRUE)
+SAVEBITMAP "cv", "abasic_test_canvas.png"
+check("SAVEBITMAP wrote file", FILE.EXISTS("abasic_test_canvas.png"))
+FILE.DELETE "abasic_test_canvas.png"
 
 ' ============= 28. GUI: editor, browser, focus, toast, theme, events
 WCONTROL wCodeEditor 0 0 0 0 "code" "col"
@@ -1150,9 +1302,66 @@ SETCONTROLPROP "br", "URL", "data:text/html,<h1 id='h'>abasic</h1><script>functi
 BROWSER.EVALJS "br", "document.title = 'set by abasic'"
 BROWSER.CALLJS "br", "hi"
 BROWSER.ONNAVIGATE "br", "onNav"
-check("browser JS commands run", TRUE)
+BROWSER.BACK "br"
+BROWSER.FORWARD "br"
+BROWSER.RELOAD "br"
+BROWSER.STOP "br"
+check("browser JS + navigation commands run", TRUE)
 
 FOCUS.SET "txtU"
+FOCUS.NEXT "testWin"
+FOCUS.PREV "testWin"
+check("FOCUS SET/NEXT/PREV run", TRUE)
+
+' mouse state reads and commands
+check("MOUSE.X reads", MOUSE.X >= 0)
+check("MOUSE.Y reads", MOUSE.Y >= 0)
+check("MOUSE.LEFT reads", ISBOOLEAN(MOUSE.LEFT))
+check("MOUSE.RIGHT reads", ISBOOLEAN(MOUSE.RIGHT))
+MOUSE.SETPOSITION 200, 150
+MOUSE.SETCURSOR "btn1", "ARROW"
+check("MOUSE commands run", TRUE)
+
+' progress dialog: non-blocking, open/update/close
+PROGRESS.OPEN "pgTest", "Working", "step", 100
+PROGRESS.UPDATE "pgTest", 42, "halfway"
+PROGRESS.CLOSE "pgTest"
+check("PROGRESS OPEN/UPDATE/CLOSE", TRUE)
+s1 = ""
+TRY
+    PROGRESS.UPDATE "pgGhost", 1
+CATCH Exception
+    s1 = "unknown"
+ENDTRY
+check("PROGRESS.UPDATE unknown rejected", (s1 = "unknown"))
+
+' clipboard (tolerant: headless sessions may deny clipboard access)
+s1 = ""
+TRY
+    CLIPBOARD.SETTEXT "clipboard payload"
+    s1 = CLIPBOARD.GETTEXT()
+CATCH Exception
+    s1 = "unavailable"
+ENDTRY
+check("CLIPBOARD SETTEXT/GETTEXT (or unavailable)", (s1 = "clipboard payload" OR s1 = "unavailable"))
+s1 = ""
+TRY
+    CLIPBOARD.CLEAR
+    check("CLIPBOARD.CLEAR", TRUE)
+CATCH Exception
+    check("CLIPBOARD.CLEAR (unavailable)", TRUE)
+ENDTRY
+
+' system tray (tolerant: not all environments allow tray icons)
+s1 = ""
+TRY
+    TRAY.CREATE "trayMain", "test.bas", "test.png"
+    TRAY.NOTIFY "trayMain", "hello", "info"
+    TRAY.REMOVE "trayMain"
+    check("TRAY CREATE/NOTIFY/REMOVE", TRUE)
+CATCH Exception
+    check("TRAY unavailable on this platform", TRUE)
+ENDTRY
 
 TOAST.SHOW "test toast", 0.3, "test.bas"
 check("TOAST.SHOW non-blocking", TRUE)

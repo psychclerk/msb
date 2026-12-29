@@ -947,6 +947,7 @@ class _Jit:
             self.current_return_type = getattr(stmt, "return_type", None)
             self.uses_globals = set()
             self._scan_body(stmt.body)
+            self.uses_globals -= {p.name for p in stmt.params}
             if self.uses_globals:
                 self.line("global " + ", ".join(
                     sorted(self.uses_globals)))
@@ -1026,6 +1027,7 @@ class _Jit:
             self.current_return_type = None
             self.uses_globals = set()
             self._scan_body(stmt.body)
+            self.uses_globals -= {p.name for p in stmt.params}
             if self.uses_globals:
                 self.line("global " + ", ".join(
                     sorted(self.uses_globals)))

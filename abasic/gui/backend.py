@@ -1721,6 +1721,10 @@ class GuiManager:
     def _cmd_destroycontrol(self, args, line):
         control = self.require_control(
             self._arg_name(args, line, "DESTROYCONTROL"), line)
+        if control.ctype == "wTray":
+            self._dispose_tray(control)
+        elif control.ctype == "wProgress":
+            self._dispose_progress(control)
         if control.widget is not None:
             control.widget.Destroy()
         self._forget_control_tree(control)
@@ -3616,6 +3620,13 @@ class GuiManager:
         tray = wx.adv.TaskBarIcon()
         icon = None
         if icon_path:
+            # Constructing wx.Icon on a missing file wedges wxGTK's
+            # shutdown (the process hangs at exit), so the path must be
+            # verified before the icon object is created.
+            if not os.path.exists(icon_path):
+                raise RuntimeAbasicError(
+                    "FileNotFoundException",
+                    f"tray icon '{icon_path}' does not exist", line)
             try:
                 icon = wx.Icon(icon_path)
             except Exception:
@@ -3660,15 +3671,34 @@ class GuiManager:
                 pass
         return None
 
+    def _dispose_tray(self, control):
+        """Remove and destroy a TaskBarIcon; a live tray icon at process
+        exit hangs the GTK backend."""
+        tray = control.extra.pop("tray", None)
+        if tray is not None:
+            try:
+                tray.RemoveIcon()
+            except Exception:
+                pass
+            try:
+                tray.Destroy()
+            except Exception:
+                pass
+
+    def _dispose_progress(self, control):
+        dialog = control.extra.pop("dialog", None)
+        if dialog is not None:
+            try:
+                dialog.Destroy()
+            except Exception:
+                pass
+
     def _tray_remove(self, args, line):
         control = self.require_control(str(args[0]), line)
         if control.ctype != "wTray":
             raise RuntimeAbasicError(
                 "GuiException", f"'{control.name}' is not a tray icon", line)
-        tray = control.extra.pop("tray", None)
-        if tray is not None:
-            tray.RemoveIcon()
-            tray.Destroy()
+        self._dispose_tray(control)
         return None
 
     def _progress_open(self, args, line):
@@ -3746,12 +3776,12 @@ class GuiManager:
             raise RuntimeAbasicError("ArgumentException",
                                      "RICH.FONTSIZE needs a size", line)
         import wx
+        import wx.richtext
         control = self._rich(args, line, "RICH.FONTSIZE")
-        font = control.widget.GetSelectedFont() or wx.Font(
-            wx.FontInfo(12))
         size = max(int(args[1]), 4)
-        control.widget.SetSelectionFont(wx.Font(wx.FontInfo(size)
-                                                .Family(font.GetFamily())))
+        attr = wx.richtext.RichTextAttr()
+        attr.SetFontSize(size)
+        control.widget.SetStyle(control.widget.GetSelectionRange(), attr)
         return None
 
     def _wizard(self, args, line):
@@ -3954,6 +3984,10 @@ class GuiManager:
                     control.extra["timer"].Stop()
                 except Exception:
                     pass
+            elif control.ctype == "wTray":
+                self._dispose_tray(control)
+            elif control.ctype == "wProgress":
+                self._dispose_progress(control)
         if self.root is not None:
             for window in list(self.windows.values()):
                 if window.widget:
