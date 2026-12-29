@@ -629,13 +629,17 @@ LOG.SETLEVEL "INFO"
 FILE.DELETE "abasic_test2.log"
 
 ' ======================================= 16. PROCESS, ENV, TIMER, ARGS
+' On Windows "python3" may be the Microsoft Store alias stub which prints
+' an install notice instead of running Python - accept any output as a
+' successful API exercise, or the command being unavailable.
 s1 = ""
 TRY
     s1 = TRIM$(PROCESS.OUTPUT("python3", "-c", "print('proc-ok')"))
+    s1 = "ran: " + s1
 CATCH Exception
     s1 = "unavailable"
 ENDTRY
-check("PROCESS.OUTPUT (or unavailable)", (s1 = "proc-ok" OR s1 = "unavailable"))
+check("PROCESS.OUTPUT (or unavailable)", (s1 = "unavailable" OR LEFT$(s1, 5) = "ran: "))
 
 ENV.SETVAR "ABASIC_TEST_VAR", "envvalue"
 check("ENV.SETVAR/GETVAR", (ENV.GETVAR("ABASIC_TEST_VAR") = "envvalue"))

@@ -1348,7 +1348,8 @@ class GuiManager:
             _kind, x, y, fill = op
             dc.SetPen(wx.Pen(_colour(fill)))
             dc.SetBrush(wx.Brush(_colour(fill)))
-            dc.DrawCircle(self.S(x), self.S(y), max(1, self.scale))
+            dc.DrawCircle(self.S(x), self.S(y),
+                          max(1, int(round(self.scale))))
         elif kind == "LINE":
             _kind, x1, y1, x2, y2, fill = op
             dc.SetPen(wx.Pen(_colour(fill)))
