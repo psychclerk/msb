@@ -45,6 +45,21 @@ FUNCTION padLeft(s AS STRING, width AS INTEGER) AS STRING
     RETURN s
 ENDFUNCTION
 
+' 12345 -> "12.345" (integer math, no float formatting surprises)
+FUNCTION secString(totalMs AS INTEGER) AS STRING
+    DEFINT whole, frac
+    DEFSTR fracStr
+    whole = INT(totalMs / 1000)
+    frac = totalMs MOD 1000
+    fracStr = STR$(frac)
+    IF frac < 10 THEN
+        fracStr = "00" + fracStr
+    ELSEIF frac < 100 THEN
+        fracStr = "0" + fracStr
+    ENDIF
+    RETURN STR$(whole) + "." + fracStr
+ENDFUNCTION
+
 SUB report(name AS STRING, ops AS INTEGER, msTaken AS INTEGER)
     DEFNUM rate
     DEFSTR msStr
@@ -60,6 +75,10 @@ ENDSUB
 PRINT "==============================================="
 PRINT " ABasic benchmark  (engine: " + ARGS.SCRIPT + ")"
 PRINT "==============================================="
+
+' total wall-clock time for the whole suite
+DEFINT runStart, runTotalMs
+runStart = TIMER.MILLIS()
 
 ' --- 1. integer arithmetic --------------------------------------------
 DEFINT i, acc
@@ -339,4 +358,6 @@ IF failures = 0 THEN
 ELSE
     PRINT "BENCHMARK CHECKS FAILED: " + STR$(failures)
 ENDIF
+runTotalMs = TIMER.MILLIS() - runStart
+PRINT "Total run time: " + secString(runTotalMs) + " s  (" + STR$(runTotalMs) + " ms)"
 END
