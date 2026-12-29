@@ -924,9 +924,16 @@ class GuiManager:
         import wx.adv
         widget = wx.adv.DatePickerCtrl(
             container, style=wx.adv.DP_DROPDOWN | wx.adv.DP_SHOWCENTURY)
-        widget.Bind(wx.adv.EVT_DATE_CHANGED, lambda e: self.fire(
-            name, "CHANGE", value=_date_to_str(widget.GetValue())))
+
+        def on_date_changed(event):
+            control = self.controls.get(name)
+            fmt = control.extra.get("dateformat") if control else None
+            self.fire(name, "CHANGE",
+                      value=_date_to_str_fmt(widget.GetValue(), fmt))
+
+        widget.Bind(wx.adv.EVT_DATE_CHANGED, on_date_changed)
         control = Control(name, "wDatepicker", widget, "", "", x, y, w, h)
+        control.extra = {"dateformat": None}
         self._place(control, x, y, w, h)
         return control
 
@@ -1487,9 +1494,10 @@ class GuiManager:
         if control.ctype == "wEditbox":
             control.widget.SetValue(text)
         elif control.ctype == "wDatepicker":
-            control.widget.SetValue(_date_from_str(text, line))
+            fmt = control.extra.get("dateformat")
+            control.widget.SetValue(_date_from_str_fmt(text, fmt, line))
             self.fire(control.name, "CHANGE",
-                      value=_date_to_str(control.widget.GetValue()))
+                      value=_date_to_str_fmt(control.widget.GetValue(), fmt))
         elif control.ctype == "wTimepicker":
             control.widget.SetTime(*_time_from_str(text, line))
             self.fire(control.name, "CHANGE",
@@ -1532,7 +1540,8 @@ class GuiManager:
         if control.ctype == "wEditbox":
             return control.widget.GetValue()
         if control.ctype == "wDatepicker":
-            return _date_to_str(control.widget.GetValue())
+            return _date_to_str_fmt(control.widget.GetValue(),
+                                    control.extra.get("dateformat"))
         if control.ctype == "wTimepicker":
             return _time_to_str(control.widget.GetTime())
         if control.ctype == "wEditarea":
@@ -1774,9 +1783,12 @@ class GuiManager:
             elif control.ctype == "wFilePicker":
                 widget.SetPath(str(value))
             elif control.ctype == "wDatepicker":
-                control.widget.SetValue(_date_from_str(str(value), line))
+                fmt = control.extra.get("dateformat")
+                control.widget.SetValue(
+                    _date_from_str_fmt(str(value), fmt, line))
                 self.fire(control.name, "CHANGE",
-                          value=_date_to_str(control.widget.GetValue()))
+                          value=_date_to_str_fmt(
+                              control.widget.GetValue(), fmt))
             elif control.ctype == "wTimepicker":
                 control.widget.SetTime(*_time_from_str(str(value), line))
                 self.fire(control.name, "CHANGE",
@@ -1868,6 +1880,13 @@ class GuiManager:
             setter = getattr(widget, "SetCtrlParameters", None)
             if setter is not None:
                 setter(mask=str(value))
+        elif prop == "FORMAT":
+            if control.ctype != "wDatepicker":
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no FORMAT property",
+                    line)
+            spec = _date_format_spec(str(value), line)
+            control.extra["dateformat"] = str(value).strip()
         elif prop == "VALUE":
             if control.ctype == "wCalendar":
                 widget.SetDate(_date_from_str(str(value), line))
@@ -1940,7 +1959,8 @@ class GuiManager:
             if control.ctype == "wFilePicker":
                 return widget.GetPath()
             if control.ctype == "wDatepicker":
-                return _date_to_str(widget.GetValue())
+                return _date_to_str_fmt(widget.GetValue(),
+                                        control.extra.get("dateformat"))
             if control.ctype == "wTimepicker":
                 return _time_to_str(widget.GetTime())
             if control.ctype == "wCalendar":
@@ -1981,6 +2001,12 @@ class GuiManager:
                 return AbasicList(list(widget.GetStrings()))
             raise RuntimeAbasicError(
                 "GuiException", f"{control.ctype} has no ITEMS property", line)
+        if prop == "FORMAT":
+            if control.ctype != "wDatepicker":
+                raise RuntimeAbasicError(
+                    "GuiException", f"{control.ctype} has no FORMAT property",
+                    line)
+            return control.extra.get("dateformat") or "YYYY-MM-DD"
         raise RuntimeAbasicError(
             "GuiException", f"unknown property {prop} for {control.ctype}",
             line)
@@ -4084,6 +4110,85 @@ def _date_to_str(dt):
     if dt is None or not dt.IsValid():
         return ""
     return dt.Format("%Y-%m-%d")
+
+
+_DATE_FORMAT_CACHE: dict = {}
+
+
+def _date_format_spec(spec, line):
+    """Validate a date format like 'DD-MM-YYYY'; returns a compiled
+    (wx format, regex, token order) triple, cached per spec."""
+    import re
+    spec = str(spec).strip()
+    cached = _DATE_FORMAT_CACHE.get(spec)
+    if cached is not None:
+        return cached
+    if not re.fullmatch(r"(YYYY|MM|DD)([-/. ](YYYY|MM|DD)){2}", spec):
+        raise RuntimeAbasicError(
+            "ValueException",
+            f"invalid date format '{spec}' (use YYYY, MM and DD once each, "
+            "separated by - / . or space)", line)
+    mapping = {"YYYY": ("%Y", r"(\d{4})"), "MM": ("%m", r"(\d{2})"),
+               "DD": ("%d", r"(\d{2})")}
+    wx_fmt = ""
+    pattern = ""
+    order = []
+    index = 0
+    while index < len(spec):
+        if spec[index:index + 4] == "YYYY":
+            token = "YYYY"
+            length = 4
+        elif spec[index:index + 2] in ("MM", "DD"):
+            token = spec[index:index + 2]
+            length = 2
+        else:
+            wx_fmt += spec[index]
+            pattern += re.escape(spec[index])
+            index += 1
+            continue
+        wx_fmt += mapping[token][0]
+        pattern += mapping[token][1]
+        order.append(token)
+        index += length
+    entry = (wx_fmt, re.compile(pattern), order)
+    _DATE_FORMAT_CACHE[spec] = entry
+    return entry
+
+
+def _date_to_str_fmt(dt, spec):
+    if dt is None or not dt.IsValid():
+        return ""
+    if not spec:
+        return _date_to_str(dt)
+    wx_fmt, _, _ = _date_format_spec(spec, None)
+    return dt.Format(wx_fmt)
+
+
+def _date_from_str_fmt(text, spec, line):
+    text = str(text).strip()
+    if not spec:
+        return _date_from_str(text, line)
+    import datetime as _dt
+    import wx
+    _, pattern, order = _date_format_spec(spec, line)
+    match = pattern.fullmatch(text)
+    if match is None:
+        raise RuntimeAbasicError(
+            "ValueException",
+            f"invalid date '{text}' (use {spec})", line)
+    fields = dict(zip(order, (int(g) for g in match.groups())))
+    try:
+        _dt.date(fields["YYYY"], fields["MM"], fields["DD"])
+    except ValueError:
+        raise RuntimeAbasicError(
+            "ValueException",
+            f"invalid date '{text}' (no such calendar day)", line) from None
+    date = wx.DateTime.FromDMY(fields["DD"], fields["MM"] - 1,
+                               fields["YYYY"])
+    if not date.IsValid():
+        raise RuntimeAbasicError(
+            "ValueException", f"invalid date '{text}'", line)
+    return date
 
 
 def _time_to_str(t):

@@ -1033,6 +1033,30 @@ check("datepicker VALUE", (GETCONTROLPROP("dtp", "VALUE") = "2025-01-02"))
 SETTEXT "tmp", "08:30:00"
 check("timepicker VALUE", (GETCONTROLPROP("tmp", "VALUE") = "08:30:00"))
 
+' datepicker FORMAT: DD-MM-YYYY style string API
+DEFBOOL dtpOK
+SETCONTROLPROP "dtp", "FORMAT", "DD-MM-YYYY"
+check("datepicker FORMAT readback", (GETCONTROLPROP("dtp", "FORMAT") = "DD-MM-YYYY"))
+SETTEXT "dtp", "25-12-2025"
+check("datepicker formatted VALUE", (GETCONTROLPROP("dtp", "VALUE") = "25-12-2025"))
+dtpOK = TRUE
+TRY
+    SETTEXT "dtp", "2025-12-25"
+CATCH ValueException
+    dtpOK = FALSE
+ENDTRY
+check("datepicker rejects wrong order", NOT dtpOK)
+dtpOK = TRUE
+TRY
+    SETTEXT "dtp", "31-02-2025"
+CATCH ValueException
+    dtpOK = FALSE
+ENDTRY
+check("datepicker rejects impossible date", NOT dtpOK)
+SETCONTROLPROP "dtp", "FORMAT", "YYYY-MM-DD"
+SETTEXT "dtp", "2025-03-04"
+check("datepicker back to default", (GETCONTROLPROP("dtp", "VALUE") = "2025-03-04"))
+
 ' ====================== 26. GUI: listbox/listview/tree/tab collections
 WCONTROL wListview 0 0 0 0 "lv" "col"
 SETCONTROLPROP "lv", "FLEX", 1

@@ -1129,6 +1129,7 @@ per-widget sections after this list the specialized commands.
 | `PLACEHOLDER` | hint text for edit fields |
 | `READONLY` | read-only editors |
 | `MASK` | input mask for `wMasked` |
+| `FORMAT` | date format for `wDatepicker`: `YYYY`, `MM`, `DD` once each with `-` `/` `.` or space separators (default `YYYY-MM-DD`) |
 | `FLEX` | `1` lets the control stretch with dock/anchor/layout sizing |
 | `SPACING` | spacing of a layout container |
 | `PULSE` | `1` puts a progressbar in busy-pulse mode |
@@ -1295,6 +1296,31 @@ COMBO.ADD "cboFruit", "Banana"
 COMBO.SELECT "cboFruit", 1
 COMBO.CLEAR "cboFruit"
 ```
+
+### Date, time and calendar pickers
+
+`wDatepicker` is the native drop-down date picker, `wTimepicker` the
+native time picker, `wCalendar` a permanently visible month calendar.
+All speak strings: dates as `YYYY-MM-DD`, times as `HH:MM` or
+`HH:MM:SS`; invalid values are rejected, and `CHANGE` fires with the
+new value in `EVENT.VALUE`.
+
+The datepicker's string format is configurable — `FORMAT` takes
+`YYYY`, `MM` and `DD` once each, separated by `-`, `/`, `.` or a
+space:
+
+```basic
+WCONTROL wDatepicker 0 0 0 0 "dpDue" 0
+SETCONTROLPROP "dpDue", "FORMAT", "DD-MM-YYYY"
+SETTEXT "dpDue", "25-12-2025"        ' set in the configured format
+DEFSTR due
+due = GETCONTROLPROP("dpDue", "VALUE")  ' "25-12-2025"
+GETCONTROLPROP "dpDue", "FORMAT"     ' reads back "DD-MM-YYYY"
+```
+
+The default format is `YYYY-MM-DD`. The date shown inside the native
+control itself follows the operating system's locale; `FORMAT` governs
+the strings your program reads and writes.
 
 ### Menus, toolbar, statusbar
 

@@ -601,6 +601,58 @@ ENDSUB
         pass
 
 
+def test_datepicker_format_property(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wDatepicker 10 10 140 28 "dpDue" 0
+DEFSTR picked
+SUBID "dpDue" ON CHANGE
+    picked = EVENT.VALUE
+ENDSUB
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.control_command("SETCONTROLPROP", ["dpDue", "FORMAT",
+                                               "DD-MM-YYYY"], 1)
+    manager.control_command("SETTEXT", ["dpDue", "25-12-2025"], 1)
+    manager.process_events(0.05)
+    assert manager.control_function("GETTEXT", ["dpDue"], 1) == "25-12-2025"
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["dpDue", "VALUE"], 1) == "25-12-2025"
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["dpDue", "FORMAT"], 1) == "DD-MM-YYYY"
+    assert interp.global_scope.vars["picked"] == "25-12-2025"
+    from abasic.errors import AbasicError
+    for bad in ("2025-12-25", "25-13-2025", "not a date"):
+        try:
+            manager.control_command("SETTEXT", ["dpDue", bad], 1)
+            assert False, f"invalid date {bad} should be rejected"
+        except AbasicError:
+            pass
+    try:
+        manager.control_command("SETCONTROLPROP", ["dpDue", "FORMAT",
+                                                   "DD-YYYY"], 1)
+        assert False, "invalid format should be rejected"
+    except AbasicError:
+        pass
+
+
+def test_datepicker_format_slash_order(tmp_path, monkeypatch):
+    interp = build("""
+WIN "mainWindow" 400 300 "Demo"
+WCONTROL wDatepicker 10 10 140 28 "dp" 0
+""", tmp_path, monkeypatch)
+    manager = interp.gui
+    manager.control_command("SETCONTROLPROP", ["dp", "FORMAT",
+                                               "MM/DD/YYYY"], 1)
+    manager.control_command("SETTEXT", ["dp", "12/25/2025"], 1)
+    assert manager.control_function("GETTEXT", ["dp"], 1) == "12/25/2025"
+    manager.control_command("SETCONTROLPROP", ["dp", "FORMAT",
+                                               "YYYY.MM.DD"], 1)
+    manager.control_command("SETTEXT", ["dp", "2025.01.02"], 1)
+    assert manager.control_function("GETCONTROLPROP",
+                                    ["dp", "VALUE"], 1) == "2025.01.02"
+
+
 def test_new_widgets_props_and_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 400 "Demo"
