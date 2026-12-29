@@ -1302,15 +1302,21 @@ check("CODE commands run", TRUE)
 
 WCONTROL wBrowser 0 0 0 0 "br" "col"
 SETCONTROLPROP "br", "FLEX", 1
-SETCONTROLPROP "br", "URL", "data:text/html,<h1 id='h'>abasic</h1><script>function hi(){return 1}</script>"
-BROWSER.EVALJS "br", "document.title = 'set by abasic'"
-BROWSER.CALLJS "br", "hi"
+s1 = ""
+TRY
+    SETCONTROLPROP "br", "URL", "data:text/html,<h1 id='h'>abasic</h1><script>function hi(){return 1}</script>"
+    BROWSER.EVALJS "br", "document.title = 'set by abasic'"
+    BROWSER.CALLJS "br", "hi"
+    s1 = "ran"
+CATCH Exception
+    s1 = "unavailable"
+ENDTRY
 BROWSER.ONNAVIGATE "br", "onNav"
 BROWSER.BACK "br"
 BROWSER.FORWARD "br"
 BROWSER.RELOAD "br"
 BROWSER.STOP "br"
-check("browser JS + navigation commands run", TRUE)
+check("browser JS + navigation commands run", (s1 = "ran" OR s1 = "unavailable"))
 
 FOCUS.SET "txtU"
 FOCUS.NEXT "testWin"

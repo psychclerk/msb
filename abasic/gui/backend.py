@@ -1384,9 +1384,12 @@ class GuiManager:
             from wx import html2
             from wx.html2 import WebView
             widget = WebView.New(container)
-            widget.Bind(html2.EVT_WEBVIEW_LOADED, lambda e: self.fire(
-                name, "LOADED"))
-            control.extra = {"engine": "webview", "url": ""}
+
+            def on_web_loaded(_event, _name=name, _ctrl=control):
+                _ctrl.extra["loaded"] = True
+                self.fire(_name, "LOADED")
+            widget.Bind(html2.EVT_WEBVIEW_LOADED, on_web_loaded)
+            control.extra = {"engine": "webview", "url": "", "loaded": False}
         except Exception:
             try:
                 import wx.html
@@ -1408,6 +1411,7 @@ class GuiManager:
                 and not url.startswith("data:"):
             url = "https://" + url
         control.extra["url"] = url
+        control.extra["loaded"] = False
         engine = control.extra["engine"]
         if engine == "webview":
             import wx
@@ -3474,7 +3478,7 @@ class GuiManager:
         import wx
         widget = control.widget
         if control.extra.get("engine") != "webview":
-            return
+            return True
         deadline = 5.0
         waited = 0.0
         while waited < deadline:
@@ -3482,11 +3486,27 @@ class GuiManager:
                 busy = widget.IsBusy()
             except Exception:
                 busy = False
-            if not busy:
+            if control.extra.get("url"):
+                if not busy and control.extra.get("loaded", False):
+                    break
+            elif not busy:
                 break
             self.process_events(0.05)
             waited += 0.05
         self.process_events(0.02)
+        return bool(control.extra.get("loaded", False))
+
+    def _browser_script_guard(self, control, loaded):
+        # wxMSW's Edge backend blocks forever in RunScript when the page
+        # has not finished loading; refuse instead of wedging the app
+        try:
+            busy = control.widget.IsBusy()
+        except Exception:
+            busy = False
+        if busy or (control.extra.get("url") and not loaded):
+            raise RuntimeAbasicError(
+                "GuiException",
+                f"'{control.name}' page is not ready; script not run")
 
     def _browser_sethtml(self, args, line):
         control = self._browser(args, line)
@@ -3521,7 +3541,8 @@ class GuiManager:
                 f"'{control.name}' has no JavaScript engine", line)
         import json as _json
         script = str(args[1])
-        self._browser_ready(control, line)
+        loaded = self._browser_ready(control, line)
+        self._browser_script_guard(control, loaded)
         widget.RunScript(script)
         self.process_events(0.02)
         return None
@@ -3541,7 +3562,8 @@ class GuiManager:
         call_args = [str(a) for a in args[2:]]
         script = f"{fn}(" + ", ".join(
             _json_quote(a) for a in call_args) + ")"
-        self._browser_ready(control, line)
+        loaded = self._browser_ready(control, line)
+        self._browser_script_guard(control, loaded)
         widget.RunScript(script)
         self.process_events(0.02)
         return None
