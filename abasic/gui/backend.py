@@ -3658,9 +3658,16 @@ class GuiManager:
         seconds = float(args[1]) if len(args) > 1 else 3.0
         title = str(args[2]) if len(args) > 2 else ""
         parent = self._dialog_parent()
-        frame = wx.Frame(parent, title=title,
-                         style=wx.FRAME_NO_TASKBAR | wx.FRAME_FLOAT_ON_PARENT
-                         | wx.BORDER_SIMPLE)
+        # FRAME_FLOAT_ON_PARENT is an MSW assertion failure without a
+        # parent; the toast must also work when every window is hidden
+        if parent is not None:
+            frame = wx.Frame(
+                parent, title=title,
+                style=wx.FRAME_NO_TASKBAR | wx.FRAME_FLOAT_ON_PARENT
+                | wx.BORDER_SIMPLE)
+        else:
+            frame = wx.Frame(
+                None, title=title, style=wx.FRAME_NO_TASKBAR | wx.BORDER_SIMPLE)
         panel = wx.Panel(frame)
         sizer = wx.BoxSizer(wx.VERTICAL)
         label = wx.StaticText(panel, label=message)
