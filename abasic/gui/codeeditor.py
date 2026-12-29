@@ -192,7 +192,32 @@ def build(manager, name, container, x, y, w, h):
     editor.Bind(wx.EVT_KEY_UP, lambda e: (
         manager.fire(name, "KEYUP",
                      key=backend_key_name(e.GetKeyCode())), e.Skip()))
+    editor.Bind(wx.stc.EVT_STC_MARGINCLICK, _on_margin_click(manager, control))
     return control
+
+
+def _on_margin_click(manager, control):
+    """Clicking the line-number gutter selects the whole line (standard
+    editor behaviour); shift+click extends the selection by lines."""
+    def handler(event):
+        if event.GetMargin() != 0:
+            event.Skip()
+            return
+        editor = control.widget
+        line = editor.LineFromPosition(event.GetPosition())
+        start = editor.PositionFromLine(line)
+        end = editor.GetLineEndPosition(line)
+        if event.GetShift():
+            cur = editor.GetCurrentPos()
+            anchor_line = editor.LineFromPosition(editor.GetAnchor())
+            if line >= anchor_line:
+                start = min(start, cur)
+            else:
+                end = cur
+        editor.SetSelection(start, end)
+        editor.SetCurrentPos(end)
+        manager.fire(control.name, "SELECTIONCHANGE")
+    return handler
 
 
 def backend_key_name(keycode):
@@ -590,10 +615,20 @@ def command(manager, cmd, args, line=None):
         editor.SetCurrentPos(position)
         editor.EnsureCaretVisible()
         manager.fire(control.name, "CURSORCHANGE")
+    elif cmd == "SELECT" and len(rest) == 1:
+        # select the whole line
+        line = int(rest[0])
+        start = editor.PositionFromLine(line)
+        end = editor.GetLineEndPosition(line)
+        editor.SetSelection(start, end)
+        editor.SetCurrentPos(end)
+        editor.EnsureVisible(line)
+        manager.fire(control.name, "SELECTIONCHANGE")
     elif cmd == "SELECT" and len(rest) == 4:
         start = editor.PositionFromLine(int(rest[0])) + int(rest[1])
         end = editor.PositionFromLine(int(rest[2])) + int(rest[3])
         editor.SetSelection(start, end)
+        editor.SetCurrentPos(end)
         manager.fire(control.name, "SELECTIONCHANGE")
     elif cmd == "SELECTALL":
         editor.SelectAll()
