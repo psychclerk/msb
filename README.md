@@ -1500,7 +1500,9 @@ BROWSER.CALLJS "wbHome", "myFunction", "arg1", 2   ' JSON-encoded arguments
 BROWSER.ONNAVIGATE "wbHome", "onNav"
 SUBID "onNav" ON NAVIGATE
     PRINT EVENT.VALUE       ' the URL being loaded
+    EVENT.CANCEL = TRUE     ' veto (optional)
 ENDSUB
+BROWSER.SETHTML "wbHome", "<h1>local</h1>"   ' render a local HTML string
 ```
 
 ### Focus chain

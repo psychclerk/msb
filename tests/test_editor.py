@@ -187,3 +187,24 @@ def test_recent_files_submenu_is_dynamic(tmp_path, monkeypatch):
               for i in range(file_menu.GetMenuItemCount())]
     assert labels.count("") == 2, \
         f"the File menu should have two separators, got {labels}"
+
+
+def test_help_contents_opens_and_navigates(tmp_path, monkeypatch):
+    sample = tmp_path / "sample.bas"
+    sample.write_text(SAMPLE, encoding="utf-8")
+    interp = build_editor(tmp_path, monkeypatch, sample)
+    manager = interp.gui
+    manager.fire("mHelp", "CLICK")
+    manager.process_events(0.5)
+    assert "helpWin" in manager.windows
+    browser = manager.controls["helpBrowser"]
+    source = browser.widget.GetPageSource()
+    assert "ABasic Help" in source
+    assert "Background tasks" in source
+    manager.fire("helpBrowser", "NAVIGATE", value="help://db")
+    manager.process_events(0.4)
+    assert "DB.MIGRATE" in browser.widget.GetPageSource()
+    manager.fire("helpBrowser", "NAVIGATE", value="https://example.com/x")
+    manager.process_events(0.3)
+    assert "DB.MIGRATE" in browser.widget.GetPageSource()
+    manager.shutdown()

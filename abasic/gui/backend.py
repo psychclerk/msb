@@ -3488,6 +3488,27 @@ class GuiManager:
             waited += 0.05
         self.process_events(0.02)
 
+    def _browser_sethtml(self, args, line):
+        control = self._browser(args, line)
+        if len(args) < 2:
+            raise RuntimeAbasicError("ArgumentException",
+                                     "BROWSER.SETHTML needs html", line)
+        html = str(args[1])
+        engine = control.extra.get("engine")
+        if engine == "webview":
+            control.widget.SetPage(html, "")
+        elif engine == "html":
+            control.widget.SetPage(html)
+        else:
+            text = _re.sub(r"<script.*?</script>|<style.*?</style>", "",
+                           html, flags=_re.S | _re.I)
+            text = _re.sub(r"<[^>]+>", " ", text)
+            import html as _html
+            text = _html.unescape(_re.sub(r"[ \t]+", " ", text))
+            control.extra["text"].ChangeValue(text.strip())
+        control.extra["url"] = ""
+        return None
+
     def _browser_evaljs(self, args, line):
         control = self._browser(args, line)
         if len(args) < 2:
@@ -4106,6 +4127,7 @@ class GuiManager:
         ("COMBO", "CLEAR"): _combo_clear,
         ("COMBO", "SELECT"): _combo_select,
         ("BROWSER", "ONNAVIGATE"): _browser_onnavigate,
+        ("BROWSER", "SETHTML"): _browser_sethtml,
         ("BROWSER", "BACK"): lambda self, args, line: self._browser_nav(
             self._browser(args, line), "BACK"),
         ("BROWSER", "FORWARD"): lambda self, args, line: self._browser_nav(
