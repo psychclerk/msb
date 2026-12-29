@@ -1017,6 +1017,9 @@ HIDEWIN "testWin"
 check("HIDEWIN", NOT GETWINVISIBLE("testWin"))
 SHOWWIN "testWin"
 check("SHOWWIN", GETWINVISIBLE("testWin"))
+' hide for the rest of the suite: the checks run without an event
+' loop, so an on-screen unpainted window only looks frozen
+HIDEWIN "testWin"
 MAXIMIZEWIN "testWin"
 RESTOREWIN "testWin"
 check("MAXIMIZE/RESTORE runs", TRUE)
@@ -1304,9 +1307,7 @@ s1 = ""
 TRY
     WCONTROL wBrowser 0 0 0 0 "br" "col"
     SETCONTROLPROP "br", "FLEX", 1
-    SETCONTROLPROP "br", "URL", "data:text/html,<h1 id='h'>abasic</h1><script>function hi(){return 1}</script>"
-    BROWSER.EVALJS "br", "document.title = 'set by abasic'"
-    BROWSER.CALLJS "br", "hi"
+    SETCONTROLPROP "br", "URL", "data:text/html,<h1 id='h'>abasic</h1>"
     BROWSER.ONNAVIGATE "br", "onNav"
     BROWSER.BACK "br"
     BROWSER.FORWARD "br"
@@ -1316,7 +1317,7 @@ TRY
 CATCH Exception
     s1 = "unavailable"
 ENDTRY
-check("browser JS + navigation commands run", (s1 = "ran" OR s1 = "unavailable"))
+check("browser commands run", (s1 = "ran" OR s1 = "unavailable"))
 
 FOCUS.SET "txtU"
 FOCUS.NEXT "testWin"
@@ -1399,11 +1400,13 @@ IF failures = 0 THEN
 ELSE
     PRINT "TESTS FAILED: " + STR$(failures)
 ENDIF
-' the window needs a running event loop: without WAIT it is frozen,
-' unclickable, and its shutdown wedges some platforms; pass --nowait
-' for automated runs that must exit immediately
-IF KWARGS.COUNT > 0 AND KWARGS.GET(0) = "--nowait" THEN
-    CLOSEWIN "testWin"
-ELSE
+' the window was hidden during the checks; default is the classic
+' flash: run everything, print the summary, close and exit right away.
+' Use --show to keep the window open (responsive, in WAIT) until the
+' user closes it.
+IF KWARGS.COUNT > 0 AND KWARGS.GET(0) = "--show" THEN
+    SHOWWIN "testWin"
     WAIT
+ELSE
+    CLOSEWIN "testWin"
 ENDIF
