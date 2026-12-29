@@ -180,6 +180,8 @@ class Interpreter:
         self.out = out if out is not None else sys.stdout
         self.globals: dict[str, object] = {}
         self.global_scope = Scope()
+        self._eval_cache: dict = {}
+        self._exec_cache: dict = {}
         self.constants: set[str] = set()
         self.functions: dict[str, ast.FunctionDecl] = {}
         self.subs: dict[str, ast.SubDecl] = {}
@@ -285,8 +287,11 @@ class Interpreter:
             self.exec_stmt(stmt, scope)
 
     def exec_stmt(self, stmt, scope: Scope):
-        method = getattr(self, f"exec_{type(stmt).__name__}")
-        method(stmt, scope)
+        handler = self._exec_cache.get(type(stmt))
+        if handler is None:
+            handler = getattr(self, f"exec_{type(stmt).__name__}")
+            self._exec_cache[type(stmt)] = handler
+        handler(stmt, scope)
 
     def exec_VarDecl(self, stmt, scope):
         for name in stmt.names:
@@ -330,14 +335,21 @@ class Interpreter:
     def assign(self, target, value, scope, line):
         if isinstance(target, ast.NameExpr):
             name = target.name
-            if name in self.constants and scope.declared(name) is None:
+            is_const = name in self.constants
+            s = scope
+            owner = None
+            while s is not None:
+                if name in s.types:
+                    owner = s
+                    break
+                s = s.parent
+            if is_const and owner is None:
                 raise CompileError(
                     f"constant '{name}' cannot be reassigned", line)
-            owner = scope.declared(name)
             if owner is None:
                 raise CompileError(
                     f"variable '{name}' is not declared", line)
-            if name in self.constants and owner is self.global_scope:
+            if is_const and owner is self.global_scope:
                 raise CompileError(
                     f"constant '{name}' cannot be reassigned", line)
             declared_type = owner.types[name]
@@ -1152,8 +1164,12 @@ class Interpreter:
     # ----------------------------------------------------------- expressions
 
     def eval(self, node, scope: Scope):
-        method = getattr(self, f"eval_{type(node).__name__}")
-        return method(node, scope)
+        # per-class dispatch cache: avoids f-string + getattr per node
+        handler = self._eval_cache.get(type(node))
+        if handler is None:
+            handler = getattr(self, f"eval_{type(node).__name__}")
+            self._eval_cache[type(node)] = handler
+        return handler(node, scope)
 
     def truthy(self, value, line):
         if isinstance(value, bool):
@@ -1188,9 +1204,11 @@ class Interpreter:
 
     def eval_NameExpr(self, node, scope):
         name = node.name
-        owner = scope.declared(name)
-        if owner is not None:
-            return owner.vars[name]
+        s = scope
+        while s is not None:
+            if name in s.types:
+                return s.vars[name]
+            s = s.parent
         if name in self.globals:
             return self.globals[name]
         upper = name.upper()
@@ -1305,16 +1323,10 @@ class Interpreter:
                 f"arithmetic needs numbers, got {typeof(left)} "
                 f"and {typeof(right)}", line)
         if op == "+":
-            if isinstance(left, int) and isinstance(right, int):
-                return left + right
             return left + right
         if op == "-":
-            if isinstance(left, int) and isinstance(right, int):
-                return left - right
             return left - right
         if op == "*":
-            if isinstance(left, int) and isinstance(right, int):
-                return left * right
             return left * right
         if op == "/":
             if right == 0:
