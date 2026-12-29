@@ -307,10 +307,9 @@ class WControlStmt(Node):
     y: Any
     w: Any
     h: Any
-    parent: Any
     name: Any
+    parent: Any
     line: int
-    owner: Any = None
 
 
 @dataclass

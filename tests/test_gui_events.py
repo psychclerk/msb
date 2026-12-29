@@ -92,7 +92,7 @@ ENDSUB
 def test_window_focus_blur_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wButton 10 10 100 30 0 "btnA"
+WCONTROL wButton 10 10 100 30 "btnA" 0
 DEFINT gotFocus
 DEFINT lostFocus
 SUBID "mainWindow" ON FOCUS
@@ -182,7 +182,7 @@ SETWINMINIMIZE "mainWindow"
 def test_control_enter_leave_mouse_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wButton 10 10 100 30 0 "btnA"
+WCONTROL wButton 10 10 100 30 "btnA" 0
 DEFINT enters
 DEFINT leaves
 DEFINT downs
@@ -223,7 +223,7 @@ ENDSUB
 def test_control_scroll_event(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wEditarea 10 10 200 100 0 "txtArea"
+WCONTROL wEditarea 10 10 200 100 "txtArea" 0
 DEFINT scrolls
 SUBID "txtArea" ON SCROLL
     scrolls = scrolls + 1
@@ -242,8 +242,8 @@ ENDSUB
 def test_control_focus_blur_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wEditbox 10 10 150 30 0 "txtA"
-WCONTROL wEditbox 10 50 150 30 0 "txtB"
+WCONTROL wEditbox 10 10 150 30 "txtA" 0
+WCONTROL wEditbox 10 50 150 30 "txtB" 0
 DEFINT focusA
 DEFINT blurA
 SUBID "txtA" ON FOCUS
@@ -267,7 +267,7 @@ ENDSUB
 def test_control_keydown_keyup_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wEditbox 10 10 150 30 0 "txtA"
+WCONTROL wEditbox 10 10 150 30 "txtA" 0
 DEFSTR lastKey
 SUBID "txtA" ON KEYDOWN
     lastKey = EVENT.KEY
@@ -284,7 +284,7 @@ ENDSUB
 def test_editbox_input_event(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wEditbox 10 10 150 30 0 "txtA"
+WCONTROL wEditbox 10 10 150 30 "txtA" 0
 DEFINT changes
 DEFINT inputs
 SUBID "txtA" ON CHANGE
@@ -304,7 +304,7 @@ ENDSUB
 def test_listbox_select_and_deselect_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wListbox 10 10 120 80 0 "lbItems"
+WCONTROL wListbox 10 10 120 80 "lbItems" 0
 LISTBOX.ADD "lbItems", "Red"
 LISTBOX.ADD "lbItems", "Green"
 DEFINT deselected
@@ -334,7 +334,7 @@ ENDSUB
 def test_combobox_select_event(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wCombobox 10 10 150 30 0 "cbColor"
+WCONTROL wCombobox 10 10 150 30 "cbColor" 0
 COMBO.ADD "cbColor", "Red"
 COMBO.ADD "cbColor", "Green"
 DEFSTR picked
@@ -359,7 +359,7 @@ ENDSUB
 def test_listview_selectmode_and_multi_selection(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "T"
-WCONTROL wListview 10 10 300 150 0 "lv"
+WCONTROL wListview 10 10 300 150 "lv" 0
 LISTVIEW.ADDCOLUMN "lv", "Name", 150
 LISTVIEW.ADDROW "lv", ["Amit"]
 LISTVIEW.ADDROW "lv", ["Neha"]
@@ -377,7 +377,7 @@ LISTVIEW.SELECTMODE "lv", "MULTI"
 def test_listview_select_event(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "T"
-WCONTROL wListview 10 10 300 150 0 "lv"
+WCONTROL wListview 10 10 300 150 "lv" 0
 LISTVIEW.ADDCOLUMN "lv", "Name", 150
 LISTVIEW.ADDROW "lv", ["Amit"]
 LISTVIEW.ADDROW "lv", ["Neha"]
@@ -396,7 +396,7 @@ ENDSUB
 def test_listview_stripes(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "T"
-WCONTROL wListview 10 10 300 150 0 "lv"
+WCONTROL wListview 10 10 300 150 "lv" 0
 LISTVIEW.ADDCOLUMN "lv", "Name", 150
 LISTVIEW.ADDROW "lv", ["Amit"]
 LISTVIEW.ADDROW "lv", ["Neha"]
@@ -413,7 +413,7 @@ LISTVIEW.STRIPES "lv", TRUE
 def test_listview_checkboxes(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "T"
-WCONTROL wListview 10 10 300 150 0 "lv"
+WCONTROL wListview 10 10 300 150 "lv" 0
 LISTVIEW.ADDCOLUMN "lv", "Name", 150
 LISTVIEW.ADDROW "lv", ["Amit"]
 LISTVIEW.ADDROW "lv", ["Neha"]
@@ -440,7 +440,7 @@ ENDSUB
 def test_listview_sort(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "T"
-WCONTROL wListview 10 10 300 150 0 "lv"
+WCONTROL wListview 10 10 300 150 "lv" 0
 LISTVIEW.ADDCOLUMN "lv", "Name", 150
 LISTVIEW.ADDROW "lv", ["carol"]
 LISTVIEW.ADDROW "lv", ["alice"]
@@ -462,7 +462,7 @@ LISTVIEW.SORT "lv", 0
 def test_tree_check_state_and_event(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 250 "T"
-WCONTROL wTreeview 10 10 200 150 0 "tv"
+WCONTROL wTreeview 10 10 200 150 "tv" 0
 TREE.ADD "tv", "NULL", "nodeRoot", "project"
 TREE.SETCHECKED "tv", "nodeRoot", TRUE
 DEFSTR checkValue
@@ -504,7 +504,7 @@ class FakeTreeClick:
 def test_tree_expand_collapse_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 250 "T"
-WCONTROL wTreeview 10 10 200 150 0 "tv"
+WCONTROL wTreeview 10 10 200 150 "tv" 0
 TREE.ADD "tv", "NULL", "nodeRoot", "project"
 TREE.ADD "tv", "nodeRoot", "nodeChild", "child"
 DEFSTR expanded
@@ -592,7 +592,7 @@ def test_menu_unknown_item_raises(tmp_path, monkeypatch):
 def test_toolbar_button_with_tooltip(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "T"
-WCONTROL wToolbar 0 0 400 34 0 "tb"
+WCONTROL wToolbar 0 0 400 34 "tb" 0
 TOOLBAR.ADDBUTTON "tb", "btnNew", "New", "", "Create a new document"
 TOOLBAR.ADDSEPARATOR "tb"
 TOOLBAR.ADDBUTTON "tb", "btnOpen", "Open"
@@ -614,7 +614,7 @@ ENDSUB
 def test_editor_find_with_options(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 SETTEXT "ed", "PRINT alpha\\nprint beta\\nPRINT alpha"
 """, tmp_path, monkeypatch)
     manager = interp.gui
@@ -636,7 +636,7 @@ SETTEXT "ed", "PRINT alpha\\nprint beta\\nPRINT alpha"
 def test_editor_replace_first_and_all(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 SETTEXT "ed", "PRINT alpha\\nPRINT alpha"
 """, tmp_path, monkeypatch)
     manager = interp.gui
@@ -653,7 +653,7 @@ SETTEXT "ed", "PRINT alpha\\nPRINT alpha"
 def test_editor_replaceall_regex(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 SETTEXT "ed", "a1 b2 c3"
 """, tmp_path, monkeypatch)
     from abasic.gui import codeeditor
@@ -666,7 +666,7 @@ SETTEXT "ed", "a1 b2 c3"
 def test_editor_bracket_matching(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 SETTEXT "ed", "IF (x = 1) THEN"
 """, tmp_path, monkeypatch)
     manager = interp.gui
@@ -684,7 +684,7 @@ SETTEXT "ed", "IF (x = 1) THEN"
 def test_editor_auto_pair(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 """, tmp_path, monkeypatch)
     manager = interp.gui
     from abasic.gui import codeeditor
@@ -705,7 +705,7 @@ WCONTROL wCodeEditor 10 10 400 250 0 "ed"
 def test_editor_auto_indent(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 SETTEXT "ed", "    PRINT x"
 """, tmp_path, monkeypatch)
     manager = interp.gui
@@ -729,7 +729,7 @@ SETTEXT "ed", "    PRINT x"
 def test_editor_save_and_focus_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 DEFINT saves
 DEFINT got
 DEFINT lost
@@ -761,7 +761,7 @@ ENDSUB
 def test_editor_cursorchange_and_selectionchange(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 DEFINT cursors
 DEFINT selections
 SUBID "ed" ON CURSORCHANGE
@@ -787,7 +787,7 @@ ENDSUB
 def test_editor_sql_highlighting(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 SETTEXT "ed", "SELECT name FROM users -- comment"
 CODE.SETLANGUAGE "ed", "SQL"
 """, tmp_path, monkeypatch)
@@ -806,7 +806,7 @@ CODE.SETLANGUAGE "ed", "SQL"
 def test_editor_line_and_column(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 SETTEXT "ed", "one\\ntwo\\nthree"
 """, tmp_path, monkeypatch)
     manager = interp.gui
@@ -825,7 +825,7 @@ SETTEXT "ed", "one\\ntwo\\nthree"
 def test_editor_undo_and_state(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wCodeEditor 10 10 400 250 0 "ed"
+WCONTROL wCodeEditor 10 10 400 250 "ed" 0
 SETTEXT "ed", "one"
 """, tmp_path, monkeypatch)
     manager = interp.gui
@@ -848,7 +848,7 @@ def test_browser_navigation(tmp_path, monkeypatch):
     page.write_text("<html><body><h1>ABasic Works</h1></body></html>")
     interp = build(f"""
 WIN "mainWindow" 500 350 "T"
-WCONTROL wBrowser 10 10 400 250 0 "wb"
+WCONTROL wBrowser 10 10 400 250 "wb" 0
 SETCONTROLPROP "wb", "URL", "file://{page.as_posix()}"
 """, tmp_path, monkeypatch)
     manager = interp.gui
@@ -863,7 +863,7 @@ def test_browser_prop_validation(tmp_path, monkeypatch):
     from abasic import RuntimeAbasicError
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wButton 10 10 80 30 0 "btnA"
+WCONTROL wButton 10 10 80 30 "btnA" 0
 """, tmp_path, monkeypatch)
     manager = interp.gui
     with pytest.raises(RuntimeAbasicError):
@@ -912,8 +912,8 @@ WIN "mainWindow" 300 200 "T"
 def test_keyboard_and_focus_bindings_are_attached(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 300 200 "T"
-WCONTROL wEditbox 10 10 120 30 0 "txtA"
-WCONTROL wCodeEditor 10 50 200 100 0 "ed"
+WCONTROL wEditbox 10 10 120 30 "txtA" 0
+WCONTROL wCodeEditor 10 50 200 100 "ed" 0
 DEFSTR ignored
 SUBID "mainWindow" ON KEYDOWN
     ignored = "k"
@@ -950,8 +950,8 @@ ENDSUB
 
 GUI_FIRST = """
 WIN "mainWindow" 600 400 "GUI First"
-WCONTROL wButton 20 20 120 32 0 "btnGo"
-WCONTROL wEditbox 20 70 200 30 0 "txtName"
+WCONTROL wButton 20 20 120 32 "btnGo" 0
+WCONTROL wEditbox 20 70 200 30 "txtName" 0
 SETTEXT "txtName", "Amit"
 STATUS.SETTEXT "mainWindow", "Ready"
 SUBID "btnGo" ON CLICK

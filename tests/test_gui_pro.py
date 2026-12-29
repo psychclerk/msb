@@ -48,13 +48,13 @@ def teardown_function(function):
 
 LAYOUT_SRC = """
 WIN "w" 600 400 "t"
-WCONTROL wVbox 0 0 0 0 "w" "box"
-WCONTROL wButton 0 0 0 0 "box" "b1" "w"
+WCONTROL wVbox 0 0 0 0 "box" "w"
+WCONTROL wButton 0 0 0 0 "b1" "box"
 SETTEXT "b1", "One"
-WCONTROL wButton 0 0 0 0 "box" "b2" "w"
+WCONTROL wButton 0 0 0 0 "b2" "box"
 SETCONTROLPROP "b2", "FLEX", 1
-WCONTROL wHbox 0 0 0 0 "w" "hbar"
-WCONTROL wButton 0 0 0 0 "hbar" "b3" "w"
+WCONTROL wHbox 0 0 0 0 "hbar" "w"
+WCONTROL wButton 0 0 0 0 "b3" "hbar"
 WAIT
 """
 
@@ -79,10 +79,10 @@ def test_vbox_and_hbox_sizer_managed():
 
 WIDGETS_SRC = """
 WIN "w" 700 500 "t"
-WCONTROL wPassword 0 0 0 0 0 "pw" "w"
-WCONTROL wMasked 0 0 0 0 0 "mk" "w"
-WCONTROL wCalendar 0 0 0 0 0 "cal" "w"
-WCONTROL wRichedit 0 0 0 0 0 "re" "w"
+WCONTROL wPassword 0 0 0 0 "pw" "w"
+WCONTROL wMasked 0 0 0 0 "mk" "w"
+WCONTROL wCalendar 0 0 0 0 "cal" "w"
+WCONTROL wRichedit 0 0 0 0 "re" "w"
 WAIT
 """
 
@@ -140,7 +140,7 @@ def test_tray_create_and_remove():
 def test_browser_evaljs_and_onnavigate():
     src = """
 WIN "w" 600 400 "b"
-WCONTROL wBrowser 0 0 580 380 0 "br" "w"
+WCONTROL wBrowser 0 0 580 380 "br" "w"
 SETCONTROLPROP "br", "URL", "data:text/html,<html><body><h1 id='h'>hi</h1><script>function greet(n){return 'hey '+n}</script></body></html>"
 WAIT
 """

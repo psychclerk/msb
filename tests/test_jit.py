@@ -248,7 +248,7 @@ def test_jit_writes_reusable_python_file(tmp_path):
 def test_jit_gui_smoke(tmp_path):
     source = """
 WIN "w1" 320 200 "JIT GUI"
-WCONTROL wStatic 20 20 200 30 0 "lbl"
+WCONTROL wStatic 20 20 200 30 "lbl" 0
 SETTEXT "lbl", "ready"
 SUBAPP ON START
     APP.EXIT

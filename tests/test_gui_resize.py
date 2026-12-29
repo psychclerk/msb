@@ -172,7 +172,7 @@ def test_resize_handler_runs_and_does_not_block_scaling(
         tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wButton 20 20 100 30 0 "b"
+WCONTROL wButton 20 20 100 30 "b" 0
 DEFLIST seen
 seen = []
 SUBID "w" ON RESIZE
@@ -191,7 +191,7 @@ ENDSUB
 def test_resize_handler_error_does_not_block_scaling(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wButton 20 20 100 30 0 "b"
+WCONTROL wButton 20 20 100 30 "b" 0
 SUBID "w" ON RESIZE
     DEFDEFLIST broken
 ENDSUB
@@ -238,7 +238,7 @@ def test_min_size_recorded_and_hinted(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 800 600 "T"
 SETWINMINSIZE "w", 500, 400
-WCONTROL wButton 20 20 100 30 0 "b"
+WCONTROL wButton 20 20 100 30 "b" 0
 ''', tmp_path, monkeypatch)
     frame = interp.gui.windows["w"].widget
     assert frame.GetMinSize() == wx.Size(interp.gui.S(500),
@@ -249,9 +249,9 @@ WCONTROL wButton 20 20 100 30 0 "b"
 def test_two_windows_scale_independently(tmp_path, monkeypatch):
     interp = build('''
 WIN "w1" 400 300 "One"
-WCONTROL wButton 20 20 100 30 0 "b1"
+WCONTROL wButton 20 20 100 30 "b1" 0
 WIN "w2" 400 300 "Two"
-WCONTROL wButton 20 20 100 30 0 "b2"
+WCONTROL wButton 20 20 100 30 "b2" 0
 ''', tmp_path, monkeypatch)
     interp.gui.apply_initial_layout()
     frame1 = interp.gui.windows["w1"].widget

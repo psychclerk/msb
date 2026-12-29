@@ -71,6 +71,7 @@ def run(path: str, user_args: list[str], out=None) -> int:
         print(f"abasic: cannot read {path}: {exc}", file=sys.stderr)
         return 1
     _script_dir = os.path.dirname(os.path.abspath(path))
+    path = os.path.abspath(path)
     prev_cwd = os.getcwd()
     _preserve_import_path()
     os.chdir(_script_dir)
@@ -149,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"abasic: cannot read {path}: {exc}", file=sys.stderr)
         return 1
     _script_dir = os.path.dirname(os.path.abspath(path))
+    path = os.path.abspath(path)
     prev_cwd = os.getcwd()
     _preserve_import_path()
     os.chdir(_script_dir)

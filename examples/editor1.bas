@@ -95,7 +95,7 @@ caretBlock = TRUE
 
 ' ---------------------------------------------------------------- toolbar
 ' Docked TOP: a full-width strip; the toolbar keeps its height.
-WCONTROL wToolbar 0 0 0 34 0 "tbMain" "mainWindow"
+WCONTROL wToolbar 0 0 0 34 "tbMain" "mainWindow"
 SETDOCK "tbMain", "TOP"
 TOOLBAR.ADDBUTTON "tbMain", "btnNew", "New", ENV.APPDIR + "/icons/new.png", "New file"
 TOOLBAR.ADDBUTTON "tbMain", "btnOpen", "Open", ENV.APPDIR + "/icons/open.png", "Open file"
@@ -118,20 +118,20 @@ TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run", ENV.APPDIR + "/icons/run.png", "Run
 ' Docked LEFT: a full-height strip; the panel keeps its width (210). Its
 ' children are packed by a vertical sizer - the caption stays its natural
 ' height and the list gets FLEX 1, so it grows with the panel.
-WCONTROL wPanel 0 0 210 0 0 "navPanel" "mainWindow"
+WCONTROL wPanel 0 0 210 0 "navPanel" "mainWindow"
 SETDOCK "navPanel", "LEFT"
 LAYOUT.SET "navPanel", "VERTICAL"
 LAYOUT.SPACING "navPanel", 6
-WCONTROL wStatic 0 0 0 0 "navPanel" "lblOutline"
+WCONTROL wStatic 0 0 0 0 "lblOutline" "navPanel"
 SETTEXT "lblOutline", "Code Navigation"
-WCONTROL wListbox 0 0 0 0 "navPanel" "lbOutline"
+WCONTROL wListbox 0 0 0 0 "lbOutline" "navPanel"
 SETCONTROLPROP "lbOutline", "FLEX", 1
 
 ' ---------------------------------------------------------------- tabbed editors
 ' Docked FILL: whatever client area the toolbar and the navigation panel
 ' did not take. Each tab PAGE is layout-managed too (see openBuffer), so
 ' the code editor fills its page without a single coordinate.
-WCONTROL wTabcontrol 0 0 0 0 0 "tabs" "mainWindow"
+WCONTROL wTabcontrol 0 0 0 0 "tabs" "mainWindow"
 SETDOCK "tabs", "FILL"
 
 ' ---------------------------------------------------------------- wiring
@@ -284,7 +284,7 @@ SUBID "hkRun" ON HOTKEY
 ENDSUB
 
 ' debounced poll: tracks dirty state and rescans the outline while typing
-WCONTROL wTimer 0 0 0 0 0 "tmScan" "mainWindow"
+WCONTROL wTimer 0 0 0 0 "tmScan" "mainWindow"
 TIMER.SETINTERVAL "tmScan", 300
 TIMER.START "tmScan"
 SUBID "tmScan" ON TICK
@@ -592,7 +592,10 @@ SUB scanGuiElements()
         upper = UPPER$(line)
         IF LEFT$(upper, 9) = "WCONTROL " THEN
             ctype = nthToken(line, 2)
-            name = lastQuoted(line)
+            name = nthToken(line, 7)
+            IF LEFT$(name, 1) = "\"" THEN
+                name = MID$(name, 1, STRLEN(name) - 2)
+            ENDIF
             IF name <> "" THEN
                 entries.ADD("GUI:: " + ctype + " \"" + name + "\"")
                 lines.ADD(i)
@@ -689,7 +692,7 @@ SUB openBuffer(path AS STRING, title AS STRING)
     LAYOUT.SPACING pageName, 2
     edName = "ed" + STR$(bufferCount)
     bufferCount = bufferCount + 1
-    WCONTROL wCodeEditor 0 0 0 0 pageName edName
+    WCONTROL wCodeEditor 0 0 0 0 edName pageName
     SETCONTROLPROP edName, "FLEX", 1
     CODE.SETLANGUAGE edName, "ABASIC"
     CODE.SETTHEME edName, editorTheme
@@ -939,30 +942,30 @@ SUB showFind()
     ENDIF
     findBuilt = TRUE
     WIN "findWin" 380 210 "Find / Replace"
-    WCONTROL wVbox 0 0 0 0 "findWin" "fbox"
+    WCONTROL wVbox 0 0 0 0 "fbox" "findWin"
     LAYOUT.SET "fbox", "VERTICAL"
     LAYOUT.SPACING "fbox", 10
-    WCONTROL wHbox 0 0 0 0 "fbox" "frow1"
-    WCONTROL wStatic 0 0 0 0 "frow1" "lblFind"
+    WCONTROL wHbox 0 0 0 0 "frow1" "fbox"
+    WCONTROL wStatic 0 0 0 0 "lblFind" "frow1"
     SETTEXT "lblFind", "Find:"
-    WCONTROL wEditbox 0 0 0 0 "frow1" "txtFind"
+    WCONTROL wEditbox 0 0 0 0 "txtFind" "frow1"
     SETCONTROLPROP "txtFind", "FLEX", 1
-    WCONTROL wHbox 0 0 0 0 "fbox" "frow2"
-    WCONTROL wStatic 0 0 0 0 "frow2" "lblReplace"
+    WCONTROL wHbox 0 0 0 0 "frow2" "fbox"
+    WCONTROL wStatic 0 0 0 0 "lblReplace" "frow2"
     SETTEXT "lblReplace", "Replace:"
-    WCONTROL wEditbox 0 0 0 0 "frow2" "txtReplace"
+    WCONTROL wEditbox 0 0 0 0 "txtReplace" "frow2"
     SETCONTROLPROP "txtReplace", "FLEX", 1
-    WCONTROL wHbox 0 0 0 0 "fbox" "frow3"
-    WCONTROL wCheckbox 0 0 0 0 "frow3" "chkCase"
+    WCONTROL wHbox 0 0 0 0 "frow3" "fbox"
+    WCONTROL wCheckbox 0 0 0 0 "chkCase" "frow3"
     SETTEXT "chkCase", "Match case"
-    WCONTROL wCheckbox 0 0 0 0 "frow3" "chkRegex"
+    WCONTROL wCheckbox 0 0 0 0 "chkRegex" "frow3"
     SETTEXT "chkRegex", "Regex"
-    WCONTROL wHbox 0 0 0 0 "fbox" "frow4"
-    WCONTROL wButton 0 0 0 0 "frow4" "btnFindNext"
+    WCONTROL wHbox 0 0 0 0 "frow4" "fbox"
+    WCONTROL wButton 0 0 0 0 "btnFindNext" "frow4"
     SETTEXT "btnFindNext", "Find Next"
-    WCONTROL wButton 0 0 0 0 "frow4" "btnReplaceOne"
+    WCONTROL wButton 0 0 0 0 "btnReplaceOne" "frow4"
     SETTEXT "btnReplaceOne", "Replace"
-    WCONTROL wButton 0 0 0 0 "frow4" "btnReplaceAll"
+    WCONTROL wButton 0 0 0 0 "btnReplaceAll" "frow4"
     SETTEXT "btnReplaceAll", "Replace All"
     SHOWWIN "findWin"
     SETFOCUS "txtFind"

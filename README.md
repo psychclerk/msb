@@ -72,7 +72,7 @@ Want a window with a button?
 ```basic
 WIN "mainWindow" 400 300 "My Application"
 
-WCONTROL wButton 120 120 160 40 0 "helloBtn"
+WCONTROL wButton 120 120 160 40 "helloBtn" 0
 SETTEXT "helloBtn", "Say hello"
 
 SUBID "helloBtn" ON CLICK
@@ -893,8 +893,8 @@ whole user interface in one place:
 ```basic
 ' --- the interface -----------------------------------------------
 WIN "mainWindow" 600 400 "GUI First"
-WCONTROL wButton 20 20 120 32 0 "btnGo"
-WCONTROL wEditbox 20 70 200 30 0 "txtName"
+WCONTROL wButton 20 20 120 32 "btnGo" 0
+WCONTROL wEditbox 20 70 200 30 "txtName" 0
 SETTEXT "txtName", "Amit"
 STATUS.SETTEXT "mainWindow", "Ready"
 SUBID "btnGo" ON CLICK
@@ -997,30 +997,28 @@ wTimer            timer (TIMER.*)
 ### Creating and addressing controls
 
 ```basic
-' type, x, y, width, height, parent (0 = the window), name [, owner]
-WCONTROL wStatic       20  20 200  30 0 "lblTitle"
-WCONTROL wEditbox      20  60 250  30 0 "txtName"
-WCONTROL wButton      20 200 120  35 0 "btnSave"
+' type, x, y, width, height, name, parent (0 = the most recent window)
+WCONTROL wStatic 20 20 200 30 "lblTitle" 0
+WCONTROL wEditbox 20 60 250 30 "txtName" 0
+WCONTROL wButton 20 200 120 35 "btnSave" 0
 ```
 
 Every control is addressed **by name**, never by a numeric id. The
-parent can be `0` (the most recent window) or the name of a window,
-panel, splitter pane, layout container or tab (`"tc.tab0"` is the
-first tab of a tab control).
-
-The argument order after the parent is fixed by convention: the
-**widget's unique name comes first**, then the optional **owner window
-name** last. The owner is only needed when the parent is `0` and the
-control belongs to a window other than the most recent one:
+argument order after the geometry is fixed: the **widget's unique name
+comes first**, then the **parent**, which is also the owner — `0`
+means the most recent window, or name a window, panel, splitter pane,
+layout container or tab (`"tc.tab0"` is the first tab of a tab
+control) to place the control in:
 
 ```basic
 WCONTROL wToolbar 0 0 0 34 "tbMain" "mainWindow"
-WCONTROL wListbox 0 0 0 0 "navPanel" "lbOutline" "mainWindow"
+WCONTROL wListbox 0 0 0 0 "lbOutline" "navPanel"
 ```
 
-In the second line `"navPanel"` is the parent, `"lbOutline"` the
-widget name, and `"mainWindow"` the owner. When the parent already
-establishes the window (any non-`0` parent), the owner is omitted.
+In the second line `"lbOutline"` is the widget name and `"navPanel"`
+the parent (owner). Naming the parent explicitly pins the control to
+that window even when other windows exist; use `0` only when the most
+recent window is the right one.
 
 ### Control properties
 
@@ -1091,14 +1089,14 @@ children out automatically:
 ```basic
 WIN "mainWindow" 600 400 "Layout"
 
-WCONTROL wVbox 0 0 600 400 0 "col"
+WCONTROL wVbox 0 0 600 400 "col" 0
 LAYOUT.SET "col", "VERTICAL"          ' also HORIZONTAL, GRID
 LAYOUT.SPACING "col", 8
 
-WCONTROL wStatic 0 0 0 0 "col" "lblTop"
+WCONTROL wStatic 0 0 0 0 "lblTop" "col"
 SETTEXT "lblTop", "Name:"
-WCONTROL wEditbox 0 0 0 0 "col" "txtName"
-WCONTROL wButton 0 0 0 0 "col" "btnSave"
+WCONTROL wEditbox 0 0 0 0 "txtName" "col"
+WCONTROL wButton 0 0 0 0 "btnSave" "col"
 SETTEXT "btnSave", "Save"
 ```
 
@@ -1131,7 +1129,7 @@ a container follow the container when it is anchored and resized.
 ### Lists, tables and trees
 
 ```basic
-WCONTROL wListview 20 20 600 300 0 "lvUsers"
+WCONTROL wListview 20 20 600 300 "lvUsers" 0
 LISTVIEW.ADDCOLUMN "lvUsers", "Name", 200
 LISTVIEW.ADDCOLUMN "lvUsers", "Age", 80
 LISTVIEW.ADDROW "lvUsers", ["Amit", 25]
@@ -1163,7 +1161,7 @@ pickedRows = LISTVIEW.GETSELECTEDROWS("lvUsers")  ' MULTI/EXTENDED
 ```
 
 ```basic
-WCONTROL wTreeview 20 20 300 300 0 "tvFiles"
+WCONTROL wTreeview 20 20 300 300 "tvFiles" 0
 TREE.ADD "tvFiles", "NULL", "nodeRoot", "project"   ' parent, node name, text
 TREE.ADD "tvFiles", "nodeRoot", "nodeSrc", "src"
 TREE.SETCHECKED "tvFiles", "nodeRoot", TRUE
@@ -1175,10 +1173,10 @@ nodePicked = TREE.GETSELECTED("tvFiles")
 ```
 
 ```basic
-WCONTROL wTabcontrol 20 20 400 300 0 "tcMain"
+WCONTROL wTabcontrol 20 20 400 300 "tcMain" 0
 TAB.ADD "tcMain", "General"          ' tab frames are named tcMain.tab0 ...
 TAB.ADD "tcMain", "Advanced"
-WCONTROL wButton 10 10 100 30 "tcMain.tab0" "btnTabbed"
+WCONTROL wButton 10 10 100 30 "btnTabbed" "tcMain.tab0"
 TAB.SELECT "tcMain", 1
 TAB.SETTITLE "tcMain", 1, "Expert"
 DEFINT tabCount
@@ -1193,7 +1191,7 @@ TAB.DELETE "tcMain", 1
 ### Listboxes and comboboxes
 
 ```basic
-WCONTROL wListbox 20 20 200 150 0 "lbColors"
+WCONTROL wListbox 20 20 200 150 "lbColors" 0
 LISTBOX.ADD "lbColors", "Red"
 LISTBOX.INSERT "lbColors", 1, "Green"
 LISTBOX.SELECT "lbColors", 0
@@ -1202,7 +1200,7 @@ LISTBOX.CLEAR "lbColors"
 DEFINT itemPicked
 itemPicked = LISTBOX.GETSELECTED("lbColors")
 
-WCONTROL wCombobox 240 20 200 30 0 "cboFruit"
+WCONTROL wCombobox 240 20 200 30 "cboFruit" 0
 COMBO.ADD "cboFruit", "Apple"
 COMBO.ADD "cboFruit", "Banana"
 COMBO.SELECT "cboFruit", 1
@@ -1226,7 +1224,7 @@ MENU.SETICON "menuSave", "save.png"
 INSERTMENUITEM "mainMenu.File", 0, "Open", "menuOpen"  ' by position
 REMOVEMENUITEM "menuOpen"
 
-WCONTROL wToolbar 0 0 800 34 0 "mainToolbar"
+WCONTROL wToolbar 0 0 800 34 "mainToolbar" 0
 TOOLBAR.ADDBUTTON "mainToolbar", "btnNew", "New"
 TOOLBAR.ADDBUTTON "mainToolbar", "btnSave", "Save", "", "Save the document"
 TOOLBAR.ADDSEPARATOR "mainToolbar"
@@ -1240,7 +1238,7 @@ STATUS.SETPANELTEXT "mainWindow", 1, "Saved"
 ### Timers
 
 ```basic
-WCONTROL wTimer 0 0 0 0 0 "tmClock"
+WCONTROL wTimer 0 0 0 0 "tmClock" 0
 TIMER.SETINTERVAL "tmClock", 1000
 TIMER.START "tmClock"
 
@@ -1255,7 +1253,7 @@ Timers run on the GUI event loop and never block the window.
 ### Drawing on a canvas
 
 ```basic
-WCONTROL wCanvas 10 10 500 300 0 "drawingArea"
+WCONTROL wCanvas 10 10 500 300 "drawingArea" 0
 
 FILLCOLOR "drawingArea", "#3366CC"
 PSET   "drawingArea", 10, 10
@@ -1271,7 +1269,7 @@ SAVEBITMAP "drawingArea", "out.png"
 ### The code editor widget
 
 ```basic
-WCONTROL wCodeEditor 10 10 780 560 0 "txtCode"
+WCONTROL wCodeEditor 10 10 780 560 "txtCode" 0
 
 SETTEXT "txtCode", "PRINT Hello"
 CODE.SETLANGUAGE "txtCode", "ABASIC"   ' also BASIC, PYTHON, JSON, SQL,
@@ -1347,7 +1345,7 @@ Editor events: `CHANGE`, `CURSORCHANGE`, `SELECTIONCHANGE`, `SCROLL`,
 formatting to the current selection:
 
 ```basic
-WCONTROL wRichedit 10 10 400 300 0 "rteNotes"
+WCONTROL wRichedit 10 10 400 300 "rteNotes" 0
 SETTEXT "rteNotes", "Hello rich world"
 RICH.BOLD "rteNotes"
 RICH.ITALIC "rteNotes"
@@ -1360,7 +1358,7 @@ RICH.FONTSIZE "rteNotes", 16
 `wMarkdown` renders Markdown source as HTML in place:
 
 ```basic
-WCONTROL wMarkdown 10 10 400 300 0 "mdHelp"
+WCONTROL wMarkdown 10 10 400 300 "mdHelp" 0
 SETTEXT "mdHelp", "# Title\nSome **bold** text"
 DEFSTR source
 source = GETTEXT("mdHelp")      ' returns the Markdown source
@@ -1369,7 +1367,7 @@ source = GETTEXT("mdHelp")      ' returns the Markdown source
 ### The web browser widget
 
 ```basic
-WCONTROL wBrowser 10 10 780 560 0 "wbHome"
+WCONTROL wBrowser 10 10 780 560 "wbHome" 0
 SETCONTROLPROP "wbHome", "URL", "https://example.com"
 DEFSTR currentUrl
 currentUrl = GETCONTROLPROP("wbHome", "URL")
@@ -1425,7 +1423,7 @@ the user pressed Finish:
 ```basic
 WIZARD.START "Setup"
 WIZARD.PAGE "wizWelcome", "Welcome"
-WCONTROL wStatic 20 20 300 60 "wizWelcome" "wizText"
+WCONTROL wStatic 20 20 300 60 "wizText" "wizWelcome"
 SETTEXT "wizText", "This wizard installs the app."
 WIZARD.PAGE "wizOptions", "Options"
 DEFBOOL finished

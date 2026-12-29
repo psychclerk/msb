@@ -88,7 +88,7 @@ DEFINT bufferCount
 DEFINT runJob
 
 ' ---------------------------------------------------------------- toolbar
-WCONTROL wToolbar 0 0 1240 34 0 "tbMain" "mainWindow"
+WCONTROL wToolbar 0 0 1240 34 "tbMain" "mainWindow"
 TOOLBAR.ADDBUTTON "tbMain", "btnNew", "New", ENV.APPDIR + "/icons/new.png", "New file"
 TOOLBAR.ADDBUTTON "tbMain", "btnOpen", "Open", ENV.APPDIR + "/icons/open.png", "Open file"
 TOOLBAR.ADDBUTTON "tbMain", "btnSave", "Save", ENV.APPDIR + "/icons/save.png", "Save file"
@@ -107,13 +107,13 @@ TOOLBAR.ADDSEPARATOR "tbMain"
 TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run", ENV.APPDIR + "/icons/run.png", "Run (F5)"
 
 ' ---------------------------------------------------------------- code navigation
-WCONTROL wStaticbox 8 44 210 600 0 "boxOutline" "mainWindow"
+WCONTROL wStaticbox 8 44 210 600 "boxOutline" "mainWindow"
 SETCONTROLPROP "boxOutline", "BGCOLOR", "#EFEFEF"
 SETTEXT "boxOutline", "Code Navigation"
-WCONTROL wListbox 16 78 194 558 0 "lbOutline" "mainWindow"
+WCONTROL wListbox 16 78 194 558 "lbOutline" "mainWindow"
 
 ' ---------------------------------------------------------------- tabbed editors
-WCONTROL wTabcontrol 228 44 1004 600 0 "tabs" "mainWindow"
+WCONTROL wTabcontrol 228 44 1004 600 "tabs" "mainWindow"
 
 ' ---------------------------------------------------------------- resizing
 ' Auto-resize is proportional by default: the toolbar, the navigation
@@ -296,7 +296,7 @@ SUBID "hkRun" ON HOTKEY
 ENDSUB
 
 ' debounced poll: tracks dirty state and rescans the outline while typing
-WCONTROL wTimer 0 0 0 0 0 "tmScan" "mainWindow"
+WCONTROL wTimer 0 0 0 0 "tmScan" "mainWindow"
 TIMER.SETINTERVAL "tmScan", 300
 TIMER.START "tmScan"
 SUBID "tmScan" ON TICK
@@ -580,7 +580,10 @@ SUB scanGuiElements()
         upper = UPPER$(line)
         IF LEFT$(upper, 9) = "WCONTROL " THEN
             ctype = nthToken(line, 2)
-            name = lastQuoted(line)
+            name = nthToken(line, 7)
+            IF LEFT$(name, 1) = "\"" THEN
+                name = MID$(name, 1, STRLEN(name) - 2)
+            ENDIF
             IF name <> "" THEN
                 entries.ADD("GUI:: " + ctype + " \"" + name + "\"")
                 lines.ADD(i)
@@ -674,7 +677,7 @@ SUB openBuffer(path AS STRING, title AS STRING)
     parentName = TAB.GETNAME("tabs", i)
     edName = "ed" + STR$(bufferCount)
     bufferCount = bufferCount + 1
-    WCONTROL wCodeEditor 2 2 998 566 parentName edName "mainWindow"
+    WCONTROL wCodeEditor 2 2 998 566 edName parentName
     CODE.SETLANGUAGE edName, "ABASIC"
     CODE.SETTHEME edName, editorTheme
     CODE.SETFONT edName, editorFont
@@ -923,21 +926,21 @@ SUB showFind()
     ENDIF
     findBuilt = TRUE
     WIN "findWin" 380 200 "Find / Replace"
-    WCONTROL wStatic 12 14 80 24 0 "lblFind" "findWin"
+    WCONTROL wStatic 12 14 80 24 "lblFind" "findWin"
     SETTEXT "lblFind", "Find:"
-    WCONTROL wEditbox 100 12 260 26 0 "txtFind" "findWin"
-    WCONTROL wStatic 12 52 80 24 0 "lblReplace" "findWin"
+    WCONTROL wEditbox 100 12 260 26 "txtFind" "findWin"
+    WCONTROL wStatic 12 52 80 24 "lblReplace" "findWin"
     SETTEXT "lblReplace", "Replace:"
-    WCONTROL wEditbox 100 50 260 26 0 "txtReplace" "findWin"
-    WCONTROL wCheckbox 100 84 140 24 0 "chkCase" "findWin"
+    WCONTROL wEditbox 100 50 260 26 "txtReplace" "findWin"
+    WCONTROL wCheckbox 100 84 140 24 "chkCase" "findWin"
     SETTEXT "chkCase", "Match case"
-    WCONTROL wCheckbox 248 84 120 24 0 "chkRegex" "findWin"
+    WCONTROL wCheckbox 248 84 120 24 "chkRegex" "findWin"
     SETTEXT "chkRegex", "Regex"
-    WCONTROL wButton 24 140 104 30 0 "btnFindNext" "findWin"
+    WCONTROL wButton 24 140 104 30 "btnFindNext" "findWin"
     SETTEXT "btnFindNext", "Find Next"
-    WCONTROL wButton 136 140 104 30 0 "btnReplaceOne" "findWin"
+    WCONTROL wButton 136 140 104 30 "btnReplaceOne" "findWin"
     SETTEXT "btnReplaceOne", "Replace"
-    WCONTROL wButton 248 140 112 30 0 "btnReplaceAll" "findWin"
+    WCONTROL wButton 248 140 112 30 "btnReplaceAll" "findWin"
     SETTEXT "btnReplaceAll", "Replace All"
     SHOWWIN "findWin"
     SETFOCUS "txtFind"

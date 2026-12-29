@@ -394,9 +394,7 @@ class SemanticChecker:
         if stmt.ctype not in CONTROL_TYPES:
             raise CompileError(f"unknown control type '{stmt.ctype}'",
                                stmt.line)
-        exprs = [stmt.x, stmt.y, stmt.w, stmt.h, stmt.parent, stmt.name]
-        if stmt.owner is not None:
-            exprs.append(stmt.owner)
+        exprs = [stmt.x, stmt.y, stmt.w, stmt.h, stmt.name, stmt.parent]
         for expr in exprs:
             self.check_expr(expr, scope, in_loop, in_callable)
 
@@ -1281,12 +1279,10 @@ class _Jit:
                       f"{self.expr(stmt.title)}, {stmt.line})")
             return
         if isinstance(stmt, ast.WControlStmt):
-            owner = self.expr(stmt.owner) if stmt.owner is not None \
-                else "None"
             self.line(f"RT.wcontrol({stmt.ctype!r}, {self.expr(stmt.x)}, "
                       f"{self.expr(stmt.y)}, {self.expr(stmt.w)}, "
-                      f"{self.expr(stmt.h)}, {self.expr(stmt.parent)}, "
-                      f"{self.expr(stmt.name)}, {owner}, {stmt.line})")
+                      f"{self.expr(stmt.h)}, {self.expr(stmt.name)}, "
+                      f"{self.expr(stmt.parent)}, {stmt.line})")
             return
         if isinstance(stmt, ast.WaitStmt):
             self.line("RT.wait()")

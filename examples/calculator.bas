@@ -11,30 +11,30 @@
 WIN "mainWindow" 300 400 "ABasic Calculator"
 THEME.SET "LIGHT"
 
-WCONTROL wEditbox 20 20 250 40 0 "txtDisplay"
+WCONTROL wEditbox 20 20 250 40 "txtDisplay" 0
 SETCONTROLPROP "txtDisplay", "BGCOLOR", "#FFFFFF"
 SETCONTROLPROP "txtDisplay", "FONT", "Consolas,14"
 
 ' Buttons: 7 8 9 /  |  4 5 6 *  |  1 2 3 -  |  0 C + =
-WCONTROL wButton 20 80 55 45 0 "btn7"
-WCONTROL wButton 85 80 55 45 0 "btn8"
-WCONTROL wButton 150 80 55 45 0 "btn9"
-WCONTROL wButton 215 80 55 45 0 "btnDiv"
+WCONTROL wButton 20 80 55 45 "btn7" 0
+WCONTROL wButton 85 80 55 45 "btn8" 0
+WCONTROL wButton 150 80 55 45 "btn9" 0
+WCONTROL wButton 215 80 55 45 "btnDiv" 0
 
-WCONTROL wButton 20 135 55 45 0 "btn4"
-WCONTROL wButton 85 135 55 45 0 "btn5"
-WCONTROL wButton 150 135 55 45 0 "btn6"
-WCONTROL wButton 215 135 55 45 0 "btnMul"
+WCONTROL wButton 20 135 55 45 "btn4" 0
+WCONTROL wButton 85 135 55 45 "btn5" 0
+WCONTROL wButton 150 135 55 45 "btn6" 0
+WCONTROL wButton 215 135 55 45 "btnMul" 0
 
-WCONTROL wButton 20 190 55 45 0 "btn1"
-WCONTROL wButton 85 190 55 45 0 "btn2"
-WCONTROL wButton 150 190 55 45 0 "btn3"
-WCONTROL wButton 215 190 55 45 0 "btnSub"
+WCONTROL wButton 20 190 55 45 "btn1" 0
+WCONTROL wButton 85 190 55 45 "btn2" 0
+WCONTROL wButton 150 190 55 45 "btn3" 0
+WCONTROL wButton 215 190 55 45 "btnSub" 0
 
-WCONTROL wButton 20 245 55 45 0 "btn0"
-WCONTROL wButton 85 245 55 45 0 "btnC"
-WCONTROL wButton 150 245 55 45 0 "btnPlus"
-WCONTROL wButton 215 245 55 45 0 "btnEq"
+WCONTROL wButton 20 245 55 45 "btn0" 0
+WCONTROL wButton 85 245 55 45 "btnC" 0
+WCONTROL wButton 150 245 55 45 "btnPlus" 0
+WCONTROL wButton 215 245 55 45 "btnEq" 0
 
 SETTEXT "btn7", "7"
 SETTEXT "btn8", "8"

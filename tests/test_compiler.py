@@ -125,7 +125,7 @@ def test_known_module_passes():
 
 def test_unknown_control_type():
     check_error('WIN "w" 100 100 "T"\n'
-                'WCONTROL wBogus 0 0 10 10 0 "b"\n',
+                'WCONTROL wBogus 0 0 10 10 "b" 0\n',
                 "unknown control type 'wBogus'")
 
 
@@ -182,7 +182,7 @@ PRINT "never"
 def test_subid_handler_counts_as_used():
     warnings = check_ok("""
 WIN "w" 200 200 "T"
-WCONTROL wButton 0 0 10 10 0 "b"
+WCONTROL wButton 0 0 10 10 "b" 0
 SUBID "b" ON CLICK
     onSave()
 ENDSUB
@@ -218,7 +218,7 @@ PRINT r
 def test_dead_code_keeps_event_handlers():
     program = parse("""
 WIN "w" 200 200 "T"
-WCONTROL wButton 0 0 10 10 0 "b"
+WCONTROL wButton 0 0 10 10 "b" 0
 SUBID "b" ON CLICK
     PRINT "clicked"
 ENDSUB

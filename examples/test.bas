@@ -846,70 +846,70 @@ check("window created", GETWINVISIBLE("testWin"))
 check("GETWINWIDTH", (GETWINWIDTH("testWin") = 720))
 check("GETWINHEIGHT", (GETWINHEIGHT("testWin") = 560))
 
-WCONTROL wVbox 0 0 0 0 "testWin" "col"
+WCONTROL wVbox 0 0 0 0 "col" "testWin"
 SETCONTROLPROP "col", "SPACING", 6
-WCONTROL wStatic 0 0 0 0 "col" "lbl" "testWin"
+WCONTROL wStatic 0 0 0 0 "lbl" "col"
 SETTEXT "lbl", "Comprehensive test"
-WCONTROL wHbox 0 0 0 0 "col" "rowA"
-WCONTROL wStatic 0 0 0 0 "rowA" "lblU" "testWin"
+WCONTROL wHbox 0 0 0 0 "rowA" "col"
+WCONTROL wStatic 0 0 0 0 "lblU" "rowA"
 SETTEXT "lblU", "User:"
-WCONTROL wEditbox 0 0 0 0 "rowA" "txtU" "testWin"
+WCONTROL wEditbox 0 0 0 0 "txtU" "rowA"
 SETCONTROLPROP "txtU", "FLEX", 1
 SETTEXT "txtU", "ada"
-WCONTROL wEditarea 0 0 0 0 "col" "txtA" "testWin"
+WCONTROL wEditarea 0 0 0 0 "txtA" "col"
 SETCONTROLPROP "txtA", "FLEX", 1
 SETTEXT "txtA", "line1\nline2"
-WCONTROL wHbox 0 0 0 0 "col" "rowB"
-WCONTROL wButton 0 0 0 0 "rowB" "btn1" "testWin"
+WCONTROL wHbox 0 0 0 0 "rowB" "col"
+WCONTROL wButton 0 0 0 0 "btn1" "rowB"
 SETTEXT "btn1", "Click"
-WCONTROL wButton 0 0 0 0 "rowB" "btn2" "testWin"
+WCONTROL wButton 0 0 0 0 "btn2" "rowB"
 SETTEXT "btn2", "Two"
-WCONTROL wHbox 0 0 0 0 "col" "rowC"
-WCONTROL wCheckbox 0 0 0 0 "rowC" "chk" "testWin"
+WCONTROL wHbox 0 0 0 0 "rowC" "col"
+WCONTROL wCheckbox 0 0 0 0 "chk" "rowC"
 SETTEXT "chk", "Check me"
 SETCONTROLPROP "chk", "CHECKED", TRUE
-WCONTROL wRadiobutton 0 0 0 0 "rowC" "rb1" "testWin"
+WCONTROL wRadiobutton 0 0 0 0 "rb1" "rowC"
 SETTEXT "rb1", "One"
 SETCONTROLPROP "rb1", "CHECKED", TRUE
-WCONTROL wRadiobutton 0 0 0 0 "rowC" "rb2" "testWin"
+WCONTROL wRadiobutton 0 0 0 0 "rb2" "rowC"
 SETTEXT "rb2", "Two"
-WCONTROL wToggle 0 0 0 0 "rowC" "tgl" "testWin"
+WCONTROL wToggle 0 0 0 0 "tgl" "rowC"
 SETCONTROLPROP "tgl", "CHECKED", TRUE
-WCONTROL wHbox 0 0 0 0 "col" "rowD"
-WCONTROL wStatic 0 0 0 0 "rowD" "lblS" "testWin"
+WCONTROL wHbox 0 0 0 0 "rowD" "col"
+WCONTROL wStatic 0 0 0 0 "lblS" "rowD"
 SETTEXT "lblS", "Vol:"
-WCONTROL wSlider 0 0 0 0 "rowD" "sld" "testWin"
+WCONTROL wSlider 0 0 0 0 "sld" "rowD"
 SETCONTROLPROP "sld", "FLEX", 1
 SETCONTROLPROP "sld", "VALUE", 60
 SETCONTROLPROP "sld", "MIN", 0
 SETCONTROLPROP "sld", "MAX", 100
-WCONTROL wProgressbar 0 0 0 0 "rowD" "pb" "testWin"
+WCONTROL wProgressbar 0 0 0 0 "pb" "rowD"
 SETCONTROLPROP "pb", "VALUE", 40
-WCONTROL wSpinner 0 0 0 0 "rowD" "spn" "testWin"
+WCONTROL wSpinner 0 0 0 0 "spn" "rowD"
 SETCONTROLPROP "spn", "VALUE", 7
-WCONTROL wCombobox 0 0 0 0 "col" "cmb" "testWin"
+WCONTROL wCombobox 0 0 0 0 "cmb" "col"
 COMBO.ADD "cmb", "alpha"
 COMBO.ADD "cmb", "beta"
 COMBO.SELECT "cmb", 1
-WCONTROL wListbox 0 0 0 0 "col" "lbx" "testWin"
+WCONTROL wListbox 0 0 0 0 "lbx" "col"
 LISTBOX.ADD "lbx", "one"
 LISTBOX.ADD "lbx", "two"
 LISTBOX.SELECT "lbx", 0
-WCONTROL wHbox 0 0 0 0 "col" "rowE"
-WCONTROL wPassword 0 0 0 0 "rowE" "pwd" "testWin"
+WCONTROL wHbox 0 0 0 0 "rowE" "col"
+WCONTROL wPassword 0 0 0 0 "pwd" "rowE"
 SETCONTROLPROP "pwd", "FLEX", 1
 SETTEXT "pwd", "secret"
-WCONTROL wMasked 0 0 0 0 "rowE" "msk" "testWin"
+WCONTROL wMasked 0 0 0 0 "msk" "rowE"
 SETCONTROLPROP "msk", "MASK", "###-##"
 SETTEXT "msk", "12345"
-WCONTROL wDatepicker 0 0 0 0 "col" "dtp" "testWin"
-WCONTROL wTimepicker 0 0 0 0 "col" "tmp" "testWin"
-WCONTROL wCalendar 0 0 0 0 "col" "cal" "testWin"
+WCONTROL wDatepicker 0 0 0 0 "dtp" "col"
+WCONTROL wTimepicker 0 0 0 0 "tmp" "col"
+WCONTROL wCalendar 0 0 0 0 "cal" "col"
 SETCONTROLPROP "cal", "VALUE", "2025-06-15"
-WCONTROL wRichedit 0 0 0 0 "col" "rte" "testWin"
+WCONTROL wRichedit 0 0 0 0 "rte" "col"
 SETCONTROLPROP "rte", "FLEX", 1
 SETTEXT "rte", "rich text"
-WCONTROL wHyperlink 0 0 0 0 "col" "lnk" "testWin"
+WCONTROL wHyperlink 0 0 0 0 "lnk" "col"
 SETTEXT "lnk", "docs"
 SETCONTROLPROP "lnk", "URL", "https://example.com"
 
@@ -965,7 +965,7 @@ SETTEXT "tmp", "08:30:00"
 check("timepicker VALUE", (GETCONTROLPROP("tmp", "VALUE") = "08:30:00"))
 
 ' ====================== 26. GUI: listbox/listview/tree/tab collections
-WCONTROL wListview 0 0 0 0 "col" "lv" "testWin"
+WCONTROL wListview 0 0 0 0 "lv" "col"
 SETCONTROLPROP "lv", "FLEX", 1
 LISTVIEW.ADDCOLUMN "lv", "Name"
 LISTVIEW.ADDCOLUMN "lv", "Qty"
@@ -982,13 +982,13 @@ LISTVIEW.GRID "lv", TRUE
 LISTVIEW.SETCOLUMNWIDTH "lv", 0, 120
 check("LISTVIEW GETCOLUMNWIDTH", (LISTVIEW.GETCOLUMNWIDTH("lv", 0) > 0))
 
-WCONTROL wTreeview 0 0 0 0 "col" "tv" "testWin"
+WCONTROL wTreeview 0 0 0 0 "tv" "col"
 TREE.ADD "tv", "NULL", "root", "Root node"
 TREE.ADD "tv", "root", "child", "Child node"
 check("TREE GETSELECTED", TRUE)
 TREE.EXPAND "tv", "root"
 
-WCONTROL wTabcontrol 0 0 0 0 "col" "tabs" "testWin"
+WCONTROL wTabcontrol 0 0 0 0 "tabs" "col"
 TAB.ADD "tabs", "First"
 TAB.ADD "tabs", "Second"
 check("TAB COUNT", (TAB.COUNT("tabs") = 2))
@@ -1012,19 +1012,19 @@ INSERTMENUITEM "mnu.File", 0, "Open", "mOpen"
 REMOVEMENUITEM "mOpen"
 check("menu item ops", TRUE)
 
-WCONTROL wToolbar 0 0 0 0 "col" "tb" "testWin"
+WCONTROL wToolbar 0 0 0 0 "tb" "col"
 TOOLBAR.ADDBUTTON "tb", "Save", "tbSave"
 TOOLBAR.ADDSEPARATOR "tb"
 TOOLBAR.ADDBUTTON "tb", "Open", "tbOpen"
 check("toolbar built", TRUE)
 
-WCONTROL wStatusbar 0 0 0 0 "testWin" "sb" "testWin"
+WCONTROL wStatusbar 0 0 0 0 "sb" "testWin"
 STATUS.SETTEXT "testWin", "ready"
 STATUS.ADDPANEL "testWin", 120
 STATUS.SETPANELTEXT "testWin", 1, "panel one"
 check("statusbar text set", TRUE)
 
-WCONTROL wCanvas 0 0 0 0 "col" "cv" "testWin"
+WCONTROL wCanvas 0 0 0 0 "cv" "col"
 SETCONTROLPROP "cv", "FLEX", 1
 FILLCOLOR "cv", "#3366CC"
 RECT "cv", 5, 5, 100, 60
@@ -1035,7 +1035,7 @@ PSET "cv", 10, 120
 check("canvas ops accepted", TRUE)
 
 ' ============= 28. GUI: editor, browser, focus, toast, theme, events
-WCONTROL wCodeEditor 0 0 0 0 "col" "code" "testWin"
+WCONTROL wCodeEditor 0 0 0 0 "code" "col"
 SETCONTROLPROP "code", "FLEX", 1
 SETTEXT "code", "PRINT \"hi\"\nPRINT \"bye\""
 check("CODE.GETTEXT", INSTR(GETTEXT("code"), "hi") >= 0)
@@ -1051,7 +1051,7 @@ CODE.SETLINENUMBERS "code", FALSE
 CODE.SETLINENUMBERS "code", TRUE
 check("CODE commands run", TRUE)
 
-WCONTROL wBrowser 0 0 0 0 "col" "br" "testWin"
+WCONTROL wBrowser 0 0 0 0 "br" "col"
 SETCONTROLPROP "br", "FLEX", 1
 SETCONTROLPROP "br", "URL", "data:text/html,<h1 id='h'>abasic</h1><script>function hi(){return 1}</script>"
 BROWSER.EVALJS "br", "document.title = 'set by abasic'"

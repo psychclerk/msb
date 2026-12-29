@@ -31,7 +31,7 @@ SETMENU "mainWindow", "mainMenu"
 SETMENUCHECKED "mLight", TRUE
 
 ' ---------------------------------------------------------------- toolbar
-WCONTROL wToolbar 0 0 900 36 0 "tbMain" "mainWindow"
+WCONTROL wToolbar 0 0 900 36 "tbMain" "mainWindow"
 TOOLBAR.ADDBUTTON "tbMain", "tbHello", "Hello", ENV.APPDIR + "/icons/new.png", "Say hello"
 TOOLBAR.ADDBUTTON "tbMain", "tbOpen", "Open", ENV.APPDIR + "/icons/open.png", "Open a file"
 TOOLBAR.ADDBUTTON "tbMain", "tbCopy", "Copy", ENV.APPDIR + "/icons/copy.png", "Copy a note"
@@ -40,7 +40,7 @@ TOOLBAR.ADDSEPARATOR "tbMain"
 TOOLBAR.ADDBUTTON "tbMain", "tbAbout", "About", ENV.APPDIR + "/icons/gui.png", "About"
 
 ' ---------------------------------------------------------------- tabbed pages
-WCONTROL wTabcontrol 16 44 868 556 0 "tabs"
+WCONTROL wTabcontrol 16 44 868 556 "tabs" 0
 TAB.ADD "tabs", "Controls"
 TAB.ADD "tabs", "Canvas/Tree"
 TAB.ADD "tabs", "Dialogs/Windows"
@@ -57,50 +57,50 @@ pg5 = TAB.GETNAME("tabs", 4)
 pg6 = TAB.GETNAME("tabs", 5)
 
 ' -- page 1: plain controls
-WCONTROL wEditbox 16 16 200 26 pg1 "txtName"
+WCONTROL wEditbox 16 16 200 26 "txtName" pg1
 SETTEXT "txtName", "world"
-WCONTROL wButton 232 14 100 28 pg1 "btnGreet"
+WCONTROL wButton 232 14 100 28 "btnGreet" pg1
 SETTEXT "btnGreet", "Greet"
 SETTOOLTIP "btnGreet", "Greets the name typed on the left"
-WCONTROL wImage 700 10 48 48 pg1 "imgLogo"
+WCONTROL wImage 700 10 48 48 "imgLogo" pg1
 SETCONTROLPROP "imgLogo", "IMAGE", ENV.APPDIR + "/icons/run.png"
 
-WCONTROL wStaticbox 16 56 300 48 pg1 "sbPick"
-WCONTROL wRadiobutton 12 16 80 24 "sbPick" "rbRed"
+WCONTROL wStaticbox 16 56 300 48 "sbPick" pg1
+WCONTROL wRadiobutton 12 16 80 24 "rbRed" "sbPick"
 SETTEXT "rbRed", "Red"
-WCONTROL wRadiobutton 100 16 90 24 "sbPick" "rbGreen"
+WCONTROL wRadiobutton 100 16 90 24 "rbGreen" "sbPick"
 SETTEXT "rbGreen", "Green"
-WCONTROL wCheckbox 340 68 170 24 pg1 "chkBold"
+WCONTROL wCheckbox 340 68 170 24 "chkBold" pg1
 SETTEXT "chkBold", "Bold title"
 
-WCONTROL wSlider 16 120 220 34 pg1 "slVolume"
+WCONTROL wSlider 16 120 220 34 "slVolume" pg1
 SETCONTROLPROP "slVolume", "MAX", 100
-WCONTROL wProgressbar 252 124 180 22 pg1 "pbWork"
-WCONTROL wStatic 450 124 140 22 pg1 "lblVol"
+WCONTROL wProgressbar 252 124 180 22 "pbWork" pg1
+WCONTROL wStatic 450 124 140 22 "lblVol" pg1
 SETTEXT "lblVol", "volume: 0"
 
-WCONTROL wStatic 16 166 110 22 pg1 "lblDate"
+WCONTROL wStatic 16 166 110 22 "lblDate" pg1
 SETTEXT "lblDate", "Date picker:"
-WCONTROL wDatepicker 130 164 120 26 pg1 "dpWhen"
-WCONTROL wStatic 265 166 90 22 pg1 "lblTime"
+WCONTROL wDatepicker 130 164 120 26 "dpWhen" pg1
+WCONTROL wStatic 265 166 90 22 "lblTime" pg1
 SETTEXT "lblTime", "Time picker:"
-WCONTROL wTimepicker 359 164 120 26 pg1 "tpWhen"
-WCONTROL wStatic 495 166 110 22 pg1 "lblCombo"
+WCONTROL wTimepicker 359 164 120 26 "tpWhen" pg1
+WCONTROL wStatic 495 166 110 22 "lblCombo" pg1
 SETTEXT "lblCombo", "Combo box:"
-WCONTROL wCombobox 609 164 150 26 pg1 "cbColor"
+WCONTROL wCombobox 609 164 150 26 "cbColor" pg1
 COMBO.ADD "cbColor", "Red"
 COMBO.ADD "cbColor", "Green"
 COMBO.ADD "cbColor", "Blue"
 
-WCONTROL wStatic 16 202 180 22 pg1 "lblList"
+WCONTROL wStatic 16 202 180 22 "lblList" pg1
 SETTEXT "lblList", "List box:"
-WCONTROL wListbox 16 226 180 150 pg1 "lbItems"
+WCONTROL wListbox 16 226 180 150 "lbItems" pg1
 LISTBOX.ADD "lbItems", "Red"
 LISTBOX.ADD "lbItems", "Green"
 LISTBOX.ADD "lbItems", "Blue"
-WCONTROL wStatic 210 202 300 22 pg1 "lblLv"
+WCONTROL wStatic 210 202 300 22 "lblLv" pg1
 SETTEXT "lblLv", "List view:"
-WCONTROL wListview 210 226 300 150 pg1 "lvUsers"
+WCONTROL wListview 210 226 300 150 "lvUsers" pg1
 LISTVIEW.ADDCOLUMN "lvUsers", "Name", 150
 LISTVIEW.ADDCOLUMN "lvUsers", "Age", 80
 LISTVIEW.ADDROW "lvUsers", ["Amit", 25]
@@ -112,10 +112,10 @@ LISTVIEW.SETCOLUMNWIDTH "lvUsers", 1, 60
 SETTOOLTIP "lvUsers", "Grid lines on; columns sized via LISTVIEW.SETCOLUMNWIDTH"
 
 ' -- page 2: canvas, context menu, tree
-WCONTROL wCanvas 16 16 420 350 pg2 "cvDemo"
+WCONTROL wCanvas 16 16 420 350 "cvDemo" pg2
 RECT "cvDemo", 10, 10, 120, 80
 CIRCLE "cvDemo", 200, 60, 40
-WCONTROL wTreeview 460 16 380 350 pg2 "tvFiles"
+WCONTROL wTreeview 460 16 380 350 "tvFiles" pg2
 TREE.ADD "tvFiles", "NULL", "nodeRoot", "project"
 TREE.ADD "tvFiles", "nodeRoot", "nodeSrc", "src"
 TREE.ADD "tvFiles", "nodeRoot", "nodeDoc", "docs"
@@ -126,67 +126,67 @@ ADDMENUITEM "ctxMenu", "Log a line", "ctxLog"
 SETCONTEXTMENU "cvDemo", "ctxMenu"
 
 ' -- page 3: dialogs, windows, clipboard, dynamic state
-WCONTROL wButton 16 16 190 28 pg3 "btnFileDialog"
+WCONTROL wButton 16 16 190 28 "btnFileDialog" pg3
 SETTEXT "btnFileDialog", "File dialog..."
-WCONTROL wButton 222 16 190 28 pg3 "btnColorDialog"
+WCONTROL wButton 222 16 190 28 "btnColorDialog" pg3
 SETTEXT "btnColorDialog", "Color dialog..."
-WCONTROL wButton 428 16 190 28 pg3 "btnFontDialog"
+WCONTROL wButton 428 16 190 28 "btnFontDialog" pg3
 SETTEXT "btnFontDialog", "Font dialog..."
-WCONTROL wButton 16 60 190 28 pg3 "btnInput"
+WCONTROL wButton 16 60 190 28 "btnInput" pg3
 SETTEXT "btnInput", "Input box..."
-WCONTROL wButton 222 60 190 28 pg3 "btnModal"
+WCONTROL wButton 222 60 190 28 "btnModal" pg3
 SETTEXT "btnModal", "Modal window..."
-WCONTROL wButton 428 60 190 28 pg3 "btnDynMenu"
+WCONTROL wButton 428 60 190 28 "btnDynMenu" pg3
 SETTEXT "btnDynMenu", "Add menu item"
-WCONTROL wButton 16 190 190 28 pg3 "btnAsk"
+WCONTROL wButton 16 190 190 28 "btnAsk" pg3
 SETTEXT "btnAsk", "Ask dialog..."
-WCONTROL wButton 222 190 190 28 pg3 "btnFolder"
+WCONTROL wButton 222 190 190 28 "btnFolder" pg3
 SETTEXT "btnFolder", "Folder dialog..."
 
-WCONTROL wButton 16 104 190 28 pg3 "btnDisable"
+WCONTROL wButton 16 104 190 28 "btnDisable" pg3
 SETTEXT "btnDisable", "Disable greet"
-WCONTROL wButton 222 104 190 28 pg3 "btnHide"
+WCONTROL wButton 222 104 190 28 "btnHide" pg3
 SETTEXT "btnHide", "Hide tree"
-WCONTROL wButton 428 104 190 28 pg3 "btnShow"
+WCONTROL wButton 428 104 190 28 "btnShow" pg3
 SETTEXT "btnShow", "Show tree"
 
-WCONTROL wButton 16 148 190 28 pg3 "btnCopy"
+WCONTROL wButton 16 148 190 28 "btnCopy" pg3
 SETTEXT "btnCopy", "Copy to clipboard"
-WCONTROL wButton 222 148 190 28 pg3 "btnPaste"
+WCONTROL wButton 222 148 190 28 "btnPaste" pg3
 SETTEXT "btnPaste", "Paste below"
-WCONTROL wEditbox 16 192 400 26 pg3 "txtPasteTarget"
-WCONTROL wStatic 16 236 700 60 pg3 "lblInfo"
+WCONTROL wEditbox 16 192 400 26 "txtPasteTarget" pg3
+WCONTROL wStatic 16 236 700 60 "lblInfo" pg3
 SETTEXT "lblInfo", "Drop files onto the window, press F1, right-click the canvas,\nresize the window - everything is logged on the Log tab."
 
 ' -- page 4: spinner, toggle, hyperlink, pickers
-WCONTROL wStatic 16 20 110 22 pg4 "lblSpin"
+WCONTROL wStatic 16 20 110 22 "lblSpin" pg4
 SETTEXT "lblSpin", "Spinner:"
-WCONTROL wSpinner 130 16 110 28 pg4 "spCount"
-WCONTROL wToggle 270 16 150 28 pg4 "tbToggle"
+WCONTROL wSpinner 130 16 110 28 "spCount" pg4
+WCONTROL wToggle 270 16 150 28 "tbToggle" pg4
 SETTEXT "tbToggle", "Toggle me"
-WCONTROL wHyperlink 16 60 320 26 pg4 "hlDocs"
+WCONTROL wHyperlink 16 60 320 26 "hlDocs" pg4
 SETTEXT "hlDocs", "ABasic on GitHub"
 SETCONTROLPROP "hlDocs", "URL", "https://github.com/psychclerk/msb"
-WCONTROL wStatic 16 104 110 22 pg4 "lblColor"
+WCONTROL wStatic 16 104 110 22 "lblColor" pg4
 SETTEXT "lblColor", "Color:"
-WCONTROL wColorPicker 130 100 110 28 pg4 "cpColor"
-WCONTROL wStatic 16 148 110 22 pg4 "lblFile"
+WCONTROL wColorPicker 130 100 110 28 "cpColor" pg4
+WCONTROL wStatic 16 148 110 22 "lblFile" pg4
 SETTEXT "lblFile", "File:"
-WCONTROL wFilePicker 130 144 320 28 pg4 "fpFile"
+WCONTROL wFilePicker 130 144 320 28 "fpFile" pg4
 
 ' -- page 5: browser and markdown viewer
-WCONTROL wEditbox 16 16 700 26 pg5 "txtUrl"
+WCONTROL wEditbox 16 16 700 26 "txtUrl" pg5
 SETCONTROLPROP "txtUrl", "PLACEHOLDER", "https://example.com"
 SETTEXT "txtUrl", "https://example.com"
-WCONTROL wButton 724 14 80 28 pg5 "btnGo"
+WCONTROL wButton 724 14 80 28 "btnGo" pg5
 SETTEXT "btnGo", "Go"
-WCONTROL wBrowser 16 52 836 210 pg5 "brView"
+WCONTROL wBrowser 16 52 836 210 "brView" pg5
 SETCONTROLPROP "brView", "URL", "https://example.com"
-WCONTROL wMarkdown 16 276 836 226 pg5 "mdView"
+WCONTROL wMarkdown 16 276 836 226 "mdView" pg5
 SETTEXT "mdView", "# Markdown viewer\n\nThis is **bold**, this is *italic*, this is `code`.\n\n- first bullet\n- second bullet\n\n1. numbered one\n2. numbered two\n\nA [link](https://www.example.com)."
 
 ' ---------------------------------------------------------------- log + status
-WCONTROL wEditarea 16 16 836 512 pg6 "txtLog"
+WCONTROL wEditarea 16 16 836 512 "txtLog" pg6
 SETTEXT "txtLog", "=== log ==="
 STATUS.SETTEXT "mainWindow", "Ready"
 STATUS.ADDPANEL "mainWindow", 220
@@ -488,12 +488,12 @@ ENDSUB
 
 SUB openSubWindow()
     WIN "subWin" 340 200 "Modal sub-window"
-    WCONTROL wStatic 16 16 300 24 "subWin" "lblSub"
+    WCONTROL wStatic 16 16 300 24 "lblSub" "subWin"
     SETTEXT "lblSub", "Type a note, then Apply:"
-    WCONTROL wEditbox 16 44 300 26 "subWin" "txtSub"
-    WCONTROL wButton 16 84 130 28 "subWin" "btnApply"
+    WCONTROL wEditbox 16 44 300 26 "txtSub" "subWin"
+    WCONTROL wButton 16 84 130 28 "btnApply" "subWin"
     SETTEXT "btnApply", "Apply"
-    WCONTROL wButton 186 84 130 28 "subWin" "btnCloseSub"
+    WCONTROL wButton 186 84 130 28 "btnCloseSub" "subWin"
     SETTEXT "btnCloseSub", "Close"
     SETWINMODAL "subWin", TRUE
     SHOWWIN "subWin"
@@ -517,7 +517,7 @@ buttonsOn = TRUE
 greetOn = TRUE
 SETTEXT "dpWhen", DATE.FORMAT(DATE.TODAY, "%Y-%m-%d")
 SETTEXT "tpWhen", TIME.FORMAT(TIME.NOW, "%H:%M:%S")
-WCONTROL wTimer 0 0 0 0 0 "tmDemo"
+WCONTROL wTimer 0 0 0 0 "tmDemo" 0
 TIMER.SETINTERVAL "tmDemo", 1000
 TIMER.START "tmDemo"
 SETWINDROP "mainWindow", TRUE

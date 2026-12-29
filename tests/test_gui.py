@@ -65,7 +65,7 @@ def test_dpi_scale_factor_is_positive(tmp_path, monkeypatch):
 def test_window_and_button(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wButton 10 10 120 34 0 "btnSave"
+WCONTROL wButton 10 10 120 34 "btnSave" 0
 SETTEXT "btnSave", "Save it"
 """, tmp_path, monkeypatch)
     manager = interp.gui
@@ -81,9 +81,9 @@ SETTEXT "btnSave", "Save it"
 def test_click_handler_and_gettext(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wEditbox 10 10 200 30 0 "txtName"
+WCONTROL wEditbox 10 10 200 30 "txtName" 0
 SETTEXT "txtName", "Amit"
-WCONTROL wButton 10 50 100 30 0 "btnGo"
+WCONTROL wButton 10 50 100 30 "btnGo" 0
 DEFSTR seen
 SUBID "btnGo" ON CLICK
     seen = GETTEXT("txtName")
@@ -100,7 +100,7 @@ ENDSUB
 def test_real_button_click_event(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wButton 10 10 100 30 0 "btnGo"
+WCONTROL wButton 10 10 100 30 "btnGo" 0
 DEFINT clicks
 SUBID "btnGo" ON CLICK
     clicks = clicks + 1
@@ -117,7 +117,7 @@ ENDSUB
 def test_event_object_in_handler(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wListbox 10 10 120 90 0 "lbItems"
+WCONTROL wListbox 10 10 120 90 "lbItems" 0
 DEFSTR seenValue
 DEFINT seenIndex
 SUBID "lbItems" ON SELECT
@@ -153,7 +153,7 @@ ENDSUB
 def test_listview(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 400 "Demo"
-WCONTROL wListview 10 10 400 200 0 "lvUsers"
+WCONTROL wListview 10 10 400 200 "lvUsers" 0
 LISTVIEW.ADDCOLUMN "lvUsers", "Name", 200
 LISTVIEW.ADDCOLUMN "lvUsers", "Age", 80
 LISTVIEW.ADDROW "lvUsers", ["Amit", 25]
@@ -179,7 +179,7 @@ LISTVIEW.ADDROW "lvUsers", ["Neha", 30]
 def test_listview_addrow_fires_change(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 400 "Demo"
-WCONTROL wListview 10 10 400 200 0 "lv"
+WCONTROL wListview 10 10 400 200 "lv" 0
 LISTVIEW.ADDCOLUMN "lv", "Name", 200
 DEFINT changes
 SUBID "lv" ON CHANGE
@@ -195,7 +195,7 @@ ENDSUB
 def test_treeview(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wTreeview 10 10 200 200 0 "tvFiles"
+WCONTROL wTreeview 10 10 200 200 "tvFiles" 0
 TREE.ADD "tvFiles", "NULL", "nodeRoot", "project"
 TREE.ADD "tvFiles", "nodeRoot", "nodeSrc", "src"
 """, tmp_path, monkeypatch)
@@ -216,7 +216,7 @@ TREE.ADD "tvFiles", "nodeRoot", "nodeSrc", "src"
 def test_treeview_selection_event(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wTreeview 10 10 200 200 0 "tv"
+WCONTROL wTreeview 10 10 200 200 "tv" 0
 TREE.ADD "tv", "NULL", "nodeRoot", "project"
 DEFSTR selected
 SUBID "tv" ON SELECT
@@ -234,10 +234,10 @@ ENDSUB
 def test_tabcontrol(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wTabcontrol 10 10 300 200 0 "tcMain"
+WCONTROL wTabcontrol 10 10 300 200 "tcMain" 0
 TAB.ADD "tcMain", "General"
 TAB.ADD "tcMain", "Advanced"
-WCONTROL wButton 10 10 100 30 "tcMain.tab0" "btnTab"
+WCONTROL wButton 10 10 100 30 "btnTab" "tcMain.tab0"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     assert manager.module_function("TAB", "COUNT", ["tcMain"], None) == 2
@@ -251,7 +251,7 @@ WCONTROL wButton 10 10 100 30 "tcMain.tab0" "btnTab"
 def test_timer_tick_fires(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wTimer 0 0 0 0 0 "tmClock"
+WCONTROL wTimer 0 0 0 0 "tmClock" 0
 TIMER.SETINTERVAL "tmClock", 20
 DEFINT ticks
 SUBID "tmClock" ON TICK
@@ -289,7 +289,7 @@ def test_statusbar_and_toolbar(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
 STATUS.SETTEXT "mainWindow", "Ready"
-WCONTROL wToolbar 0 0 400 30 0 "mainToolbar"
+WCONTROL wToolbar 0 0 400 30 "mainToolbar" 0
 TOOLBAR.ADDBUTTON "mainToolbar", "btnNew", "New"
 DEFSTR toolbarClick
 SUBID "btnNew" ON CLICK
@@ -320,7 +320,7 @@ STATUS.SETPANELTEXT "mainWindow", 1, "Zoom: 100%"
 def test_canvas_drawing(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wCanvas 10 10 300 200 0 "drawingArea"
+WCONTROL wCanvas 10 10 300 200 "drawingArea" 0
 LINE "drawingArea", 10, 10, 100, 100
 CIRCLE "drawingArea", 100, 100, 50
 RECT "drawingArea", 20, 20, 100, 80
@@ -334,7 +334,7 @@ PSET "drawingArea", 10, 10
 def test_canvas_save_bitmap(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wCanvas 10 10 300 200 0 "drawingArea"
+WCONTROL wCanvas 10 10 300 200 "drawingArea" 0
 LINE "drawingArea", 10, 10, 100, 100
 SAVEBITMAP "drawingArea", "canvas.png"
 """, tmp_path, monkeypatch)
@@ -355,7 +355,7 @@ WIN "mainWindow" 400 300 "Demo"
 def test_control_properties(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wButton 10 10 100 30 0 "btnSave"
+WCONTROL wButton 10 10 100 30 "btnSave" 0
 SETCONTROLPROP "btnSave", "BGCOLOR", "#3366CC"
 SETCONTROLPROP "btnSave", "FGCOLOR", "#FFFFFF"
 """, tmp_path, monkeypatch)
@@ -373,8 +373,8 @@ SETCONTROLPROP "btnSave", "FGCOLOR", "#FFFFFF"
 def test_progressbar_and_slider_properties(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wProgressbar 10 10 200 24 0 "pb"
-WCONTROL wSlider 10 50 200 30 0 "sl"
+WCONTROL wProgressbar 10 10 200 24 "pb" 0
+WCONTROL wSlider 10 50 200 30 "sl" 0
 SETCONTROLPROP "pb", "VALUE", 42
 SETCONTROLPROP "sl", "VALUE", 60
 SETCONTROLPROP "sl", "MAX", 200
@@ -398,7 +398,7 @@ def test_unknown_control_raises(tmp_path, monkeypatch):
 def test_code_editor_text_ops(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 600 400 "Demo"
-WCONTROL wCodeEditor 10 10 500 300 0 "txtCode"
+WCONTROL wCodeEditor 10 10 500 300 "txtCode" 0
 SETTEXT "txtCode", "DEFINT x"
 CODE.SETLANGUAGE "txtCode", "ABASIC"
 CODE.SETTHEME "txtCode", "DARK"
@@ -424,8 +424,8 @@ CODE.SETLINENUMBERS "txtCode", TRUE
 def test_radio_buttons_are_exclusive(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wRadiobutton 10 10 100 30 0 "rbA"
-WCONTROL wRadiobutton 10 50 100 30 0 "rbB"
+WCONTROL wRadiobutton 10 10 100 30 "rbA" 0
+WCONTROL wRadiobutton 10 50 100 30 "rbB" 0
 SETCONTROLPROP "rbA", "CHECKED", TRUE
 DEFSTR picked
 SUBID "rbB" ON CLICK
@@ -445,7 +445,7 @@ ENDSUB
 def test_checkbox_click_event(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wCheckbox 10 10 140 30 0 "cbAgree"
+WCONTROL wCheckbox 10 10 140 30 "cbAgree" 0
 DEFBOOL state
 SUBID "cbAgree" ON CLICK
     state = EVENT.VALUE
@@ -464,9 +464,9 @@ def test_control_parent_must_belong_to_a_window(tmp_path, monkeypatch):
     from abasic.errors import AbasicError
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wTimer 0 0 0 0 0 "tm"
+WCONTROL wTimer 0 0 0 0 "tm" 0
 """, tmp_path, monkeypatch)
-    program = parse('WCONTROL wButton 10 10 100 30 "tm" "btnX"')
+    program = parse('WCONTROL wButton 10 10 100 30 "btnX" "tm"')
     try:
         for stmt in program.body:
             interp.exec_stmt(stmt, interp.global_scope)
@@ -479,7 +479,7 @@ def test_close_window_forgets_its_controls(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
 WIN "subWin" 300 200 "Sub"
-WCONTROL wButton 10 10 100 30 "subWin" "btnSub"
+WCONTROL wButton 10 10 100 30 "btnSub" "subWin"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     assert "btnSub" in manager.controls
@@ -491,8 +491,8 @@ WCONTROL wButton 10 10 100 30 "subWin" "btnSub"
 def test_destroy_control_forgets_descendants(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wPanel 10 10 300 200 0 "panel"
-WCONTROL wButton 5 5 100 30 "panel" "btnInside"
+WCONTROL wPanel 10 10 300 200 "panel" 0
+WCONTROL wButton 5 5 100 30 "btnInside" "panel"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     manager.control_command("DESTROYCONTROL", ["panel"], 1)
@@ -500,36 +500,29 @@ WCONTROL wButton 5 5 100 30 "panel" "btnInside"
     assert "btnInside" not in manager.controls
 
 
-def test_wcontrol_owner_pins_the_window(tmp_path, monkeypatch):
+def test_wcontrol_parent_pins_the_window(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Main"
 WIN "subWin" 300 200 "Sub"
 """, tmp_path, monkeypatch)
-    program = parse('WCONTROL wButton 10 10 100 30 0 "btnPinned" "subWin"')
+    program = parse('WCONTROL wButton 10 10 100 30 "btnPinned" "subWin"')
     for stmt in program.body:
         interp.exec_stmt(stmt, interp.global_scope)
     assert interp.gui.controls["btnPinned"].window_name == "subWin"
 
 
-def test_wcontrol_owner_mismatch_is_rejected(tmp_path, monkeypatch):
+def test_wcontrol_unknown_parent_window_is_rejected(tmp_path, monkeypatch):
     from abasic.errors import AbasicError
     interp = build("""
 WIN "mainWindow" 400 300 "Main"
 WIN "subWin" 300 200 "Sub"
-WCONTROL wPanel 10 10 200 100 "mainWindow" "panel"
+WCONTROL wPanel 10 10 200 100 "panel" "mainWindow"
 """, tmp_path, monkeypatch)
-    program = parse('WCONTROL wButton 5 5 80 26 "panel" "btnWrong" "subWin"')
+    program = parse('WCONTROL wButton 5 5 80 26 "btnOk2" "noSuchWindow"')
     try:
         for stmt in program.body:
             interp.exec_stmt(stmt, interp.global_scope)
-        assert False, "owner mismatch should be rejected"
-    except AbasicError:
-        pass
-    program = parse('WCONTROL wButton 5 5 80 26 0 "btnOk2" "noSuchWindow"')
-    try:
-        for stmt in program.body:
-            interp.exec_stmt(stmt, interp.global_scope)
-        assert False, "unknown owner should be rejected"
+        assert False, "unknown parent window should be rejected"
     except AbasicError:
         pass
 
@@ -537,7 +530,7 @@ WCONTROL wPanel 10 10 200 100 "mainWindow" "panel"
 def test_declared_statusbar_belongs_to_its_window(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wStatusbar 0 0 0 24 0 "sbMain" "mainWindow"
+WCONTROL wStatusbar 0 0 0 24 "sbMain" "mainWindow"
 """, tmp_path, monkeypatch)
     manager = interp.gui
     sb = manager.controls["sbMain"]
@@ -563,7 +556,7 @@ SETMENU "mainWindow", "mainMenu"
 def test_timepicker_text_value_and_change(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wTimepicker 10 10 120 28 0 "tpWhen"
+WCONTROL wTimepicker 10 10 120 28 "tpWhen" 0
 DEFSTR picked
 SUBID "tpWhen" ON CHANGE
     picked = EVENT.VALUE
@@ -587,7 +580,7 @@ ENDSUB
 def test_datepicker_text_value_and_change(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wDatepicker 10 10 140 28 0 "dpWhen"
+WCONTROL wDatepicker 10 10 140 28 "dpWhen" 0
 DEFSTR picked
 SUBID "dpWhen" ON CHANGE
     picked = EVENT.VALUE
@@ -611,12 +604,12 @@ ENDSUB
 def test_new_widgets_props_and_events(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 400 "Demo"
-WCONTROL wSpinner 10 10 120 28 0 "spCount"
-WCONTROL wToggle 10 50 140 30 0 "tbToggle"
+WCONTROL wSpinner 10 10 120 28 "spCount" 0
+WCONTROL wToggle 10 50 140 30 "tbToggle" 0
 SETTEXT "tbToggle", "Toggle me"
-WCONTROL wHyperlink 10 90 200 26 0 "hlDocs"
-WCONTROL wColorPicker 10 130 120 28 0 "cpColor"
-WCONTROL wMarkdown 10 170 300 150 0 "mdView"
+WCONTROL wHyperlink 10 90 200 26 "hlDocs" 0
+WCONTROL wColorPicker 10 130 120 28 "cpColor" 0
+WCONTROL wMarkdown 10 170 300 150 "mdView" 0
 DEFSTR seen
 SUBID "spCount" ON CHANGE
     seen = "spin:" + STR$(EVENT.VALUE)
@@ -664,8 +657,8 @@ ENDSUB
 def test_settooltip_and_placeholder(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wButton 10 10 100 30 0 "btnX"
-WCONTROL wEditbox 10 50 200 28 0 "txtX"
+WCONTROL wButton 10 10 100 30 "btnX" 0
+WCONTROL wEditbox 10 50 200 28 "txtX" 0
 """, tmp_path, monkeypatch)
     manager = interp.gui
     manager.control_command("SETTOOLTIP", ["btnX", "helpful hint"], 1)
@@ -678,7 +671,7 @@ WCONTROL wEditbox 10 50 200 28 0 "txtX"
 def test_browser_url_and_module_commands(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 400 "Demo"
-WCONTROL wBrowser 10 10 400 300 0 "brView"
+WCONTROL wBrowser 10 10 400 300 "brView" 0
 """, tmp_path, monkeypatch)
     manager = interp.gui
     manager.control_command("SETCONTROLPROP",
@@ -728,7 +721,7 @@ WIN "mainWindow" 400 300 "Demo"
 def test_progressbar_keeps_native_colours_under_themes(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 400 300 "Demo"
-WCONTROL wProgressbar 10 10 200 24 0 "pbWork"
+WCONTROL wProgressbar 10 10 200 24 "pbWork" 0
 """, tmp_path, monkeypatch)
     import wx
     gauge = interp.gui.controls["pbWork"].widget
@@ -743,7 +736,7 @@ WCONTROL wProgressbar 10 10 200 24 0 "pbWork"
 def test_listview_grid_and_column_widths(tmp_path, monkeypatch):
     interp = build("""
 WIN "mainWindow" 500 400 "Demo"
-WCONTROL wListview 10 10 400 300 0 "lv"
+WCONTROL wListview 10 10 400 300 "lv" 0
 LISTVIEW.ADDCOLUMN "lv", "Name", 120
 LISTVIEW.ADDCOLUMN "lv", "Age", 60
 """, tmp_path, monkeypatch)

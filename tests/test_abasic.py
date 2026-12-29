@@ -1341,8 +1341,8 @@ from tests.test_gui import build, teardown_function  # noqa: E402
 def test_gui_window_and_controls(tmp_path, monkeypatch):
     interp = build('''
 WIN "mainWindow" 400 300 "Test Window"
-WCONTROL wButton 10 10 100 30 0 "btnSave"
-WCONTROL wEditbox 10 50 200 30 0 "txtName"
+WCONTROL wButton 10 10 100 30 "btnSave" 0
+WCONTROL wEditbox 10 50 200 30 "txtName" 0
 SETTEXT "btnSave", "Save"
 SETTEXT "txtName", "Amit"
 ''', tmp_path, monkeypatch)
@@ -1357,8 +1357,8 @@ SETTEXT "txtName", "Amit"
 def test_gui_generic_control_operations(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wButton 10 10 100 30 0 "b"
-WCONTROL wEditbox 10 50 200 30 0 "e"
+WCONTROL wButton 10 10 100 30 "b" 0
+WCONTROL wEditbox 10 50 200 30 "e" 0
 ''', tmp_path, monkeypatch)
     manager = interp.gui
     manager._cmd_hidecontrol(["b"], None)
@@ -1380,7 +1380,7 @@ WCONTROL wEditbox 10 50 200 30 0 "e"
 def test_gui_control_properties(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wButton 10 10 100 30 0 "b"
+WCONTROL wButton 10 10 100 30 "b" 0
 SETCONTROLPROP "b", "BGCOLOR", "#3366CC"
 SETCONTROLPROP "b", "FGCOLOR", "#FFFFFF"
 ''', tmp_path, monkeypatch)
@@ -1392,7 +1392,7 @@ SETCONTROLPROP "b", "FGCOLOR", "#FFFFFF"
 def test_gui_click_event(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wButton 10 10 100 30 0 "b"
+WCONTROL wButton 10 10 100 30 "b" 0
 DEFINT clicks
 clicks = 0
 SUBID "b" ON CLICK
@@ -1408,7 +1408,7 @@ ENDSUB
 def test_gui_event_object(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wEditbox 10 10 200 30 0 "e"
+WCONTROL wEditbox 10 10 200 30 "e" 0
 DEFSTR seen
 seen = ""
 SUBID "e" ON CHANGE
@@ -1422,8 +1422,8 @@ ENDSUB
 def test_gui_listbox_and_combobox(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wListbox 10 10 200 150 0 "lb"
-WCONTROL wCombobox 10 170 200 30 0 "cb"
+WCONTROL wListbox 10 10 200 150 "lb" 0
+WCONTROL wCombobox 10 170 200 30 "cb" 0
 LISTBOX.ADD "lb", "Red"
 LISTBOX.ADD "lb", "Green"
 COMBO.ADD "cb", "Small"
@@ -1437,7 +1437,7 @@ COMBO.ADD "cb", "Large"
 def test_gui_listview(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 600 400 "T"
-WCONTROL wListview 10 10 500 300 0 "lv"
+WCONTROL wListview 10 10 500 300 "lv" 0
 LISTVIEW.ADDCOLUMN "lv", "Name", 200
 LISTVIEW.ADDCOLUMN "lv", "Age", 100
 LISTVIEW.ADDROW "lv", ["Amit", 25]
@@ -1454,9 +1454,9 @@ LISTVIEW.ADDROW "lv", ["Neha", 30]
 def test_gui_dock_and_anchor(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wPanel 0 0 400 300 0 "p"
+WCONTROL wPanel 0 0 400 300 "p" 0
 SETDOCK "p", "FILL"
-WCONTROL wButton 10 10 100 30 "p" "b"
+WCONTROL wButton 10 10 100 30 "b" "p"
 SETANCHOR "b", "RIGHT", "BOTTOM"
 ''', tmp_path, monkeypatch)
     manager = interp.gui
@@ -1473,7 +1473,7 @@ SETANCHOR "b", "RIGHT", "BOTTOM"
 def test_gui_timer_nonblocking(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 200 200 "T"
-WCONTROL wTimer 0 0 0 0 0 "tm"
+WCONTROL wTimer 0 0 0 0 "tm" 0
 TIMER.SETINTERVAL "tm", 50
 TIMER.START "tm"
 DEFINT ticks
@@ -1496,7 +1496,7 @@ ENDSUB
 def test_gui_canvas_drawing(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wCanvas 10 10 300 200 0 "cv"
+WCONTROL wCanvas 10 10 300 200 "cv" 0
 PSET "cv", 10, 10
 LINE "cv", 10, 10, 100, 100
 RECT "cv", 20, 20, 100, 80
@@ -1582,7 +1582,7 @@ ENDSUB
 def test_gui_toolbar_and_hotkey(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wToolbar 0 0 400 34 0 "tb"
+WCONTROL wToolbar 0 0 400 34 "tb" 0
 TOOLBAR.ADDBUTTON "tb", "btnSave", "Save"
 TOOLBAR.ADDSEPARATOR "tb"
 DEFSTR action
@@ -1625,7 +1625,7 @@ SETWINMINSIZE "w", 500, 400
 def test_gui_statusbar_creation_relies_out_controls(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wPanel 0 0 400 300 0 "p"
+WCONTROL wPanel 0 0 400 300 "p" 0
 STATUS.SETTEXT "w", "Ready"
 ''', tmp_path, monkeypatch)
     manager = interp.gui
@@ -1642,7 +1642,7 @@ STATUS.SETTEXT "w", "Ready"
     assert abs(panel_widget_h - height) <= 2, (panel.h, panel_widget_h, height)
     docked = build('''
 WIN "w" 400 300 "T"
-WCONTROL wPanel 0 0 400 300 0 "p"
+WCONTROL wPanel 0 0 400 300 "p" 0
 SETDOCK "p", "FILL"
 STATUS.SETTEXT "w", "Ready"
 ''', tmp_path, monkeypatch)
@@ -1654,8 +1654,8 @@ STATUS.SETTEXT "w", "Ready"
 def test_gui_autoresize_proportional(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wButton 20 20 100 30 0 "b"
-WCONTROL wEditbox 20 60 200 30 0 "e"
+WCONTROL wButton 20 20 100 30 "b" 0
+WCONTROL wEditbox 20 60 200 30 "e" 0
 ''', tmp_path, monkeypatch)
     manager = interp.gui
     manager.apply_initial_layout()
@@ -1672,7 +1672,7 @@ WCONTROL wEditbox 20 60 200 30 0 "e"
 def test_gui_autoresize_none_keeps_geometry(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wButton 20 20 100 30 0 "b"
+WCONTROL wButton 20 20 100 30 "b" 0
 SETWINAUTORESIZE "w", "NONE"
 ''', tmp_path, monkeypatch)
     manager = interp.gui
@@ -1686,8 +1686,8 @@ SETWINAUTORESIZE "w", "NONE"
 def test_gui_autoresize_children_follow_container(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 400 300 "T"
-WCONTROL wPanel 10 10 380 280 0 "p"
-WCONTROL wButton 10 10 100 30 "p" "b"
+WCONTROL wPanel 10 10 380 280 "p" 0
+WCONTROL wButton 10 10 100 30 "b" "p"
 ''', tmp_path, monkeypatch)
     manager = interp.gui
     manager.apply_initial_layout()
@@ -1705,7 +1705,7 @@ WCONTROL wButton 10 10 100 30 "p" "b"
 def test_gui_code_editor(tmp_path, monkeypatch):
     interp = build('''
 WIN "w" 600 400 "T"
-WCONTROL wCodeEditor 10 10 500 300 0 "ed"
+WCONTROL wCodeEditor 10 10 500 300 "ed" 0
 CODE.SETLANGUAGE "ed", "ABASIC"
 CODE.SETTHEME "ed", "DARK"
 SETTEXT "ed", "DEFINT x\\nx = 1\\n"

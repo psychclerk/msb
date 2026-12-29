@@ -460,12 +460,11 @@ class Runtime:
         gui = self.interp.ensure_gui(line)
         gui.create_window(str(name), width, height, str(title), line)
 
-    def wcontrol(self, ctype, x, y, w, h, parent, name, owner, line=0):
+    def wcontrol(self, ctype, x, y, w, h, name, parent, line=0):
         gui = self.interp.ensure_gui(line)
         if isinstance(parent, int) and not isinstance(parent, bool):
             parent = str(parent)
-        gui.create_control(ctype, x, y, w, h, str(parent), str(name),
-                           line, owner=owner)
+        gui.create_control(ctype, x, y, w, h, parent, str(name), line)
 
     def openfile(self, path, mode, line=0):
         from .values import AbasicFile
