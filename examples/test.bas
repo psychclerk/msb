@@ -1399,3 +1399,11 @@ IF failures = 0 THEN
 ELSE
     PRINT "TESTS FAILED: " + STR$(failures)
 ENDIF
+' the window needs a running event loop: without WAIT it is frozen,
+' unclickable, and its shutdown wedges some platforms; pass --nowait
+' for automated runs that must exit immediately
+IF KWARGS.COUNT > 0 AND KWARGS.GET(0) = "--nowait" THEN
+    CLOSEWIN "testWin"
+ELSE
+    WAIT
+ENDIF
