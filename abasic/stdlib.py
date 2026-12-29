@@ -17,6 +17,7 @@ import sqlite3 as _sqlite3
 import subprocess as _subprocess
 import sys as _sys
 import tempfile as _tempfile
+import threading as _threading
 import time as _time
 import urllib.parse as _urlparse
 import urllib.request as _urllib_request
@@ -622,14 +623,18 @@ class DbModule(Module):
 class HttpModule(Module):
     name = "HTTP"
 
+    def __init__(self):
+        self.interp = None
+
     def call(self, func, args, line=None):
         if func in ("GET", "POST", "PUT", "PATCH", "DELETE"):
             return self._request(func, args, want_body=True, line=line)
         if func == "REQUEST":
             return self._request(None, args, want_body=False, line=line)
         if func == "DOWNLOAD" and len(args) >= 2:
-            self._download(args, line)
-            return None
+            return self._download(args, line)
+        if func == "STREAM" and len(args) >= 2:
+            return self._stream(args, line)
         return super().call(func, args, line)
 
     @staticmethod
@@ -650,6 +655,7 @@ class HttpModule(Module):
         request = _urllib_request.Request(url, method="GET",
                                           headers=header_map)
         try:
+            total = 0
             with _urllib_request.urlopen(request, timeout=timeout) as response:
                 with open(path, "wb") as handle:
                     while True:
@@ -657,6 +663,8 @@ class HttpModule(Module):
                         if not chunk:
                             break
                         handle.write(chunk)
+                        total += len(chunk)
+            return total
         except _urllib_request.HTTPError as exc:
             raise RuntimeAbasicError(
                 "HttpException", f"HTTP.DOWNLOAD {url} failed: {exc.code} "
@@ -664,6 +672,55 @@ class HttpModule(Module):
         except (_urllib_request.URLError, OSError) as exc:
             raise RuntimeAbasicError(
                 "HttpException", f"HTTP.DOWNLOAD {url} failed: {exc}",
+                line) from None
+
+    def _stream(self, args, line):
+        """HTTP.STREAM url, "chunkHandler" [, {TIMEOUT, HEADERS}]
+
+        Streams a GET response in 64 KiB chunks, calling the SUB
+        chunkHandler(chunk, bytesSoFar, totalBytes) for each chunk
+        (totalBytes is 0 when the server sends no Content-Length).
+        Returns the number of bytes received. Intended to run inside a
+        TASK; the handler runs on the calling thread, so a GUI program
+        should collect data there and update widgets afterwards."""
+        if self.interp is None:  # pragma: no cover - wiring
+            raise RuntimeAbasicError(
+                "ValueException", "HTTP has no interpreter", line)
+        url = str(args[0])
+        handler = str(args[1])
+        if handler not in self.interp.subs and \
+                handler not in self.interp.functions:
+            raise RuntimeAbasicError(
+                "ValueException",
+                f"HTTP.STREAM: no SUB or FUNCTION named '{handler}'", line)
+        rest, options = self._options(list(args[2:]))
+        header_map = self._header_map(options.get("HEADERS"))
+        timeout = float(options.get("TIMEOUT", rest[0] if rest else 30.0))
+        request = _urllib_request.Request(url, method="GET",
+                                          headers=header_map)
+        try:
+            so_far = 0
+            total = 0
+            with _urllib_request.urlopen(request, timeout=timeout) as response:
+                length = response.headers.get("Content-Length")
+                if length is not None:
+                    total = int(length)
+                while True:
+                    chunk = response.read(65536)
+                    if not chunk:
+                        break
+                    so_far += len(chunk)
+                    self.interp.call_thread_target(
+                        handler, [chunk.decode("utf-8", "replace"),
+                                  so_far, total], line)
+            return so_far
+        except _urllib_request.HTTPError as exc:
+            raise RuntimeAbasicError(
+                "HttpException", f"HTTP.STREAM {url} failed: {exc.code} "
+                f"{exc.reason}", line) from None
+        except (_urllib_request.URLError, OSError) as exc:
+            raise RuntimeAbasicError(
+                "HttpException", f"HTTP.STREAM {url} failed: {exc}",
                 line) from None
 
     @staticmethod
@@ -1043,7 +1100,7 @@ class JobsModule(Module):
             def run():
                 try:
                     state["result"] = interp.call_thread_target(
-                        target, line)
+                        target, [], line)
                 except AbasicError as exc:
                     state["error"] = str(exc)
                 except Exception as exc:  # worker failures surface in RESULT
@@ -1083,6 +1140,302 @@ class JobsModule(Module):
             return state["error"] if state["done"] else None
         if func == "COUNT" and not args:
             return len(self.jobs)
+        return super().call(func, args, line)
+
+    def command(self, cmd, args, line=None):
+        return self.call(cmd, args, line)
+
+
+# Completion events posted from worker threads when the program has no
+# GUI event loop; drained by TASK.WAIT and AWAIT on the main thread.
+_pending_main_events: list = []
+
+
+def post_to_main(interp, fn):
+    """Run `fn` on the interpreter's main thread.
+
+    GUI programs (an interp.gui exists) use wx.CallAfter, which the wx
+    main loop dispatches - events posted before WAIT are held until the
+    loop starts. Console programs queue the call and TASK.WAIT / AWAIT
+    dispatch it.
+    """
+    if interp is not None and getattr(interp, "gui", None) is not None:
+        import wx
+        wx.CallAfter(fn)
+        return
+    _pending_main_events.append(fn)
+
+
+def pump_main_events():
+    while _pending_main_events:
+        fn = _pending_main_events.pop(0)
+        fn()
+
+
+class TaskModule(Module):
+    """Background tasks: run a SUB or FUNCTION on a worker thread with
+    arguments, cancellation and completion events. The GUI must only be
+    touched from the main thread - marshal results with TASK.ON or
+    TASK.RESULT / AWAIT."""
+
+    name = "TASK"
+
+    def __init__(self):
+        self.interp = None
+        self.tasks: dict = {}
+
+    def _state(self, name, line):
+        state = self.tasks.get(name)
+        if state is None:
+            raise RuntimeAbasicError("ValueException",
+                                     f"unknown task '{name}'", line)
+        return state
+
+    def _spawn(self, name, target, args, line):
+        interp = self.interp
+        if interp is None:  # pragma: no cover - wiring
+            raise RuntimeAbasicError(
+                "ValueException", "TASK has no interpreter", line)
+        bridge = interp.thread_targets.get(target)
+        if bridge is None and target not in interp.subs and \
+                target not in interp.functions:
+            raise RuntimeAbasicError(
+                "ValueException",
+                f"TASK.RUN: no SUB or FUNCTION named '{target}'", line)
+        old = self.tasks.get(name)
+        if old is not None and not old["done"]:
+            raise RuntimeAbasicError(
+                "ValueException", f"task '{name}' is already running", line)
+        state = {"done": False, "result": None, "error": None,
+                 "cancel": _threading.Event(), "notify": False,
+                 "fired": False}
+        if interp.event_decls.get((name, "DONE")) is not None or \
+                interp.event_decls.get((name, "ERROR")) is not None:
+            state["notify"] = True
+
+        def run():
+            try:
+                if bridge is not None:
+                    state["result"] = bridge(args)
+                else:
+                    state["result"] = interp.call_thread_target(
+                        target, args, line)
+            except AbasicError as exc:
+                state["error"] = str(exc)
+            except Exception as exc:  # worker failures surface in ERROR
+                state["error"] = f"{type(exc).__name__}: {exc}"
+            finally:
+                state["done"] = True
+                if state["notify"]:
+                    state["fired"] = True
+                    post_to_main(self.interp,
+                                 lambda: self._fire_completion(name))
+
+        thread = _threading.Thread(target=run, daemon=True,
+                                   name=f"abasic-task-{name}")
+        state["thread"] = thread
+        self.tasks[name] = state
+        thread.start()
+
+    def _fire_completion(self, name):
+        state = self.tasks.get(name)
+        if state is None or self.interp is None:
+            return
+        if state["error"] is not None:
+            self.interp.fire_handler(name, "ERROR", value=state["error"])
+        else:
+            self.interp.fire_handler(name, "DONE", value=state["result"])
+
+    def call(self, func, args, line=None):
+        if func == "RUN" and len(args) >= 2:
+            self._spawn(str(args[0]), str(args[1]),
+                        [a for a in args[2:]], line)
+            return None
+        if func == "AWAIT" and len(args) >= 1:
+            state = self._state(str(args[0]), line)
+            timeout = float(args[1]) if len(args) > 1 else None
+            state["thread"].join(timeout)
+            if not state["done"]:
+                raise RuntimeAbasicError(
+                    "JobException",
+                    f"AWAIT timed out for task '{args[0]}'", line)
+            pump_main_events()
+            if state["error"] is not None:
+                raise RuntimeAbasicError(
+                    "JobException",
+                    f"task '{args[0]}' failed: {state['error']}", line)
+            return state["result"]
+        if func == "WAIT" and len(args) >= 1:
+            state = self._state(str(args[0]), line)
+            timeout = float(args[1]) if len(args) > 1 else None
+            state["thread"].join(timeout)
+            pump_main_events()
+            return state["done"]
+        if func == "RESULT" and len(args) == 1:
+            state = self._state(str(args[0]), line)
+            if not state["done"]:
+                raise RuntimeAbasicError(
+                    "ValueException",
+                    f"task '{args[0]}' is still running", line)
+            if state["error"] is not None:
+                raise RuntimeAbasicError(
+                    "JobException",
+                    f"task '{args[0]}' failed: {state['error']}", line)
+            return state["result"]
+        if func == "RUNNING" and len(args) == 1:
+            return not self._state(str(args[0]), line)["done"]
+        if func == "DONE" and len(args) == 1:
+            return self._state(str(args[0]), line)["done"]
+        if func == "ERROR" and len(args) == 1:
+            state = self._state(str(args[0]), line)
+            return state["error"] if state["done"] else None
+        if func == "CANCEL" and len(args) == 1:
+            self._state(str(args[0]), line)["cancel"].set()
+            return None
+        if func == "CANCELLED" and len(args) == 1:
+            return self._state(str(args[0]), line)["cancel"].is_set()
+        if func == "YIELD":
+            task = _threading.current_thread()
+            state = None
+            for candidate in self.tasks.values():
+                if candidate.get("thread") is task:
+                    state = candidate
+                    break
+            if state is not None and state["cancel"].is_set():
+                raise RuntimeAbasicError(
+                    "JobException", "task cancelled", line)
+            _time.sleep(0)
+            return None
+        if func == "ON" and len(args) == 2:
+            state = self._state(str(args[0]), line)
+            state["notify"] = True
+            if state["done"] and not state["fired"]:
+                state["fired"] = True
+                post_to_main(self.interp, lambda: self._fire_completion(str(args[0])))
+            return None
+        if func == "COUNT" and not args:
+            return len(self.tasks)
+        return super().call(func, args, line)
+
+    def command(self, cmd, args, line=None):
+        return self.call(cmd, args, line)
+
+
+class WSocketModule(Module):
+    """WebSockets (RFC 6455): WSOCKET.OPEN/SEND/RECV/CLOSE plus event
+    driven WSOCKET.ON. Works with ws:// and wss:// URLs."""
+
+    name = "WSOCKET"
+
+    def __init__(self):
+        self.interp = None
+        self.sockets: dict = {}
+
+    def _ws(self, name, line):
+        sock = self.sockets.get(name)
+        if sock is None:
+            raise RuntimeAbasicError("ValueException",
+                                     f"unknown WebSocket '{name}'", line)
+        return sock
+
+    def _fire(self, name, event, value=None):
+        if self.interp is not None:
+            self.interp.fire_handler(name, event, value=value)
+
+    def _reader(self, name, ws):
+        try:
+            while True:
+                with ws._lock:
+                    if ws.closed:
+                        break
+                try:
+                    message = ws.recv_text(0.5)
+                except Exception:
+                    break
+                if message is None:
+                    continue
+                post_to_main(self.interp, lambda m=message:
+                                 self._fire(name, "MESSAGE", m))
+            post_to_main(self.interp,
+                             lambda: self._fire(name, "CLOSED"))
+        except Exception:
+            pass
+
+    def call(self, func, args, line=None):
+        if func == "OPEN" and len(args) >= 2:
+            from .wsock import WebSocket, WebSocketError
+            name = str(args[0])
+            old = self.sockets.get(name)
+            if old is not None and not old.closed:
+                raise RuntimeAbasicError(
+                    "ValueException",
+                    f"WebSocket '{name}' is already open", line)
+            try:
+                sock = WebSocket(str(args[1]))
+            except WebSocketError as exc:
+                raise RuntimeAbasicError(
+                    "ConnectionException",
+                    f"WSOCKET.OPEN failed: {exc}", line) from None
+            except OSError as exc:
+                raise RuntimeAbasicError(
+                    "ConnectionException",
+                    f"WSOCKET.OPEN failed: {exc}", line) from None
+            self.sockets[name] = sock
+            return None
+        if func == "SEND" and len(args) == 2:
+            from .wsock import WebSocketError
+            sock = self._ws(str(args[0]), line)
+            try:
+                sock.send_text(str(args[1]))
+            except WebSocketError as exc:
+                raise RuntimeAbasicError(
+                    "ConnectionException",
+                    f"WSOCKET.SEND failed: {exc}", line) from None
+            except OSError as exc:
+                raise RuntimeAbasicError(
+                    "ConnectionException",
+                    f"WSOCKET.SEND failed: {exc}", line) from None
+            return None
+        if func == "RECV" and len(args) >= 1:
+            from .wsock import WebSocketError
+            sock = self._ws(str(args[0]), line)
+            timeout = float(args[1]) if len(args) > 1 else 10.0
+            try:
+                return sock.recv_text(timeout)
+            except WebSocketError as exc:
+                raise RuntimeAbasicError(
+                    "ConnectionException",
+                    f"WSOCKET.RECV failed: {exc}", line) from None
+            except OSError as exc:
+                raise RuntimeAbasicError(
+                    "ConnectionException",
+                    f"WSOCKET.RECV failed: {exc}", line) from None
+        if func == "OPENED" and len(args) == 1:
+            sock = self.sockets.get(str(args[0]))
+            return sock is not None and not sock.closed
+        if func == "CLOSE" and len(args) == 1:
+            name = str(args[0])
+            sock = self._ws(name, line)
+            sock.close()
+            del self.sockets[name]
+            return None
+        if func == "ON" and len(args) == 2:
+            import threading
+            name = str(args[0])
+            sock = self._ws(name, line)
+            # validate that a handler exists for MESSAGE before spawning
+            if self.interp is not None and \
+                    (name, "MESSAGE") not in self.interp.event_decls:
+                raise RuntimeAbasicError(
+                    "ValueException",
+                    f"WSOCKET.ON: no handler bound for '{name}' "
+                    "(bind with SUBID ... ON MESSAGE ... ENDSUB)", line)
+            thread = threading.Thread(target=self._reader, args=(name, sock),
+                                      daemon=True, name=f"abasic-ws-{name}")
+            thread.start()
+            return None
+        if func == "COUNT" and not args:
+            return len(self.sockets)
         return super().call(func, args, line)
 
     def command(self, cmd, args, line=None):
@@ -1238,6 +1591,8 @@ def create_modules() -> dict:
         "CONFIG": ConfigModule(),
         "CLIPBOARD": ClipboardModule(),
         "JOBS": JobsModule(),
+        "TASK": TaskModule(),
+        "WSOCKET": WSocketModule(),
         "PASSWORD": PasswordModule(),
         "PRINT": PrintModule(),
     }

@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading as _threading
 
 from ..errors import RuntimeAbasicError
 from ..values import AbasicDict, AbasicList
@@ -189,12 +190,23 @@ class GuiManager:
         self._loop_running = False
         self._hotkeys: list[dict] = []
         self._modal_blocked: dict[str, list[str]] = {}
+        self._main_thread = _threading.get_ident()
+
+    def _check_main_thread(self, line, what="GUI call"):
+        """Worker threads (JOBS / TASK) must not touch wx widgets."""
+        if _threading.get_ident() != self._main_thread:
+            raise RuntimeAbasicError(
+                "GuiException",
+                f"{what} from a TASK thread is not allowed - collect the "
+                "result with TASK.RESULT / AWAIT or TASK.ON and update "
+                "the GUI on the main thread", line)
 
     # -- infrastructure -----------------------------------------------------
 
     def ensure_root(self, line=None):
         if self.root is not None:
             return
+        self._main_thread = _threading.get_ident()
         try:
             import wx  # noqa: F401
         except ImportError as exc:
@@ -547,6 +559,7 @@ class GuiManager:
 
     def window_command(self, cmd, args, line=None):
         import wx
+        self._check_main_thread(line, f"{cmd}")
         name = str(args[0])
         if cmd == "SETWINCAPTION" and len(args) == 2:
             window = self.require_window(name, line)
@@ -1416,6 +1429,7 @@ class GuiManager:
     # -- generic control commands -------------------------------------------
 
     def control_command(self, cmd, args, line=None):
+        self._check_main_thread(line, f"{cmd}")
         handler = self._CONTROL_COMMANDS.get(cmd)
         if handler is None:
             return False
@@ -1423,6 +1437,7 @@ class GuiManager:
         return True
 
     def control_function(self, func, args, line=None):
+        self._check_main_thread(line, f"{func}")
         handler = self._CONTROL_FUNCTIONS.get(func)
         if handler is not None:
             return handler(self, args, line)
@@ -2660,6 +2675,7 @@ class GuiManager:
     def menu_command(self, cmd, args, line=None):
         import wx
         self.ensure_root(line)
+        self._check_main_thread(line, f"{cmd}")
         if cmd == "CREATEMENU" and len(args) == 1:
             name = str(args[0])
             self.menus[name] = {"menubar": wx.MenuBar(), "menu": None,
@@ -2912,6 +2928,7 @@ class GuiManager:
             control.widget.SetCursor(_cursor(args[1]))
 
     def draw_command(self, cmd, args, line=None):
+        self._check_main_thread(line, f"{cmd}")
         if not args:
             raise RuntimeAbasicError("ArgumentException",
                                      f"{cmd}: missing canvas name", line)
@@ -2968,6 +2985,7 @@ class GuiManager:
                                      f"cannot save bitmap '{path}'", None)
 
     def module_command(self, module, cmd, args, line=None):
+        self._check_main_thread(line, f"{module}.{cmd}")
         handler = self._MODULE_COMMANDS.get((module, cmd))
         if handler is None:
             return False
@@ -2975,6 +2993,7 @@ class GuiManager:
         return True
 
     def module_function(self, module, func, args, line=None):
+        self._check_main_thread(line, f"{module}.{func}")
         handler = self._MODULE_FUNCTIONS.get((module, func))
         if handler is None:
             return _NOT_HANDLED

@@ -825,35 +825,124 @@ cookies = result["cookies"]    ' Set-Cookie values, name -> value
 ```
 
 `HTTP.DOWNLOAD("https://.../file.zip", "file.zip")` saves a file to
-disk. Errors raise `HttpException` — wrap calls in `TRY` when the
+disk and returns the number of bytes written. For very large responses
+`HTTP.STREAM(url, "chunkHandler", options)` calls your SUB once per
+64 KiB chunk with `(chunk, bytesSoFar, totalBytes)` (totalBytes is 0
+when the server sends no Content-Length) and returns the total — run
+it inside a `TASK` so the UI stays responsive:
+
+```basic
+DEFLIST parts
+SUB onChunk(chunk AS STRING, soFar AS INTEGER, total AS INTEGER)
+    parts.ADD(chunk)
+ENDSUB
+```
+
+Errors raise `HttpException` — wrap calls in `TRY` when the
 network may be down. A non-2xx answer (a 404, for example) is also an
 `HttpException`.
 
-### JOBS — background jobs
+### TASK / AWAIT — background tasks
 
-`JOBS.SPAWN` runs one of your SUBs or FUNCTIONs on a background thread;
-the main thread stays free for the GUI or more console work. Results
-and errors are collected per job name.
+`TASK.RUN` executes one of your SUBs or FUNCTIONs on a worker thread
+with arguments, so long-running work (HTTP, DB, file scans) never
+freezes the GUI. `AWAIT(taskId)` blocks until the task finishes and
+returns its result; task errors surface as `JobException`.
 
 ```basic
-SUB work(n AS INTEGER)
-    TIMER.SLEEP(1)
-    PRINT "finished " + STR$(n)
-ENDSUB
+DEFDB database
+database = DB.OPEN("app.db")
+DEFSTR summary
+FUNCTION fetchTotal(userId AS INTEGER) AS STRING
+    TASK.YIELD                       ' cooperative point (also sees cancel)
+    DEFDICT rows
+    rows = database.QUERY("SELECT total FROM orders WHERE user = ?", userId)
+    RETURN STR$(rows.COUNT())
+ENDFUNCTION
 
-JOBS.SPAWN "first", "work", 1        ' job name, SUB name, arguments
-JOBS.SPAWN "second", "work", 2
+TASK.RUN "fetch", "fetchTotal", 7    ' task name, SUB name, arguments
+summary = AWAIT("fetch")             ' blocks, returns "…", raises on error
+```
 
-WHILE JOBS.RUNNING("first") OR JOBS.RUNNING("second")
+Poll-style API for console programs:
+
+```basic
+TASK.RUN "scan", "scanFolder"
+WHILE TASK.RUNNING("scan")
     TIMER.SLEEP(0.1)
 ENDWHILE
+PRINT TASK.RESULT("scan")            ' error text if the task failed
+PRINT TASK.DONE("scan"); TASK.ERROR("scan"); TASK.COUNT()
+```
 
-PRINT JOBS.COUNT                     ' jobs started
-PRINT JOBS.DONE("first")             ' TRUE when finished
-JOBS.WAIT "second"                   ' block until this job ends
-PRINT JOBS.RESULT("first")           ' the FUNCTION's return value
-DEFSTR err
-err = JOBS.ERROR("first")            ' error message, NULL when none
+Completion can also arrive as events — bind handlers with the task
+name and they fire on the main thread, so touching the GUI inside them
+is safe:
+
+```basic
+SUBID "fetch" ON DONE
+    SETTEXT "lblStatus", "done: " + EVENT.VALUE
+ENDSUB
+SUBID "fetch" ON ERROR
+    SETTEXT "lblStatus", "failed: " + EVENT.VALUE
+ENDSUB
+```
+
+Long computations should call `TASK.YIELD` regularly; it is the
+cooperative checkpoint where a `TASK.CANCEL "scan"` request takes
+effect (the task then stops with a `JobException`).
+`TASK.CANCELLED("scan")` reports the flag without raising it.
+
+**The one rule:** worker threads must not touch the GUI. Collect data
+in the task and update widgets in an `ON DONE` handler or after
+`AWAIT` — a GUI call from inside a task raises `GuiException` instead
+of crashing.
+
+`JOBS.SPAWN` remains as a compact alias for the parameterless case
+(`JOBS.SPAWN "name", "sub"`, `JOBS.WAIT`, `JOBS.RESULT`, `JOBS.ERROR`,
+`JOBS.RUNNING`, `JOBS.COUNT`).
+
+### WSOCKET — WebSockets
+
+`WSOCKET` is a client for `ws://` and `wss://` endpoints (RFC 6455,
+no extra packages needed). Sockets are named; each can be driven by
+polling (`RECV`) or by events (`ON`).
+
+```basic
+WSOCKET.OPEN "chat", "wss://chat.example.com/room1"
+WSOCKET.SEND "chat", "hello"
+DEFSTR message
+message = WSOCKET.RECV("chat", 5)    ' blocks up to 5s; NULL on timeout
+IF WSOCKET.OPENED("chat") THEN
+    WSOCKET.CLOSE "chat"
+ENDIF
+```
+
+- `WSOCKET.OPEN name, url` — connect (`ws://` or `wss://`); raises
+  `ConnectionException` when the handshake fails
+- `WSOCKET.SEND name, text` — send a text message
+- `WSOCKET.RECV(name [, timeoutSecs])` — next text message as a STRING,
+  `NULL` when nothing arrives in time; raises `ConnectionException`
+  when the connection closes or errors
+- `WSOCKET.OPENED(name)` — TRUE while the connection is up
+- `WSOCKET.CLOSE name` — closing handshake, then the socket is forgotten
+- `WSOCKET.COUNT()` — open sockets
+
+Event-driven style (recommended in GUI programs): a background reader
+delivers `MESSAGE`, `CLOSED` and `ERROR` events on the main thread —
+the handlers may update the GUI directly:
+
+```basic
+SUBID "chat" ON MESSAGE
+    LISTBOX.ADD "lbLog", EVENT.VALUE
+ENDSUB
+SUBID "chat" ON CLOSED
+    SETTEXT "lblState", "disconnected"
+ENDSUB
+
+WSOCKET.OPEN "chat", "ws://127.0.0.1:8080/feed"
+WSOCKET.ON "chat", "reader"          ' requires the MESSAGE handler above
+WSOCKET.SEND "chat", "subscribe"
 ```
 
 ### PRINT — printing and PDF export
@@ -1653,7 +1742,7 @@ The harness works in the plain Windows console and writes nothing to disk.
   `DEFINT` when you want `3`.
 - `+` never mixes text and numbers; convert explicitly with `STR$`/`VAL`.
 - GUI events run on the GUI thread; long work in a handler freezes the
-  window — use `JOBS.SPAWN` for background work or timers to chunk it.
+  window — use `TASK.RUN` for background work or timers to chunk it.
 - Blocking dialogs (`MESSAGEBOX`, `CONFIRM`, `INPUTBOX`, `ASK`,
   `TASKDIALOG`, `FILEDIALOG.*`, `WIZARD.RUN`, `PRINT.DIALOG`,
   `PRINT.PREVIEW`, `PRINT.SETUP`) must not be called from event

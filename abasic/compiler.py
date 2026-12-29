@@ -822,7 +822,7 @@ class _Jit:
         self.line("import sys")
         self.line("")
         self.line("import abasic")
-        self.line("from abasic.errors import AbasicError")
+        self.line("from abasic.errors import AbasicError, ExitProgram")
         self.line("from abasic.jitruntime import JObject, Runtime, "
                   "_Break, _Continue")
         self.line("")
@@ -892,6 +892,10 @@ class _Jit:
             self.line("try:")
             self.nest += 1
             self.line("main()")
+            self.nest -= 1
+            self.line("except ExitProgram:")
+            self.nest += 1
+            self.line("RT.shutdown()")
             self.nest -= 1
             self.line("except AbasicError:")
             self.nest += 1
@@ -1553,9 +1557,9 @@ class _Jit:
         if upper in _JIT_PSEUDOS \
                 or upper in ("TIME", "DATE", "FILE", "DIR", "JSON",
                              "CSV", "URL", "REGEX", "LOG", "PROCESS",
-                             "ZIP", "CONFIG", "CLIPBOARD", "JOBS",
-                             "PASSWORD", "PRINT", "DB", "HTTP", "MATH",
-                             "STRING", "TIMER"):
+                             "ZIP", "CONFIG", "CLIPBOARD", "JOBS", "TASK",
+                             "WSOCKET", "PASSWORD", "PRINT", "DB", "HTTP",
+                             "MATH", "STRING", "TIMER"):
             return f"RT.pseudo({upper!r})"
         return name
 
@@ -1620,8 +1624,8 @@ class _Jit:
 _JIT_MODULE_NAMES = {
     "ENV", "ARGS", "KWARGS", "FILE", "DIR", "DATE", "TIME", "TIMER",
     "MATH", "STRING", "JSON", "CSV", "URL", "DB", "HTTP", "REGEX",
-    "LOG", "PROCESS", "ZIP", "CONFIG", "CLIPBOARD", "JOBS", "PASSWORD",
-    "PRINT",
+    "LOG", "PROCESS", "ZIP", "CONFIG", "CLIPBOARD", "JOBS", "TASK",
+    "WSOCKET", "PASSWORD", "PRINT",
 }
 
 

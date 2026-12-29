@@ -258,3 +258,28 @@ PRINT "exited cleanly"
 """
     jitted = run_jit(source, tmp_path)
     assert "exited cleanly" in jitted
+
+
+def test_jit_task_await(tmp_path):
+    source = """
+DEFINT r
+FUNCTION work(n AS INTEGER) AS INTEGER
+    DEFINT i
+    FOR i = 1 TO n
+        TASK.YIELD
+    NEXT
+    RETURN n * 2
+ENDFUNCTION
+SUBID "t1" ON DONE
+    PRINT "event: " + STR$(EVENT.VALUE)
+ENDSUB
+TASK.RUN "t1", "work", 21
+r = AWAIT("t1")
+PRINT "await: " + STR$(r)
+END
+"""
+    jitted = run_jit(source, tmp_path)
+    walked = run_tree_walker(source, tmp_path)
+    assert "event: 42" in jitted
+    assert "await: 42" in jitted
+    assert jitted == walked

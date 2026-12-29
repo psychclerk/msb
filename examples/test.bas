@@ -32,7 +32,7 @@
 '   20. DB
 '   21. CONFIG and PASSWORD
 '   22. PRINT (PDF export)
-'   23. JOBS
+'   23. JOBS, TASK/AWAIT (background work)
 '   24. HTTP
 '   25. GUI: window, layout, controls, props, events
 '   26. GUI: collection widgets (listbox/listview/tree/tab)
@@ -811,7 +811,7 @@ check("PDF header bytes", ((LEFT$(CONVERT(FILE.READBYTES("abasic_test_report.pdf
 PRINT.CLEAR
 FILE.DELETE "abasic_test_report.pdf"
 
-' =========================================================== 23. JOBS
+' =========================================================== 23. JOBS/TASK
 FUNCTION sumsquare() AS STRING
     DEFINT j, total
     total = 0
@@ -827,6 +827,75 @@ check("JOBS completes", jdone)
 check("JOBS result", (JOBS.RESULT("sq") = "41791750"))
 check("JOBS no longer running", NOT JOBS.RUNNING("sq"))
 check("JOBS no error", ISNULL(JOBS.ERROR("sq")))
+
+' ------------------------------------------------------- 23b. TASK / AWAIT
+DEFINT tRes
+DEFBOOL tFailed, tkDone, tUnknown
+FUNCTION taskSum(a AS INTEGER, b AS INTEGER) AS INTEGER
+    DEFINT k
+    FOR k = 1 TO 10
+        TASK.YIELD
+    NEXT k
+    RETURN a + b
+ENDFUNCTION
+
+SUB taskBoom()
+    DEFINT q
+    q = 1 / 0
+ENDSUB
+
+SUB taskLoop()
+    DEFINT w
+    w = 0
+    WHILE TRUE
+        TASK.YIELD
+        w = w + 1
+    ENDWHILE
+ENDSUB
+
+DEFLIST taskEvents
+SUBID "tk1" ON DONE
+    taskEvents.ADD("DONE:" + STR$(EVENT.VALUE))
+ENDSUB
+SUBID "tk2" ON ERROR
+    taskEvents.ADD("ERR:" + EVENT.VALUE)
+ENDSUB
+
+TASK.RUN "tk1", "taskSum", 40, 2
+tRes = AWAIT("tk1")
+check("TASK.RUN args + AWAIT", (tRes = 42))
+check("TASK DONE flag", TASK.DONE("tk1"))
+check("TASK not running", NOT TASK.RUNNING("tk1"))
+check("TASK result", (TASK.RESULT("tk1") = 42))
+check("TASK no error", ISNULL(TASK.ERROR("tk1")))
+check("TASK DONE event fired", (taskEvents.COUNT() = 1))
+check("TASK DONE event value", (taskEvents[0] = "DONE:42"))
+
+TASK.RUN "tk2", "taskBoom"
+tFailed = TRUE
+TRY
+    TASK.AWAIT("tk2")
+CATCH JobException
+    tFailed = (INSTR(TASK.ERROR("tk2"), "division by zero") >= 0)
+ENDTRY
+check("TASK error propagates", tFailed)
+check("TASK ERROR event fired", (taskEvents.COUNT() = 2))
+check("TASK ERROR event value", (LEFT$(taskEvents[1], 4) = "ERR:"))
+
+TASK.RUN "tk3", "taskLoop"
+TASK.CANCEL "tk3"
+tkDone = TASK.WAIT("tk3", 10)
+check("TASK CANCEL stops loop", (tkDone AND NOT TASK.RUNNING("tk3")))
+check("TASK cancelled error", (INSTR(TASK.ERROR("tk3"), "cancelled") >= 0))
+
+tUnknown = TRUE
+TRY
+    TASK.RUN "tk9", "noSuchSub"
+CATCH ValueException
+    tUnknown = FALSE
+ENDTRY
+check("TASK unknown sub rejected", NOT tUnknown)
+check("TASK COUNT", (TASK.COUNT() >= 3))
 
 ' ========================================================== 24. HTTP
 s1 = ""

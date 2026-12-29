@@ -177,6 +177,9 @@ class Runtime:
             self.spawn(args[0], args[1] if len(args) > 1 else args[0],
                        line)
             return
+        if name == "TASK.RUN" and len(args) >= 2:
+            self.task_spawn(args[0], args[1], list(args[2:]), line)
+            return
         if name in self.py_subs:
             self.py_funcs[name](*args)
             return
@@ -246,6 +249,18 @@ class Runtime:
                 name=target, params=[],
                 body=[PyCallFnStmt(lambda scope: func())], line=0)
         self.interp.modules["JOBS"].command("SPAWN", [name, target], line)
+
+    def task_spawn(self, name, target, args, line=0):
+        """TASK.RUN under JIT: bridge the compiled worker into the
+        interpreter registry so TASK state management is shared."""
+        func = self.py_funcs.get(target)
+        if func is not None and target not in self.interp.thread_targets and \
+                target not in self.interp.subs and \
+                target not in self.interp.functions:
+            self.interp.thread_targets[target] = \
+                lambda call_args, func=func: func(*call_args)
+        self.interp.modules["TASK"].command(
+            "RUN", [name, target] + list(args), line)
 
     # ------------------------------------------------------------ functions
     def func(self, name, args, line=0):

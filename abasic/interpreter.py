@@ -57,7 +57,7 @@ GUI_FUNCTIONS = {
     "GETTEXT", "GETCONTROLVISIBLE", "GETCONTROLENABLED",
     "GETCONTROLWIDTH", "GETCONTROLHEIGHT", "GETCONTROLPROP",
     "GETWINWIDTH", "GETWINHEIGHT", "GETWINCAPTION", "GETWINVISIBLE",
-    "CONFIRM", "INPUTBOX", "KEYDOWN", "ASK", "TASKDIALOG",
+    "CONFIRM", "INPUTBOX", "KEYDOWN", "ASK", "TASKDIALOG", "AWAIT",
 }
 
 GUI_DIALOG_MODULES = {"FILEDIALOG", "COLORDIALOG", "FONTDIALOG"}
@@ -193,10 +193,15 @@ class Interpreter:
             if program_args else []
         self.classes: dict[str, ast.ClassDecl] = {}
         self.module_decls: dict[str, dict] = {}
+        self.thread_targets: dict[str, object] = {}
         self.last_error: RuntimeAbasicError | None = None
         jobs_module = self.modules.get("JOBS")
         if jobs_module is not None:
             jobs_module.interp = self
+        for wired in ("TASK", "WSOCKET", "HTTP"):
+            module = self.modules.get(wired)
+            if module is not None:
+                module.interp = self
         self.gui = None
         self.call_stack: list[str] = []
         self.current_event: dict | None = None
@@ -1024,12 +1029,14 @@ class Interpreter:
                 self.call_stack.pop()
         return None
 
-    def call_thread_target(self, target_name, line=None):
-        """Run a parameterless SUB or FUNCTION (used by JOBS workers)."""
+    def call_thread_target(self, target_name, args=None, line=None):
+        """Run a SUB or FUNCTION on the current thread (worker threads
+        of JOBS / TASK / HTTP.STREAM)."""
         decl = self.subs.get(target_name) or self.functions.get(target_name)
         if decl is None:
             raise CompileError(f"unknown SUB '{target_name}'", line)
         local = Scope(self.global_scope)
+        self._bind_values(decl, list(args or []), line, local)
         try:
             self.exec_block(decl.body, local)
         except ReturnSignal as signal:
@@ -1042,6 +1049,10 @@ class Interpreter:
             return self.call_user(decl, args, scope, line, "function")
         if name in self.subs:
             return self.call_user(self.subs[name], args, scope, line, "sub")
+        if name == "AWAIT":
+            task_module = self.modules.get("TASK")
+            values = [self.eval_arg(a, scope) for a in args]
+            return task_module.call("AWAIT", values, line)
         if name in GUI_FUNCTIONS:
             return self.gui_function(name, args, line, scope)
         try:
