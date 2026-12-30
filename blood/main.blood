@@ -4,66 +4,193 @@
 ///     blood run . script.bas
 namespace abasic
 
-pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let args = std.os.args()
+/// Classify an error like abasic/report.py: the report code for a runtime
+/// error kind, or a message heuristic when the kind is empty.
+fn report_code(kind: str, move msg: str) -> str {
+    if kind == "DivisionByZeroException" {
+        return "E2010"
+    }
+    if kind == "TypeException" || kind == "ArgumentException" {
+        return "E2020"
+    }
+    if kind == "FileNotFoundException" || kind == "IOException" {
+        return "E2101"
+    }
+    if kind == "DatabaseException" {
+        return "E2102"
+    }
+    if kind == "HttpException" {
+        return "E2103"
+    }
+    if kind == "GuiException" {
+        return "E3000"
+    }
+    if kind == "JobException" {
+        return "E2100"
+    }
+    let low = ascii_lower(msg)
+    if find_in_str(low, "not declared") >= 0 {
+        return "E2000"
+    }
+    if find_in_str(low, "already declared") >= 0 {
+        return "E2011"
+    }
+    if find_in_str(low, "unknown") >= 0 || find_in_str(low, "no such") >= 0 {
+        return "E2001"
+    }
+    if find_in_str(low, "argument") >= 0 {
+        return "E2021"
+    }
+    "E1100"
+}
+
+fn report_hint(code: str) -> str {
+    if code == "E1000" {
+        return "check the character or string at the marked position"
+    }
+    if code == "E1100" {
+        return "check the statement against the manual; every block needs its closing keyword (ENDIF, NEXT, ENDWHILE, ...)"
+    }
+    if code == "E2000" {
+        return "declare the variable with DEF before using it"
+    }
+    if code == "E2001" {
+        return "check the spelling, or define the FUNCTION/SUB before use"
+    }
+    if code == "E2010" {
+        return "check the divisor before dividing or using MOD"
+    }
+    if code == "E2011" {
+        return "each name can be declared only once"
+    }
+    if code == "E2020" {
+        return "declare the variable with the right type, or convert the value with STR$, VAL or CONVERT"
+    }
+    if code == "E2021" {
+        return "match the number and names of the arguments to the definition"
+    }
+    if code == "E2100" {
+        return "check the value and the index or key being used"
+    }
+    if code == "E2101" {
+        return "check the path and mode, and close files before deleting them"
+    }
+    if code == "E2102" {
+        return "check the SQL statement and that the connection is open"
+    }
+    if code == "E2103" {
+        return "check the URL, the network connection and the timeout"
+    }
+    if code == "E3000" {
+        return "make sure the window/control exists and the name is spelled exactly right"
+    }
+    "this is a bug in the ABasic implementation itself, not in your program - please report it"
+}
+
+/// Print a Rust-style report to stderr and end the process.
+fn report_and_exit(move code: str, move title: str, move filename: str,
+                   line: u64) needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let out = "error[$code]: $title\n"
+    if line > 0 {
+        out.push("  --> $filename:$line\n")
+    }
+    out.push("help: ${report_hint(code)}\n")
+    let b: [u8] = out
+    std.sys.Stdio.write_err_bytes(b)?
+    std.sys.Process.exit(1)
+}
+
+pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+    let argv = std.os.args()
     let path = ""
-    for a in args {
-        if a.len() > 4 && a[a.len() - 4..a.len()] == ".bas" {
+    let rest: Vec<str> = []
+    let have_path = false
+    for a in argv {
+        if !have_path {
             path = a.clone()
+            have_path = true
+        } else {
+            rest.push(a.clone())
         }
     }
-    if path == "" {
-        std.sys.Stdio.write_out("usage: abasic <script.bas>\n")?
-        return
+    if !have_path {
+        std.sys.Stdio.write_out("usage: abasic program.bas [args...]\n")?
+        std.sys.Process.exit(2)
     }
-    let src = std.sys.Fs.read_text(path) catch {
+    let source = std.sys.Fs.read_text(path.clone()) catch {
         std.sys.IoError { .. } => {
-            std.sys.Stdio.write_out("abasic: cannot read '$path'\n")?
-            return
+            let eb: [u8] = "abasic: cannot read $path\n"
+            std.sys.Stdio.write_err_bytes(eb)?
+            std.sys.Process.exit(1)
+            ""
         }
         std.Malformed { .. } => {
-            std.sys.Stdio.write_out("abasic: '$path' is not valid UTF-8\n")?
-            return
+            let eb: [u8] = "abasic: '$path' is not valid UTF-8\n"
+            std.sys.Stdio.write_err_bytes(eb)?
+            std.sys.Process.exit(1)
+            ""
         }
     }
-    let body = parse(src) catch {
+    let abspath = std.sys.Fs.resolve(path.clone()) catch {
+        _ => path.clone()
+    }
+    let script_dir = dir_name_of(abspath.clone())
+    let parsed = parse_with_lines(source.clone()) catch {
         ParseFail.Bad { msg, line } => {
-            std.sys.Stdio.write_out("abasic: syntax error at line $line: $msg\n")?
-            return
+            try {
+                report_and_exit("E1100", msg, abspath.clone(), line)?
+            } catch {
+                std.sys.IoError { .. } => ()
+            }
+            let empty: (Vec<Stmt>, Vec<u64>) = ([], [])
+            empty
         }
         LexFail.Bad { msg, line } => {
-            std.sys.Stdio.write_out("abasic: lex error at line $line: $msg\n")?
-            return
+            try {
+                report_and_exit("E1000", msg, abspath.clone(), line)?
+            } catch {
+                std.sys.IoError { .. } => ()
+            }
+            let empty: (Vec<Stmt>, Vec<u64>) = ([], [])
+            empty
         }
     }
-    let prog = build_program(move body)
+    let prog = build_program(move parsed.0, parsed.1)
     let it = Interp.new()
-    let outcome: i64 = try {
-        let f = run(mut it, prog)?
-        match f {
-            .ExitLoop(_) => {
-                it.err_kind = "CompileError"
-                it.err_msg = "EXIT without a loop"
-                0
-            }
-            .ContinueLoop(_) => {
-                it.err_kind = "CompileError"
-                it.err_msg = "CONTINUE without a loop"
-                0
-            }
-            _ => 1
-        }
-    } catch {
+    it.script_dir = script_dir.clone()
+    it.cwd = script_dir.clone()
+    it.program_args.push(abspath.clone())
+    for a in rest {
+        it.program_args.push(a.clone())
+    }
+    it.config_path = "${script_dir}/abasic_config.json"
+    let outcome: Flow = run(mut it, prog) catch {
         e => {
             it.set_err(e)
-            0
+            it.fatal = true
+            Flow.Done
         }
     }
-    let lines = it.out
-    for line in lines {
-        std.sys.Stdio.write_out("$line\n")?
+    if !(outcome is .Done) {
+        it.err_kind = "CompileError"
+        it.err_msg = "EXIT or CONTINUE without a loop"
+        it.fatal = true
     }
-    if outcome == 0 {
-        std.sys.Stdio.write_out("${it.err_kind}: ${it.err_msg}\n")?
+    let out = it.out.clone()
+    for line_out in out {
+        std.sys.Stdio.write_out("$line_out\n") catch { _ => () }
     }
+    let failed = it.fatal
+    let line = it.cur_line
+    let code = report_code(it.err_kind.clone(), it.err_msg.clone())
+    let title = "${it.err_kind}: ${it.err_msg}"
+    Interp.finish(move it)
+    if failed {
+        try {
+            report_and_exit(code, title, abspath, line)?
+        } catch {
+            std.sys.IoError { .. } => ()
+        }
+    }
+    std.sys.Process.exit(0)
 }
