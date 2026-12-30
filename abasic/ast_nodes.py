@@ -161,6 +161,14 @@ class PrintStmt(Node):
 
 
 @dataclass
+class InputStmt(Node):
+    prompt: Any         # string expression or None
+    question: bool      # prompt was followed by ';' (append '? ')
+    targets: list       # NameExpr | IndexExpr, in input order
+    line: int
+
+
+@dataclass
 class IfStmt(Node):
     branches: list      # list of (condition, body)
     else_body: list | None

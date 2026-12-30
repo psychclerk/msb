@@ -51,6 +51,7 @@ ADDMENUSEPARATOR "mainMenu", "Options"
 ADDMENUCHECK "mainMenu", "Options", "Block caret", "mOptBlock"
 ADDMENU "mainMenu", "Help"
 ADDMENUITEM "mainMenu", "Help", "Contents (F1)", "mHelp"
+ADDMENUITEM "mainMenu", "Help", "Search Help...", "mHelpSearch"
 ADDMENUITEM "mainMenu", "Help", "About", "mAbout"
 SETMENU "mainWindow", "mainMenu"
 SETMENUCHECKED "mOptDark", TRUE
@@ -1016,7 +1017,7 @@ DEFDICT helpPages
 DEFBOOL helpBuilt, helpWinBuilt
 
 FUNCTION helpHead(title AS STRING) AS STRING
-    RETURN """<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
+    RETURN REPLACE$("""<!DOCTYPE html><html><head><meta charset="utf-8"><title>%TITLE%</title><style>
 body{background:#000080;color:#FFFFFF;font-family:'Segoe UI',Verdana,sans-serif;font-size:14px;margin:14px;line-height:1.45}
 h1{color:#FFFF55;font-size:20px;border-bottom:2px solid #FFFF55;padding-bottom:4px;margin-top:0}
 h2{color:#55FFFF;font-size:15px;margin-top:26px}
@@ -1029,7 +1030,7 @@ th{color:#FFFF55}
 .note{color:#BBBBDD;font-size:12px}
 code{font-family:Consolas,monospace;color:#55FFFF}
 .home{margin-top:22px}
-</style></head><body>"""
+</style></head><body>""", "%TITLE%", title)
 ENDFUNCTION
 
 FUNCTION fixupHelp(html AS STRING) AS STRING
@@ -1047,12 +1048,14 @@ SUB buildHelp()
 
 <h1>ABasic Help</h1>
 <p>Welcome to ABasic - a typed BASIC with a built-in wxPython GUI toolkit.
-Click a category, then a keyword. Press <b>F1</b> anywhere in the editor to
+Click a category, then a keyword, or use <b>Help &gt; Search Help...</b> to
+find one by name. Press <b>F1</b> anywhere in the editor to
 reopen this help.</p>
 <table>
 <tr><th>Category</th><th>Contents</th></tr>
 <tr><td><a href='help://types'>Types and variables</a></td><td>DEFINT, DEFSTR, DEFBOOL, DEFNUM, DEFLIST, DEFDICT, DEFDATE, DEFTIME, DEFDATETIME, DEFBYTES, DEFFILE, DEFDB, DEFOBJ, CONST</td></tr>
 <tr><td><a href='help://statements'>Statements</a></td><td>IF, FOR, WHILE, DO, EXIT, CONTINUE, SUB, FUNCTION, TRY, PRINT, comments</td></tr>
+<tr><td><a href='help://console'>Console input and output</a></td><td>INPUT, CLS, COLOR, BEEP, SOUND</td></tr>
 <tr><td><a href='help://oop'>Classes and modules</a></td><td>CLASS, NEW, ME, EXTENDS, MODULE, module scoping</td></tr>
 <tr><td><a href='help://strfun'>String functions</a></td><td>STRLEN, LEFT$, RIGHT$, MID$, UPPER$, LOWER$, TRIM$, REPLACE$, SPLIT$, JOIN$, CHR$, INSTR, STR$, VAL, CONVERT</td></tr>
 <tr><td><a href='help://mathfun'>Math functions</a></td><td>ABS, SGN, INT, SQR, MIN, MAX, SIN, COS, TAN, LN, LOG, EXP, RND, PI, E, MATH.*</td></tr>
@@ -1174,6 +1177,23 @@ total = 1 + ...
 sql = %Q%SELECT *
 FROM users
 WHERE active = 1%Q%</div><h2>WAIT</h2><div class='syn'>WAIT</div><p>Run the GUI event loop until the app exits. Every GUI program ends with it.</p><div class='ex'>WAIT</div><p class='home'><a href='help://index'>Back to contents</a></p>
+"""))
+    helpPages.ADD("console", fixupHelp(helpHead("Console input and output") + """
+
+<h1>Console input and output</h1>
+<p>These statements work in console runs (no WAIT/GUI). On Windows the
+terminal is switched to ANSI mode automatically.</p>
+<h2>INPUT</h2><div class='syn'>INPUT [prompt] [,|;] variable [, variable...]</div><p>Read one line from the keyboard. A prompt followed by <code>;</code> gets a question mark appended; with <code>,</code> it is shown as-is (no prompt prints <code>? </code>). Several variables read comma-separated values. Values are converted to the declared type - STRING, INTEGER, NUMBER or BOOLEAN; anything else re-prompts with <code>? Redo from start</code>. Hitting end of input (Ctrl+Z then Enter on Windows, Ctrl+D on Linux) raises an IOException.</p><div class='ex'>
+DEFSTR name
+DEFINT age
+INPUT "Name: ", name
+INPUT "Age: "; age
+PRINT "Hello " + name + ", age " + STR$(age)</div><h2>CLS</h2><div class='syn'>CLS</div><p>Clear the terminal and home the cursor.</p><div class='ex'>
+CLS
+PRINT "fresh screen"</div><h2>COLOR</h2><div class='syn'>COLOR [fg] [, bg]</div><p>Console colors. 0-15 use the classic QBasic palette (0 black, 1 blue, 2 green, 3 cyan, 4 red, 5 magenta, 6 brown, 7 light gray, 8-15 the bright versions), 16-255 pick from the xterm-256 palette. Omitted slots keep the current color; bare COLOR restores the terminal default.</p><div class='ex'>
+COLOR 14
+PRINT "yellow text"
+COLOR</div><h2>BEEP</h2><div class='syn'>BEEP</div><p>A short console beep (also used when a runtime error is reported).</p><div class='ex'>BEEP</div><h2>SOUND</h2><div class='syn'>SOUND freq [, ticks]</div><p>Play a tone of the given frequency in Hz for the given number of clock ticks (~18.2 per second, like QBasic). SOUND 0 pauses.</p><div class='ex'>SOUND 440, 9</div><p class='home'><a href='help://index'>Back to contents</a></p>
 """))
     helpPages.ADD("oop", fixupHelp(helpHead("Classes and modules") + """
 
@@ -1474,6 +1494,141 @@ ENDSUB</div><p class='home'><a href='help://index'>Back to contents</a></p>
 <h1>Running and compiling</h1>
 <h2>Run</h2><div class='syn'>python -m abasic program.bas [args...]</div><p>Run with the tree-walking interpreter. Extra words after the script become ARGS / KWARGS.</p><div class='ex'>python -m abasic examples/hello.bas</div><h2>--check</h2><div class='syn'>python -m abasic --check program.bas</div><p>Compile without running: syntax and type errors with line numbers (the flag goes before the path).</p><div class='ex'>python -m abasic --check examples/editor.bas</div><h2>--jit</h2><div class='syn'>python -m abasic --jit program.bas</div><p>Compile the program to Python source and run it - several times faster than the tree-walker for hot loops.</p><div class='ex'>python -m abasic --jit examples/benchmark.bas</div><h2>--build</h2><div class='syn'>python -m abasic --build program.bas</div><p>Package a program as a standalone archive (.pyz).</p><div class='ex'>python -m abasic --build app.bas</div><h2>--tokens / --ast / --deps</h2><div class='syn'>python -m abasic --tokens program.bas</div><p>Inspect the tokenizer, the parsed tree, or the required modules.</p><div class='ex'>python -m abasic --deps examples/editor.bas</div><p class='home'><a href='help://index'>Back to contents</a></p>
 """))
+ENDSUB
+
+FUNCTION helpEscape(s AS STRING) AS STRING
+    DEFSTR r
+    r = REPLACE$(s, "&", "&amp;")
+    r = REPLACE$(r, "<", "&lt;")
+    r = REPLACE$(r, ">", "&gt;")
+    RETURN r
+ENDFUNCTION
+
+FUNCTION helpTitle(html AS STRING) AS STRING
+    DEFSTR t
+    IF INSTR(html, "<title>") < 0 THEN
+        RETURN ""
+    ENDIF
+    t = MID$(html, INSTR(html, "<title>") + 7)
+    IF INSTR(t, "<") < 0 THEN
+        RETURN ""
+    ENDIF
+    t = LEFT$(t, INSTR(t, "<"))
+    IF LEFT$(t, 14) = "ABasic Help - " THEN
+        t = MID$(t, 14)
+    ENDIF
+    RETURN t
+ENDFUNCTION
+
+FUNCTION helpPlainText(html AS STRING) AS STRING
+    DEFSTR out
+    DEFINT a, b, s0, s1
+    s0 = INSTR(html, "<style>")
+    IF s0 >= 0 THEN
+        s1 = INSTR(html, "</style>")
+        IF s1 > s0 THEN
+            html = LEFT$(html, s0) + MID$(html, s1 + 8)
+        ENDIF
+    ENDIF
+    out = ""
+    a = INSTR(html, "<")
+    WHILE a >= 0
+        out = out + LEFT$(html, a)
+        b = INSTR(html, ">")
+        IF b < 0 THEN
+            RETURN out
+        ENDIF
+        html = MID$(html, b + 1)
+        a = INSTR(html, "<")
+    ENDWHILE
+    RETURN out + html
+ENDFUNCTION
+
+' Search all help pages for a keyword: section headings first (a match
+' jumps straight to the page holding the section), then whole-page text.
+SUB searchHelp()
+    DEFSTR term
+    term = INPUTBOX("Search the help for:", "ABasic Help Search", "")
+    IF ISNULL(term) THEN
+        RETURN
+    ENDIF
+    term = TRIM$(term)
+    IF term = "" THEN
+        RETURN
+    ENDIF
+    helpPages["search"] = buildSearchResults(term)
+    showHelp("search")
+ENDSUB
+
+' Search all help pages for a keyword: section headings first (a match
+' jumps straight to the page holding the section), then whole-page text.
+FUNCTION buildSearchResults(term AS STRING) AS STRING
+    DEFSTR headingHits, textHits, results, key, html, lowHtml
+    DEFSTR lowTerm, heading, title, entry
+    DEFLIST pageKeys
+    DEFDICT matched
+    DEFINT i, p, h2start, h2end
+    DEFBOOL found
+    buildHelp()
+    lowTerm = LOWER$(term)
+    pageKeys = helpPages.KEYS()
+    headingHits = ""
+    textHits = ""
+    found = FALSE
+    FOR i = 0 TO helpPages.COUNT() - 1
+        key = pageKeys[i]
+        IF key = "search" THEN
+            CONTINUE FOR
+        ENDIF
+        html = helpPages[key]
+        lowHtml = LOWER$(html)
+        title = helpTitle(html)
+        p = 0
+        WHILE TRUE
+            h2start = INSTR(p, lowHtml, "<h2>")
+            IF h2start < 0 THEN
+                EXIT WHILE
+            ENDIF
+            h2end = INSTR(h2start, lowHtml, "</h2>")
+            IF h2end < 0 THEN
+                EXIT WHILE
+            ENDIF
+            heading = MID$(html, h2start + 4, h2end - h2start - 4)
+            IF INSTR(LOWER$(heading), lowTerm) >= 0 THEN
+                entry = "<p><a href='help://" + key + "'>" ...
+                    + helpEscape(heading) + "</a> <span class='note'>in " ...
+                    + helpEscape(title) + "</span></p>"
+                headingHits = headingHits + entry
+                matched[key] = TRUE
+                found = TRUE
+            ENDIF
+            p = h2end + 5
+        ENDWHILE
+        IF matched.CONTAINS(key) = FALSE THEN
+            IF INSTR(LOWER$(helpPlainText(html)), lowTerm) >= 0 THEN
+                entry = "<p><a href='help://" + key + "'>" ...
+                    + helpEscape(title) + "</a> <span class='note'>pages " ...
+                    + "mentioning " + helpEscape(term) + "</span></p>"
+                textHits = textHits + entry
+                found = TRUE
+            ENDIF
+        ENDIF
+    NEXT i
+    results = helpHead("ABasic Help - Search") ...
+        + "<h1>Help search</h1>" ...
+        + "<p>Looking for <b>" + helpEscape(term) + "</b>.</p>"
+    IF found = FALSE THEN
+        results = results + "<p class='note'>No topics match. Try another " ...
+            + "word, e.g. <i>string</i>, <i>file</i>, <i>json</i>, " ...
+            + "<i>list</i>, <i>input</i>.</p>"
+    ELSE
+        results = results + headingHits + textHits
+    ENDIF
+    RETURN results + "<p class='home'><a href='help://index'>Back to contents</a></p>"
+ENDFUNCTION
+
+SUBID "mHelpSearch" ON CLICK
+    searchHelp()
 ENDSUB
 
 SUB showHelp(topic AS STRING)

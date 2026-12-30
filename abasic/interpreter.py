@@ -174,10 +174,12 @@ class MouseObject(AbasicObject):
 
 class Interpreter:
     def __init__(self, program: ast.Program, script_path: str | None = None,
-                 out=None, program_args: list[str] | None = None):
+                 out=None, program_args: list[str] | None = None,
+                 stdin=None):
         self.program = program
         self.script_path = script_path
         self.out = out if out is not None else sys.stdout
+        self.stdin = stdin
         self.globals: dict[str, object] = {}
         self.global_scope = Scope()
         self._eval_cache: dict = {}
@@ -420,6 +422,99 @@ class Interpreter:
     def exec_PrintStmt(self, stmt, scope):
         parts = [abasic_repr(self.eval(arg, scope)) for arg in stmt.args]
         print(" ".join(parts), file=self.out)
+
+    def exec_InputStmt(self, stmt, scope):
+        prompt_text = ""
+        if stmt.prompt is not None:
+            prompt_text = self.eval(stmt.prompt, scope)
+            if not isinstance(prompt_text, str):
+                prompt_text = abasic_repr(prompt_text)
+        types = [self._input_target_type(target, scope, stmt.line)
+                 for target in stmt.targets]
+        values = self._input_read(prompt_text, stmt.question, types,
+                                  stmt.line)
+        for target, value in zip(stmt.targets, values):
+            self.assign(target, value, scope, stmt.line)
+
+    def _input_target_type(self, target, scope, line):
+        if isinstance(target, ast.NameExpr):
+            owner = scope.declared(target.name)
+            if owner is None:
+                raise CompileError(
+                    f"variable '{target.name}' is not declared", line)
+            return owner.types[target.name]
+        return None
+
+    def _input_read(self, prompt_text, question, types, line):
+        from .values import TYPE_INTEGER, TYPE_NUMBER, TYPE_STRING
+        readable = (TYPE_STRING, TYPE_INTEGER, TYPE_NUMBER, "BOOLEAN")
+        for vtype in types:
+            if vtype is not None and vtype not in readable:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    f"INPUT cannot read a value of type {vtype}", line)
+        if prompt_text:
+            text = prompt_text + ("? " if question else "")
+        else:
+            text = "? "
+        while True:
+            if text:
+                self.out.write(text)
+                self.out.flush()
+            raw = self._read_line()
+            if raw is None:
+                raise RuntimeAbasicError(
+                    "IOException", "INPUT: no more input", line)
+            if len(types) == 1:
+                parts = [raw]
+            else:
+                parts = [part.strip() for part in raw.split(",")]
+            if len(parts) != len(types):
+                self.out.write("? Redo from start\n")
+                continue
+            try:
+                return [self._input_convert(part, vtype, line)
+                        for part, vtype in zip(parts, types)]
+            except RuntimeAbasicError:
+                self.out.write("? Redo from start\n")
+                continue
+
+    def _read_line(self):
+        stream = self.stdin if self.stdin is not None else sys.stdin
+        raw = stream.readline()
+        if raw == "":
+            return None
+        return raw.rstrip("\r\n")
+
+    def _input_convert(self, text, vtype, line):
+        if vtype is None or vtype == "STRING":
+            return text
+        stripped = text.strip()
+        if vtype == "INTEGER":
+            try:
+                return int(stripped)
+            except ValueError:
+                number = _try_number(stripped)
+                if number is not None and float(number).is_integer():
+                    return int(number)
+                raise RuntimeAbasicError(
+                    "TypeException",
+                    f"INPUT: '{text}' is not a valid INTEGER", line) from None
+        if vtype == "NUMBER":
+            number = _try_number(stripped)
+            if number is not None:
+                return float(number)
+            raise RuntimeAbasicError(
+                "TypeException",
+                f"INPUT: '{text}' is not a valid NUMBER", line) from None
+        lowered = stripped.upper()
+        if lowered in ("TRUE", "1"):
+            return True
+        if lowered in ("FALSE", "0"):
+            return False
+        raise RuntimeAbasicError(
+            "TypeException",
+            f"INPUT: '{text}' is not a valid BOOLEAN", line)
 
     def exec_IfStmt(self, stmt, scope):
         for cond, body in stmt.branches:
@@ -1707,10 +1802,22 @@ def _fmod_positive(left, right):
     return result
 
 
+def _try_number(text):
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
 def run_source(source: str, script_path: str | None = None, out=None,
-               program_args: list[str] | None = None) -> Interpreter:
+               program_args: list[str] | None = None,
+               stdin=None) -> Interpreter:
     program = Parser(tokenize(source)).parse_program()
     interp = Interpreter(program, script_path, out=out,
-                         program_args=program_args)
+                         program_args=program_args, stdin=stdin)
     interp.run()
     return interp

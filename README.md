@@ -228,6 +228,33 @@ SOUND 880, 9.1          ' half second octave up
 When a program ends with an error, the CLI plays a short beep along
 with the error report.
 
+### Console input: INPUT
+
+**INPUT** reads a line from the keyboard in console runs, as in QBasic:
+
+```basic
+DEFSTR name
+DEFINT age
+INPUT "Name: ", name        ' prints the prompt as-is
+INPUT "Age: "; age          ' ';' appends a question mark
+PRINT "Hello " + name
+```
+
+Without a prompt, INPUT prints `? `. Values are converted to each
+variable's declared type — STRING, INTEGER, NUMBER or BOOLEAN
+(TRUE/FALSE/1/0); invalid or missing values re-prompt with
+`? Redo from start`. Several variables read one line of
+comma-separated values:
+
+```basic
+DEFINT width, height
+INPUT "size (w,h): ", width, height
+```
+
+`INPUT` also assigns to list and dict elements (`INPUT xs[i]`).
+Reading past end of input (Ctrl+Z then Enter on Windows, Ctrl+D on
+Linux) raises an `IOException`.
+
 ### IMPORT
 
 **IMPORT** brings any Python module into the program. The imported name

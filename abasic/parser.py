@@ -614,6 +614,10 @@ class Parser:
             value = self.parse_expression()
             return ast.Assign(target=target, value=value, line=line)
 
+        # INPUT [prompt][,|;] target [, target...]: console input.
+        if isinstance(target, ast.NameExpr) and target.name.upper() == "INPUT":
+            return self.parse_input_statement(line)
+
         # expression statement: a call like showMessage("Hello")
         if isinstance(target, (ast.CallExpr, ast.MethodCall, ast.MemberExpr,
                                ast.IndexExpr)):
@@ -653,6 +657,32 @@ class Parser:
             return ast.ExprStmt(expr=target, line=line)
 
         raise self.error(f"unexpected {self._describe(tok)}")
+
+    def parse_input_statement(self, line: int) -> ast.InputStmt:
+        prompt = None
+        question = False
+        if self.peek().type == "STRING":
+            prompt = self.parse_expression()
+            tok = self.peek()
+            if tok.type == "," or (tok.type == ";" and tok.value == ";"):
+                question = tok.type == ";"
+                self.next()
+        targets = []
+        while not self.at_end_of_statement():
+            target = self.parse_postfix_expression(self.parse_primary())
+            if not isinstance(target, (ast.NameExpr, ast.IndexExpr)):
+                raise self.error("INPUT target must be a variable")
+            targets.append(target)
+            if self.peek().type == ",":
+                self.next()
+                if self.at_end_of_statement():
+                    break
+                continue
+            break
+        if not targets:
+            raise self.error("INPUT needs at least one variable")
+        return ast.InputStmt(prompt=prompt, question=question,
+                             targets=targets, line=line)
 
     def _dotted_path(self, member: ast.MemberExpr) -> str | None:
         parts = []

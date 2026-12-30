@@ -475,6 +475,9 @@ class Runtime:
         print(" ".join(abasic_repr(v) for v in args),
               file=self.interp.out)
 
+    def input_raw(self, prompt, question, types, line=0):
+        return self.interp._input_read(prompt or "", question, types, line)
+
     # ---------------------------------------------------------- statements
     def win(self, name, width, height, title, line=0):
         gui = self.interp.ensure_gui(line)

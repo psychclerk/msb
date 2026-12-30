@@ -327,6 +327,22 @@ class SemanticChecker:
             raise CompileError("invalid assignment target", stmt.line)
         self.check_expr(stmt.value, scope, in_loop, in_callable)
 
+    def check_InputStmt(self, stmt, scope, in_loop, in_callable, block):
+        if stmt.prompt is not None:
+            self.check_expr(stmt.prompt, scope, in_loop, in_callable)
+        if not stmt.targets:
+            raise CompileError("INPUT needs at least one variable", stmt.line)
+        for target in stmt.targets:
+            if isinstance(target, ast.NameExpr):
+                if not scope.declared(target.name):
+                    raise CompileError(
+                        f"variable '{target.name}' is not declared",
+                        stmt.line)
+            elif isinstance(target, ast.IndexExpr):
+                self.check_expr(target, scope, in_loop, in_callable)
+            else:
+                raise CompileError("invalid INPUT target", stmt.line)
+
     def check_IfStmt(self, stmt, scope, in_loop, in_callable, block):
         for cond, body in stmt.branches:
             self.check_expr(cond, scope, in_loop, in_callable)
@@ -1213,6 +1229,9 @@ class _Jit:
             args = ", ".join(self.expr(arg) for arg in stmt.args)
             self.line(f"RT.print([{args}], {stmt.line})")
             return
+        if isinstance(stmt, ast.InputStmt):
+            self.input_stmt(stmt)
+            return
         if isinstance(stmt, ast.Assign):
             self.assign(stmt)
             return
@@ -1415,6 +1434,30 @@ class _Jit:
         if stmt.finally_body is not None:
             self.line("finally:")
             self.nested_block(stmt.finally_body)
+
+    def input_stmt(self, stmt):
+        prompt = self.expr(stmt.prompt) if stmt.prompt is not None \
+            else "None"
+        types = [self._input_target_type(t) for t in stmt.targets]
+        values = self.fresh("iv")
+        self.line(f"{values} = RT.input_raw({prompt}, {stmt.question!r}, "
+                  f"{types!r}, {stmt.line})")
+        for index, target in enumerate(stmt.targets):
+            if isinstance(target, ast.NameExpr):
+                self.line(f"{self.name(target)} = {values}[{index}]")
+            else:
+                obj = self.fresh("ivobj")
+                idx = self.fresh("ividx")
+                self.line(f"{obj} = {self.expr(target.obj)}")
+                self.line(f"{idx} = {self.expr(target.index)}")
+                self.line(f"RT.aset({obj}, {idx}, {values}[{index}], "
+                          f"{stmt.line})")
+
+    def _input_target_type(self, target):
+        if isinstance(target, ast.NameExpr):
+            return (self.local_types.get(target.name)
+                    or self.global_types.get(target.name))
+        return None
 
     def command_stmt(self, stmt):
         args = ", ".join(self.expr(arg) for arg in stmt.args)
