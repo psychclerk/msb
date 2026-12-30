@@ -176,7 +176,7 @@ fn scan_iter(tb: [u8], fb: [u8], tstart: u64, fstart: u64,
 fn scan_int(b: [u8], at: u64, max: u64) -> (i64, u64) {
     let acc = IntAcc { v: 0, n: 0 }
     let done = scan_int_loop(b, at, max, mut acc)
-    (done.v, done.n)
+    (done.v, at + done.n)
 }
 
 struct IntAcc {

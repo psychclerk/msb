@@ -2,4 +2,14 @@ Package {
     name: "abasic"
     version: "0.1.0"
     entry: "abasic.main"
+    deps: [
+        Dep { name: "csv", source: .Path { path: "vendor/csv" }, caps: [.Fs] }
+        Dep { name: "regex", source: .Path { path: "vendor/regex" }, caps: [] }
+        Dep { name: "zip", source: .Path { path: "vendor/zip" }, caps: [] }
+        Dep { name: "pdf", source: .Path { path: "vendor/pdf" }, caps: [] }
+        Dep { name: "bsqlite", source: .Path { path: "vendor/bsqlite" }, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Path { path: "vendor/verify" } }
+    ]
 }

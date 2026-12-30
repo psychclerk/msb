@@ -1,318 +1,390 @@
 /// Interpreter tests: parse+run ABasic snippets and check PRINT output.
 namespace abasic
 
-fn run_text(move src: str) -> Vec<str> fails { Err, ParseFail, LexFail } {
-    let body = parse(src)?
-    let prog = build_program(move body)
+fn run_text(move src: str) -> Vec<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err, ParseFail, LexFail } {
+    let parsed = parse_with_lines(src)?
+    let prog = build_program(move parsed.0, parsed.1)
     let it = Interp.new()
-    run(mut it, prog)?
-    it.out
-}
-
-fn run_text_err(move src: str) -> Interp fails { ParseFail, LexFail } {
-    let body = parse(src)?
-    let prog = build_program(move body)
-    let it = Interp.new()
-    let dummy: i64 = try {
-        run(mut it, prog)?
-        1
-    } catch {
+    let flow = run(mut it, prog) catch {
         e => {
             it.set_err(e)
-            0
+            Flow.Done
         }
     }
-    let _ = dummy
-    it
+    let _ = flow
+    let out = it.out.clone()
+    Interp.finish(move it)
+    out
+}
+
+pub struct RunErr {
+    out: Vec<str>
+    err_kind: str
+    err_msg: str
+}
+
+fn run_text_err(move src: str) -> RunErr needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { ParseFail, LexFail } {
+    let parsed = parse_with_lines(src)?
+    let prog = build_program(move parsed.0, parsed.1)
+    let it = Interp.new()
+    run(mut it, prog) catch {
+        e => {
+            it.set_err(e)
+            Flow.Done
+        }
+    }
+    let out = it.out.clone()
+    let err_kind = it.err_kind.clone()
+    let err_msg = it.err_msg.clone()
+    Interp.finish(move it)
+    RunErr { out, err_kind, err_msg }
 }
 
 test "arithmetic and precedence" {
-    let out = run_text("DEFINT x\nx = 2 + 3 * 4\nPRINT x")?
-    assert out[0] == "14"
-    let out = run_text("PRINT (2 + 3) * 4")?
-    assert out[0] == "20"
-    let out = run_text("PRINT -3 + 1")?
-    assert out[0] == "-2"
-    let out = run_text("PRINT 2 ^ 3 ^ 1")?
-    assert out[0] == "8"
+    provide { std.sys.Host } {
+        let out = run_text("DEFINT x\nx = 2 + 3 * 4\nPRINT x")?
+        assert out[0] == "14"
+        let out = run_text("PRINT (2 + 3) * 4")?
+        assert out[0] == "20"
+        let out = run_text("PRINT -3 + 1")?
+        assert out[0] == "-2"
+        let out = run_text("PRINT 2 ^ 3 ^ 1")?
+        assert out[0] == "8"
+    }
 }
 
 test "division makes a number" {
-    let out = run_text("PRINT 7 / 2")?
-    assert out[0] == "3.5"
-    let out = run_text("PRINT 10 MOD 3")?
-    assert out[0] == "1"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT 7 / 2")?
+        assert out[0] == "3.5"
+        let out = run_text("PRINT 10 MOD 3")?
+        assert out[0] == "1"
+    }
 }
 
 test "number formatting" {
-    let out = run_text("PRINT 2.5")?
-    assert out[0] == "2.5"
-    let out = run_text("PRINT 4.0 * 2.0")?
-    assert out[0] == "8.0"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT 2.5")?
+        assert out[0] == "2.5"
+        let out = run_text("PRINT 4.0 * 2.0")?
+        assert out[0] == "8.0"
+    }
 }
 
 test "string concat" {
-    let out = run_text("PRINT \"ab\" + \"cd\"")?
-    assert out[0] == "abcd"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT \"ab\" + \"cd\"")?
+        assert out[0] == "abcd"
+    }
 }
 
 test "DEFSTR and assignment types" {
-    let out = run_text("DEFSTR s\ns = \"hi\"\nPRINT s")?
-    assert out[0] == "hi"
-    let it = run_text_err("DEFINT x\nx = 1.5")?
-    assert it.err_kind == "TypeException"
+    provide { std.sys.Host } {
+        let out = run_text("DEFSTR s\ns = \"hi\"\nPRINT s")?
+        assert out[0] == "hi"
+        let it = run_text_err("DEFINT x\nx = 1.5")?
+        assert it.err_kind == "TypeException"
+    }
 }
 
 test "IF single line and blocks" {
-    let out = run_text("DEFINT x\nx = 5\nIF x > 3 THEN PRINT \"big\" ELSE PRINT \"small\"")?
-    assert out[0] == "big"
-    let src = "DEFINT x\nx = 2\nIF x > 3 THEN\n    PRINT \"big\"\nELSEIF x = 2 THEN\n    PRINT \"two\"\nELSE\n    PRINT \"other\"\nENDIF"
-    let out = run_text(src)?
-    assert out[0] == "two"
+    provide { std.sys.Host } {
+        let out = run_text("DEFINT x\nx = 5\nIF x > 3 THEN PRINT \"big\" ELSE PRINT \"small\"")?
+        assert out[0] == "big"
+        let src = "DEFINT x\nx = 2\nIF x > 3 THEN\n    PRINT \"big\"\nELSEIF x = 2 THEN\n    PRINT \"two\"\nELSE\n    PRINT \"other\"\nENDIF"
+        let out = run_text(src)?
+        assert out[0] == "two"
+    }
 }
 
 test "FOR with step and EXIT" {
-    let src = "DEFINT total\nDEFINT i\ntotal = 0\nFOR i = 1 TO 5\n    total = total + i\nNEXT\nPRINT total"
-    let out = run_text(src)?
-    assert out[0] == "15"
-    let src = "DEFINT i\nFOR i = 5 TO 1 STEP -2\n    PRINT i\nNEXT"
-    let out = run_text(src)?
-    assert out[0] == "5"
-    assert out[1] == "3"
-    assert out[2] == "1"
-    let src = "DEFINT i\nFOR i = 1 TO 10\n    IF i = 3 THEN\n        EXIT FOR\n    ENDIF\n    PRINT i\nNEXT"
-    let out = run_text(src)?
-    assert out.len() == 2
+    provide { std.sys.Host } {
+        let src = "DEFINT total\nDEFINT i\ntotal = 0\nFOR i = 1 TO 5\n    total = total + i\nNEXT\nPRINT total"
+        let out = run_text(src)?
+        assert out[0] == "15"
+        let src = "DEFINT i\nFOR i = 5 TO 1 STEP -2\n    PRINT i\nNEXT"
+        let out = run_text(src)?
+        assert out[0] == "5"
+        assert out[1] == "3"
+        assert out[2] == "1"
+        let src = "DEFINT i\nFOR i = 1 TO 10\n    IF i = 3 THEN\n        EXIT FOR\n    ENDIF\n    PRINT i\nNEXT"
+        let out = run_text(src)?
+        assert out.len() == 2
+    }
 }
 
 test "CONTINUE skips" {
-    let src = "DEFINT i\nFOR i = 1 TO 4\n    IF i = 2 THEN\n        CONTINUE FOR\n    ENDIF\n    PRINT i\nNEXT"
-    let out = run_text(src)?
-    assert out[0] == "1"
-    assert out[1] == "3"
-    assert out[2] == "4"
+    provide { std.sys.Host } {
+        let src = "DEFINT i\nFOR i = 1 TO 4\n    IF i = 2 THEN\n        CONTINUE FOR\n    ENDIF\n    PRINT i\nNEXT"
+        let out = run_text(src)?
+        assert out[0] == "1"
+        assert out[1] == "3"
+        assert out[2] == "4"
+    }
 }
 
 test "WHILE and DO/UNTIL" {
-    let src = "DEFINT n\nn = 0\nWHILE n < 3\n    n = n + 1\nENDWHILE\nPRINT n"
-    let out = run_text(src)?
-    assert out[0] == "3"
-    let src = "DEFINT n\nn = 0\nDO\n    n = n + 1\nUNTIL n >= 4\nPRINT n"
-    let out = run_text(src)?
-    assert out[0] == "4"
+    provide { std.sys.Host } {
+        let src = "DEFINT n\nn = 0\nWHILE n < 3\n    n = n + 1\nENDWHILE\nPRINT n"
+        let out = run_text(src)?
+        assert out[0] == "3"
+        let src = "DEFINT n\nn = 0\nDO\n    n = n + 1\nUNTIL n >= 4\nPRINT n"
+        let out = run_text(src)?
+        assert out[0] == "4"
+    }
 }
 
 test "SUB runs and writes global" {
-    let src = "DEFINT g\ng = 0\nSUB bump()\n    g = g + 1\nENDSUB\nbump()\nbump()\nPRINT g"
-    let out = run_text(src)?
-    assert out[0] == "2"
+    provide { std.sys.Host } {
+        let src = "DEFINT g\ng = 0\nSUB bump()\n    g = g + 1\nENDSUB\nbump()\nbump()\nPRINT g"
+        let out = run_text(src)?
+        assert out[0] == "2"
+    }
 }
 
 test "FUNCTION with defaults, keywords and recursion" {
-    let src = "FUNCTION add(a AS INTEGER, b AS INTEGER = 10) AS INTEGER\n    RETURN a + b\nENDFUNCTION\nPRINT add(1)\nPRINT add(1, 2)\nPRINT add(b = 5, a = 1)"
-    let out = run_text(src)?
-    assert out[0] == "11"
-    assert out[1] == "3"
-    assert out[2] == "6"
-    let src = "FUNCTION fact(n AS INTEGER) AS INTEGER\n    IF n <= 1 THEN\n        RETURN 1\n    ENDIF\n    RETURN n * fact(n - 1)\nENDFUNCTION\nPRINT fact(5)"
-    let out = run_text(src)?
-    assert out[0] == "120"
+    provide { std.sys.Host } {
+        let src = "FUNCTION add(a AS INTEGER, b AS INTEGER = 10) AS INTEGER\n    RETURN a + b\nENDFUNCTION\nPRINT add(1)\nPRINT add(1, 2)\nPRINT add(b = 5, a = 1)"
+        let out = run_text(src)?
+        assert out[0] == "11"
+        assert out[1] == "3"
+        assert out[2] == "6"
+        let src = "FUNCTION fact(n AS INTEGER) AS INTEGER\n    IF n <= 1 THEN\n        RETURN 1\n    ENDIF\n    RETURN n * fact(n - 1)\nENDFUNCTION\nPRINT fact(5)"
+        let out = run_text(src)?
+        assert out[0] == "120"
+    }
 }
 
 test "TRY CATCH and ERR" {
-    let src = "DEFSTR msg\nmsg = \"\"\nTRY\n    PRINT 1 / 0\nCATCH DivisionByZeroException AS e\n    msg = ERR.TYPE\nENDTRY\nPRINT msg"
-    let out = run_text(src)?
-    assert out[0] == "DivisionByZeroException"
-    let src = "TRY\n    PRINT 1 / 0\nFINALLY\n    PRINT \"finally\"\nENDTRY\nPRINT \"after\""
-    let it = run_text_err(src)?
-    assert it.out[0] == "finally"
-    assert it.err_kind == "DivisionByZeroException"
+    provide { std.sys.Host } {
+        let src = "DEFSTR msg\nmsg = \"\"\nTRY\n    PRINT 1 / 0\nCATCH DivisionByZeroException AS e\n    msg = ERR.TYPE\nENDTRY\nPRINT msg"
+        let out = run_text(src)?
+        assert out[0] == "DivisionByZeroException"
+        let src = "TRY\n    PRINT 1 / 0\nFINALLY\n    PRINT \"finally\"\nENDTRY\nPRINT \"after\""
+        let it = run_text_err(src)?
+        assert it.out[0] == "finally"
+        assert it.err_kind == "DivisionByZeroException"
+    }
 }
 
 test "CATCH ALL" {
-    let src = "TRY\n    PRINT 1 / 0\nCATCH ALL AS e\n    PRINT \"caught\"\nENDTRY"
-    let out = run_text(src)?
-    assert out[0] == "caught"
+    provide { std.sys.Host } {
+        let src = "TRY\n    PRINT 1 / 0\nCATCH ALL AS e\n    PRINT \"caught\"\nENDTRY"
+        let out = run_text(src)?
+        assert out[0] == "caught"
+    }
 }
 
 test "lists" {
-    let src = "DEFLIST xs\nxs = [1, 2, 3]\nPRINT COUNT(xs)\nxs.ADD(4)\nPRINT COUNT(xs)\nPRINT xs[0]\nPRINT xs.INDEX(2)\nxs.INSERT(1, 9)\nPRINT xs[1]\nxs.REMOVE(0)\nPRINT xs[0]"
-    let out = run_text(src)?
-    assert out[0] == "3"
-    assert out[1] == "4"
-    assert out[2] == "1"
-    assert out[3] == "1"
-    assert out[4] == "9"
-    assert out[5] == "9"
+    provide { std.sys.Host } {
+        let src = "DEFLIST xs\nxs = [1, 2, 3]\nPRINT COUNT(xs)\nxs.ADD(4)\nPRINT COUNT(xs)\nPRINT xs[0]\nPRINT xs.INDEX(2)\nxs.INSERT(1, 9)\nPRINT xs[1]\nxs.REMOVE(0)\nPRINT xs[0]"
+        let out = run_text(src)?
+        assert out[0] == "3"
+        assert out[1] == "4"
+        assert out[2] == "1"
+        assert out[3] == "1"
+        assert out[4] == "9"
+        assert out[5] == "9"
+    }
 }
 
 test "lists are by reference" {
-    let src = "DEFLIST a\na = [1]\nDEFLIST b\nb = a\na.ADD(2)\nPRINT COUNT(b)"
-    let out = run_text(src)?
-    assert out[0] == "2"
+    provide { std.sys.Host } {
+        let src = "DEFLIST a\na = [1]\nDEFLIST b\nb = a\na.ADD(2)\nPRINT COUNT(b)"
+        let out = run_text(src)?
+        assert out[0] == "2"
+    }
 }
 
 test "dicts" {
-    let src = "DEFDICT d\nd = {\"a\": 1}\nd[\"b\"] = 2\nPRINT d.COUNT()\nPRINT d[\"a\"]\nPRINT d.CONTAINS(\"b\")\nPRINT d.CONTAINS(\"z\")\nd.REMOVE(\"a\")\nPRINT d.COUNT()\nPRINT d.KEYS().COUNT()"
-    let out = run_text(src)?
-    assert out[0] == "2"
-    assert out[1] == "1"
-    assert out[2] == "TRUE"
-    assert out[3] == "FALSE"
-    assert out[4] == "1"
-    assert out[5] == "1"
+    provide { std.sys.Host } {
+        let src = "DEFDICT d\nd = {\"a\": 1}\nd[\"b\"] = 2\nPRINT d.COUNT()\nPRINT d[\"a\"]\nPRINT d.CONTAINS(\"b\")\nPRINT d.CONTAINS(\"z\")\nd.REMOVE(\"a\")\nPRINT d.COUNT()\nPRINT d.KEYS().COUNT()"
+        let out = run_text(src)?
+        assert out[0] == "2"
+        assert out[1] == "1"
+        assert out[2] == "TRUE"
+        assert out[3] == "FALSE"
+        assert out[4] == "1"
+        assert out[5] == "1"
+    }
 }
 
 test "string builtins" {
-    let out = run_text("PRINT LEFT$(\"hello\", 2)")?
-    assert out[0] == "he"
-    let out = run_text("PRINT RIGHT$(\"hello\", 3)")?
-    assert out[0] == "llo"
-    let out = run_text("PRINT MID$(\"hello world\", 6, 5)")?
-    assert out[0] == "world"
-    let out = run_text("PRINT UPPER$(\"ab\") + LOWER$(\"CD\")")?
-    assert out[0] == "ABcd"
-    let out = run_text("PRINT STRLEN(\"abcd\")")?
-    assert out[0] == "4"
-    let out = run_text("PRINT INSTR(\"hello world\", \"world\")")?
-    assert out[0] == "6"
-    let out = run_text("PRINT INSTR(\"hello\", \"xyz\")")?
-    assert out[0] == "-1"
-    let out = run_text("PRINT INSTR(1, \"aa\", \"a\")")?
-    assert out[0] == "1"
-    let out = run_text("PRINT REPLACE$(\"aXbXc\", \"X\", \"-\")")?
-    assert out[0] == "a-b-c"
-    let out = run_text("PRINT TRIM$(\"  hi  \") + \".\"")?
-    assert out[0] == "hi."
-    let out = run_text("PRINT CHR$(65)")?
-    assert out[0] == "A"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT LEFT$(\"hello\", 2)")?
+        assert out[0] == "he"
+        let out = run_text("PRINT RIGHT$(\"hello\", 3)")?
+        assert out[0] == "llo"
+        let out = run_text("PRINT MID$(\"hello world\", 6, 5)")?
+        assert out[0] == "world"
+        let out = run_text("PRINT UPPER$(\"ab\") + LOWER$(\"CD\")")?
+        assert out[0] == "ABcd"
+        let out = run_text("PRINT STRLEN(\"abcd\")")?
+        assert out[0] == "4"
+        let out = run_text("PRINT INSTR(\"hello world\", \"world\")")?
+        assert out[0] == "6"
+        let out = run_text("PRINT INSTR(\"hello\", \"xyz\")")?
+        assert out[0] == "-1"
+        let out = run_text("PRINT INSTR(1, \"aa\", \"a\")")?
+        assert out[0] == "1"
+        let out = run_text("PRINT REPLACE$(\"aXbXc\", \"X\", \"-\")")?
+        assert out[0] == "a-b-c"
+        let out = run_text("PRINT TRIM$(\"  hi  \") + \".\"")?
+        assert out[0] == "hi."
+        let out = run_text("PRINT CHR$(65)")?
+        assert out[0] == "A"
+    }
 }
 
 test "SPLIT$ and JOIN$" {
-    let src = "DEFLIST parts\nparts = SPLIT$(\"a,b,c\", \",\")\nPRINT COUNT(parts)\nPRINT parts[2]\nPRINT JOIN$(parts, \"-\")"
-    let out = run_text(src)?
-    assert out[0] == "3"
-    assert out[1] == "c"
-    assert out[2] == "a-b-c"
+    provide { std.sys.Host } {
+        let src = "DEFLIST parts\nparts = SPLIT$(\"a,b,c\", \",\")\nPRINT COUNT(parts)\nPRINT parts[2]\nPRINT JOIN$(parts, \"-\")"
+        let out = run_text(src)?
+        assert out[0] == "3"
+        assert out[1] == "c"
+        assert out[2] == "a-b-c"
+    }
 }
 
 test "STR$ and VAL" {
-    let out = run_text("PRINT STR$(42) + \"!\"")?
-    assert out[0] == "42!"
-    let out = run_text("PRINT STR$(TRUE)")?
-    assert out[0] == "TRUE"
-    let out = run_text("DEFINT n\nn = VAL(\"17\")\nPRINT n")?
-    assert out[0] == "17"
-    let out = run_text("PRINT VAL(\"2.5\")")?
-    assert out[0] == "2.5"
-    let out = run_text("PRINT VAL(\"nope\")")?
-    assert out[0] == "0"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT STR$(42) + \"!\"")?
+        assert out[0] == "42!"
+        let out = run_text("PRINT STR$(TRUE)")?
+        assert out[0] == "TRUE"
+        let out = run_text("DEFINT n\nn = VAL(\"17\")\nPRINT n")?
+        assert out[0] == "17"
+        let out = run_text("PRINT VAL(\"2.5\")")?
+        assert out[0] == "2.5"
+        let out = run_text("PRINT VAL(\"nope\")")?
+        assert out[0] == "0"
+    }
 }
 
 test "TYPEOF and IS* predicates" {
-    let out = run_text("PRINT TYPEOF(1) + \" \" + TYPEOF(1.5) + \" \" + TYPEOF(\"s\")")?
-    assert out[0] == "INTEGER NUMBER STRING"
-    let out = run_text("PRINT ISNUMBER(1)")?
-    assert out[0] == "TRUE"
-    let out = run_text("PRINT ISSTRING(\"s\")")?
-    assert out[0] == "TRUE"
-    let out = run_text("PRINT ISNULL(NULL)")?
-    assert out[0] == "TRUE"
-    let out = run_text("PRINT ISBOOLEAN(TRUE)")?
-    assert out[0] == "TRUE"
-    let out = run_text("PRINT ISLIST([1])")?
-    assert out[0] == "TRUE"
-    let out = run_text("PRINT ISDICT({\"a\": 1})")?
-    assert out[0] == "TRUE"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT TYPEOF(1) + \" \" + TYPEOF(1.5) + \" \" + TYPEOF(\"s\")")?
+        assert out[0] == "INTEGER NUMBER STRING"
+        let out = run_text("PRINT ISNUMBER(1)")?
+        assert out[0] == "TRUE"
+        let out = run_text("PRINT ISSTRING(\"s\")")?
+        assert out[0] == "TRUE"
+        let out = run_text("PRINT ISNULL(NULL)")?
+        assert out[0] == "TRUE"
+        let out = run_text("PRINT ISBOOLEAN(TRUE)")?
+        assert out[0] == "TRUE"
+        let out = run_text("PRINT ISLIST([1])")?
+        assert out[0] == "TRUE"
+        let out = run_text("PRINT ISDICT({\"a\": 1})")?
+        assert out[0] == "TRUE"
+    }
 }
 
 test "math builtins and constants" {
-    let out = run_text("PRINT ABS(-4)")?
-    assert out[0] == "4"
-    let out = run_text("PRINT SGN(-9)")?
-    assert out[0] == "-1"
-    let out = run_text("PRINT INT(2.7) + INT(-2.2)")?
-    assert out[0] == "-1"
-    let out = run_text("PRINT SQR(16.0)")?
-    assert out[0] == "4.0"
-    let out = run_text("PRINT MIN(3, 1, 2) + MAX(3, 1, 2)")?
-    assert out[0] == "4"
-    let out = run_text("PRINT PI > 3.14 AND PI < 3.142")?
-    assert out[0] == "TRUE"
-    let out = run_text("PRINT MATH.POW(2, 8)")?
-    assert out[0] == "256.0"
-    let out = run_text("PRINT ABS(MATH.HYPOT(3, 4) - 5) < 0.000001")?
-    assert out[0] == "TRUE"
-    let out = run_text("DEFNUM r\nr = MATH.RANDOM(1, 10)\nPRINT r >= 1 AND r <= 10")?
-    assert out[0] == "TRUE"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT ABS(-4)")?
+        assert out[0] == "4"
+        let out = run_text("PRINT SGN(-9)")?
+        assert out[0] == "-1"
+        let out = run_text("PRINT INT(2.7) + INT(-2.2)")?
+        assert out[0] == "-1"
+        let out = run_text("PRINT SQR(16.0)")?
+        assert out[0] == "4.0"
+        let out = run_text("PRINT MIN(3, 1, 2) + MAX(3, 1, 2)")?
+        assert out[0] == "4"
+        let out = run_text("PRINT PI > 3.14 AND PI < 3.142")?
+        assert out[0] == "TRUE"
+        let out = run_text("PRINT MATH.POW(2, 8)")?
+        assert out[0] == "256.0"
+        let out = run_text("PRINT ABS(MATH.HYPOT(3, 4) - 5) < 0.000001")?
+        assert out[0] == "TRUE"
+        let out = run_text("DEFNUM r\nr = MATH.RANDOM(1, 10)\nPRINT r >= 1 AND r <= 10")?
+        assert out[0] == "TRUE"
+    }
 }
 
 test "STRING module functions" {
-    let out = run_text("PRINT STRING.REPEAT(\"ab\", 3)")?
-    assert out[0] == "ababab"
-    let out = run_text("PRINT STRING.REVERSE(\"abc\")")?
-    assert out[0] == "cba"
-    let out = run_text("PRINT STRING.FORMAT(\"x={0} y={1}\", 1, \"two\")")?
-    assert out[0] == "x=1 y=two"
-    let out = run_text("PRINT STRING.UPPER(\"ab\") + \" \" + STRING.LOWER(\"AB\")")?
-    assert out[0] == "AB ab"
-    let out = run_text("PRINT STRING.TONUMBER(\"3.5\")")?
-    assert out[0] == "3.5"
-    let out = run_text("PRINT STRING.LEN(\"abcd\")")?
-    assert out[0] == "4"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT STRING.REPEAT(\"ab\", 3)")?
+        assert out[0] == "ababab"
+        let out = run_text("PRINT STRING.REVERSE(\"abc\")")?
+        assert out[0] == "cba"
+        let out = run_text("PRINT STRING.FORMAT(\"x={0} y={1}\", 1, \"two\")")?
+        assert out[0] == "x=1 y=two"
+        let out = run_text("PRINT STRING.UPPER(\"ab\") + \" \" + STRING.LOWER(\"AB\")")?
+        assert out[0] == "AB ab"
+        let out = run_text("PRINT STRING.TONUMBER(\"3.5\")")?
+        assert out[0] == "3.5"
+        let out = run_text("PRINT STRING.LEN(\"abcd\")")?
+        assert out[0] == "4"
+    }
 }
 
 test "string interpolation" {
-    let src = "DEFSTR who\nwho = \"world\"\nPRINT \"hello $$who and $${1 + 2}\""
-    let out = run_text(src)?
-    assert out[0] == "hello world and 3"
-    let out = run_text("DEFINT n\nn = 7\nPRINT \"n=$$n\"")?
-    assert out[0] == "n=7"
+    provide { std.sys.Host } {
+        let src = "DEFSTR who\nwho = \"world\"\nPRINT \"hello $$who and $${1 + 2}\""
+        let out = run_text(src)?
+        assert out[0] == "hello world and 3"
+        let out = run_text("DEFINT n\nn = 7\nPRINT \"n=$$n\"")?
+        assert out[0] == "n=7"
+    }
 }
 
 test "CONST declarations" {
-    let src = "CONST MAX = 10\nDEFINT x\nx = MAX\nPRINT x"
-    let out = run_text(src)?
-    assert out[0] == "10"
-    let it = run_text_err("CONST MAX = 10\nMAX = 5")?
-    assert it.err_kind == "CompileError"
+    provide { std.sys.Host } {
+        let src = "CONST MAX = 10\nDEFINT x\nx = MAX\nPRINT x"
+        let out = run_text(src)?
+        assert out[0] == "10"
+        let it = run_text_err("CONST MAX = 10\nMAX = 5")?
+        assert it.err_kind == "CompileError"
+    }
 }
 
 test "NULL handling" {
-    let out = run_text("PRINT NULL")?
-    assert out[0] == "NULL"
-    let it = run_text_err("DEFINT x\nx = NULL\nPRINT x + 1")?
-    assert it.err_kind == "TypeException"
+    provide { std.sys.Host } {
+        let out = run_text("PRINT NULL")?
+        assert out[0] == "NULL"
+        let it = run_text_err("DEFINT x\nx = NULL\nPRINT x + 1")?
+        assert it.err_kind == "TypeException"
+    }
 }
 
 test "DIVISION by zero fails" {
-    let it = run_text_err("PRINT 5 / 0")?
-    assert it.err_kind == "DivisionByZeroException"
-    let it = run_text_err("PRINT 5 MOD 0")?
-    assert it.err_kind == "DivisionByZeroException"
+    provide { std.sys.Host } {
+        let it = run_text_err("PRINT 5 / 0")?
+        assert it.err_kind == "DivisionByZeroException"
+        let it = run_text_err("PRINT 5 MOD 0")?
+        assert it.err_kind == "DivisionByZeroException"
+    }
 }
 
 test "index errors" {
-    let it = run_text_err("DEFLIST xs\nxs = [1]\nPRINT xs[5]")?
-    assert it.err_kind == "IndexException"
-    let it = run_text_err("DEFDICT d\nPRINT d[\"nope\"]")?
-    assert it.err_kind == "KeyException"
+    provide { std.sys.Host } {
+        let it = run_text_err("DEFLIST xs\nxs = [1]\nPRINT xs[5]")?
+        assert it.err_kind == "IndexException"
+        let it = run_text_err("DEFDICT d\nPRINT d[\"nope\"]")?
+        assert it.err_kind == "KeyException"
+    }
 }
 
 test "lexer rejects bad input" {
-    let ok = try {
-        run_text("PRINT 1 $$ 2")?
-        false
-    } catch {
-        LexFail.Bad { .. } => true
-        ParseFail.Bad { .. } => false
-        _ => ?
+    provide { std.sys.Host } {
+        let ok = try {
+            run_text("PRINT 1 $$ 2")?
+            false
+        } catch {
+            LexFail.Bad { .. } => true
+            ParseFail.Bad { .. } => false
+            _ => ?
+        }
+        assert ok
     }
-    assert ok
 }
 
 
 test "recursion keeps scopes separate" {
-    let out = run_text("FUNCTION fib(n AS INTEGER) AS INTEGER\n    IF n < 2 THEN\n        RETURN n\n    ENDIF\n    RETURN fib(n - 1) + fib(n - 2)\nENDFUNCTION\nPRINT fib(10)")?
-    assert out[0] == "55"
+    provide { std.sys.Host } {
+        let out = run_text("FUNCTION fib(n AS INTEGER) AS INTEGER\n    IF n < 2 THEN\n        RETURN n\n    ENDIF\n    RETURN fib(n - 1) + fib(n - 2)\nENDFUNCTION\nPRINT fib(10)")?
+        assert out[0] == "55"
+    }
 }

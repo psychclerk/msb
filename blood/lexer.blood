@@ -34,6 +34,7 @@ pub enum Tok {
     Gt
     Le
     Ge
+    Ellipsis
 }
 
 pub struct Lexer {
@@ -70,6 +71,9 @@ pub fn lex(move src: str) -> Vec<Tok> fails { LexFail } {
                 let last = out.pop() catch {
                     std.NotFound => .Semi
                 }
+                if last is .Ellipsis {
+                    continue
+                }
                 if last is .Newline || last is .Semi {
                     out.push(last)
                 } else {
@@ -82,7 +86,14 @@ pub fn lex(move src: str) -> Vec<Tok> fails { LexFail } {
         } else if c == '\'' {
             lx.skip_line()
         } else if c == '"' {
-            out.push(.Str(lx.read_string()?))
+            if lx.peek_at(lx.pos + 1) == '"' && lx.peek_at(lx.pos + 2) == '"' {
+                out.push(.Str(lx.read_heredoc()?))
+            } else {
+                out.push(.Str(lx.read_string()?))
+            }
+        } else if c == '.' && lx.peek_at(lx.pos + 1) == '.' && lx.peek_at(lx.pos + 2) == '.' {
+            lx.pos += 3
+            out.push(.Ellipsis)
         } else if is_digit_b(c) || (c == '.' && is_digit_b(lx.peek_at(lx.pos + 1))) {
             out.push(lx.read_number()?)
         } else if is_alpha_b(c) {
@@ -142,7 +153,8 @@ fn Lexer.read_string(mut lx: Lexer) -> str fails { LexFail } {
             } else if e == '"' {
                 out.push("\"")
             } else if e == '$' {
-                out.push("$")
+                out.push(std.text.from_scalar(36u32))
+                out.push(std.text.from_scalar(36u32))
             } else {
                 fail LexFail.Bad { msg: "unknown escape", line: lx.line }
             }
@@ -153,6 +165,51 @@ fn Lexer.read_string(mut lx: Lexer) -> str fails { LexFail } {
         }
     }
     fail LexFail.Bad { msg: "unterminated string", line: start_line }
+}
+
+/// A triple-quoted heredoc: raw text (no escapes, no interpolation) up
+/// to the closing triple quote.
+fn Lexer.read_heredoc(mut lx: Lexer) -> str fails { LexFail } {
+    let start_line = lx.line
+    lx.pos += 3
+    let start = lx.pos
+    while lx.pos < lx.src.len() {
+        if lx.peek() == '"' && lx.peek_at(lx.pos + 1) == '"' && lx.peek_at(lx.pos + 2) == '"' {
+            let text = lx.slice_text(start, lx.pos)
+            lx.pos += 3
+            let b: [u8] = text
+            let nl: u64 = 0
+            let _ = nl
+            let k: u64 = 0
+            let _ = k
+            count_lines(b)
+            return text
+        }
+        if lx.peek() == '\n' {
+            lx.line += 1
+        }
+        lx.pos += 1
+    }
+    fail LexFail.Bad { msg: "unterminated triple-quoted string", line: start_line }
+}
+
+fn count_lines(b: [u8]) -> u64 {
+    let n: u64 = 0
+    let _ = n
+    let i: u64 = 0
+    let _ = i
+    let c = count_nl(b, 0)
+    c
+}
+
+fn count_nl(b: [u8], at: u64) -> u64 {
+    if at >= b.len() {
+        return 0
+    }
+    if b[at] == '\n' {
+        return 1 + count_nl(b, at + 1)
+    }
+    count_nl(b, at + 1)
 }
 
 /// Byte length of the UTF-8 character at pos.

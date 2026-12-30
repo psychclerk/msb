@@ -1,0 +1,19 @@
+{
+  "allow": [
+    "silent_catch",
+    "empty_catch_swallow",
+    "clone_in_loop",
+    "silent_try_discard",
+    "needless_clone",
+    "map_double_probe",
+    "unmarked_copy",
+    "unused_fails",
+    "unused_local",
+    "unused_pure_result",
+    "large_copy_struct",
+    "reverse_pop_drain",
+    "manual_for_else",
+    "swappable_str_params",
+    "while_push_grow"
+  ]
+}

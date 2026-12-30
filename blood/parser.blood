@@ -53,6 +53,8 @@ pub enum Expr {
     Call(str, Vec<Arg>)
     Method(Box<Expr>, str, Vec<Arg>)
     Interp(Vec<InterpPart>)
+    New(str, Vec<Arg>)
+    Me
 }
 
 pub enum Stmt {
@@ -70,9 +72,24 @@ pub enum Stmt {
     TryBlock(Vec<Stmt>, Vec<CatchClause>, Option<Vec<Stmt>>)
     SubDecl(str, Vec<Param>, Vec<Stmt>)
     FuncDecl(str, Vec<Param>, Option<str>, Vec<Stmt>)
-    Command(str, Vec<Expr>)
+    Command(str, Vec<Arg>)
     ExprStmt(Expr)
+    Import(Vec<ImportSpec>)
+    OpenFileStmt(str, Expr, Expr)
+    CloseFileStmt(str)
+    WriteFileStmt(str, Expr)
+    GuiStmt(str, Vec<Arg>)
+    EndStmt
+    EventDeclStmt(str, str, Vec<Stmt>)
+    AppEventDeclStmt(str, Vec<Stmt>)
+    ClassDeclStmt(str, Option<str>, Vec<Stmt>)
+    ModuleDeclStmt(str, Vec<Stmt>)
     Nop
+}
+
+pub struct ImportSpec {
+    dotted: str
+    alias: Option<str>
 }
 
 struct Parser {
@@ -175,20 +192,29 @@ fn Parser.expect_kw(mut p: Parser, kw: str) fails { ParseFail } {
 
 /// Entry point: parse source into a statement list.
 pub fn parse(move src: str) -> Vec<Stmt> fails { LexFail, ParseFail } {
+    let parsed = parse_with_lines(move src)?
+    parsed.0
+}
+
+/// The program body plus each top-level statement's 1-based source line.
+pub fn parse_with_lines(move src: str) -> (Vec<Stmt>, Vec<u64>) fails { LexFail, ParseFail } {
     let toks = lex(src)?
     toks.push(.Newline)
     toks.push(.Newline)
     let p = Parser { toks, pos: 0 }
     let body: Vec<Stmt> = []
+    let lines: Vec<u64> = []
     p.skip_separators()
     while !p.at_eof() {
+        let line = p.line()
         let stmts = p.parse_statement()?
         for s in move stmts {
             body.push(s)
+            lines.push(line)
         }
         p.skip_separators()
     }
-    body
+    (body, lines)
 }
 
 /// One statement, or several separated by ';'.
@@ -226,6 +252,12 @@ fn def_type_for(kw: str) -> str {
         "TIME"
     } else if kw == "DEFDATETIME" {
         "DATETIME"
+    } else if kw == "DEFBYTES" {
+        "BYTES"
+    } else if kw == "DEFFILE" {
+        "FILE"
+    } else if kw == "DEFDB" {
+        "DB"
     } else {
         "OBJECT"
     }
@@ -238,7 +270,8 @@ fn Parser.parse_single_statement(mut p: Parser) -> Stmt fails { ParseFail } {
     let up = p.upper()
     if up == "DEFINT" || up == "DEFNUM" || up == "DEFSTR" || up == "DEFBOOL"
         || up == "DEFLIST" || up == "DEFDICT" || up == "DEFDATE"
-        || up == "DEFTIME" || up == "DEFDATETIME" || up == "DEFOBJ" {
+        || up == "DEFTIME" || up == "DEFDATETIME" || up == "DEFOBJ"
+        || up == "DEFBYTES" || up == "DEFFILE" || up == "DEFDB" {
         return p.parse_var_decl(up)?
     }
     if up == "CONST" {
@@ -289,14 +322,230 @@ fn Parser.parse_single_statement(mut p: Parser) -> Stmt fails { ParseFail } {
     if up == "FUNCTION" {
         return p.parse_function()?
     }
-    if up == "WAIT" || up == "END" {
+    if up == "CLASS" {
+        return p.parse_class()?
+    }
+    if up == "MODULE" {
+        return p.parse_module()?
+    }
+    if up == "SUBID" {
+        return p.parse_subid()?
+    }
+    if up == "SUBAPP" {
+        return p.parse_subapp()?
+    }
+    if up == "IMPORT" {
+        return p.parse_import()?
+    }
+    if up == "OPENFILE" {
         p.advance()
-        return .Nop
+        let var = p.ident_here()?
+        p.advance()
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        }
+        let path = p.parse_expression()?
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        }
+        let mode = p.parse_expression()?
+        return .OpenFileStmt(var, path, mode)
+    }
+    if up == "CLOSEFILE" {
+        p.advance()
+        let var = p.ident_here()?
+        return .CloseFileStmt(var)
+    }
+    if up == "WRITEFILE" {
+        p.advance()
+        let var = p.ident_here()?
+        p.advance()
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        }
+        let value = p.parse_expression()?
+        return .WriteFileStmt(var, value)
+    }
+    if up == "WIN" {
+        p.advance()
+        let args: Vec<Arg> = []
+        let k: u64 = 0
+        while k < 4 && !p.at_end_of_stmt() {
+            let v = p.parse_expression()?
+            args.push(Arg { name: Option.None, value: v })
+            k += 1
+        }
+        return .GuiStmt("WIN", args)
+    }
+    if up == "WCONTROL" {
+        p.advance()
+        let ctype = p.ident_here()?
+        p.advance()
+        let args: Vec<Arg> = []
+        let k: u64 = 0
+        while k < 6 && !p.at_end_of_stmt() {
+            let v = p.parse_expression()?
+            args.push(Arg { name: Option.None, value: v })
+            k += 1
+        }
+        return .GuiStmt("WCONTROL:$ctype", args)
+    }
+    if up == "WAIT" {
+        p.advance()
+        return .GuiStmt("WAIT", [])
+    }
+    if up == "END" {
+        p.advance()
+        return .EndStmt
+    }
+    if up == "MESSAGEBOX" {
+        if p.peek_is_dot_after(1) {
+            return p.parse_identifier_statement()?
+        }
+        p.advance()
+        let args = p.parse_argument_list()?
+        let argv: Vec<Arg> = []
+        for v in move args {
+            argv.push(Arg { name: Option.None, value: v })
+        }
+        return .GuiStmt("MESSAGEBOX", argv)
     }
     if p.toks[p.pos] is .Ident(_) {
         return p.parse_identifier_statement()?
     }
     fail p.error("unexpected token")
+}
+
+fn Parser.parse_class(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let name = p.ident_here()?
+    p.advance()
+    let extends: Option<str> = Option.None
+    if p.at_kw("EXTENDS") {
+        p.advance()
+        extends = .Some(p.ident_here()?)
+        p.advance()
+    }
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("ENDCLASS") {
+        if p.at_eof() {
+            fail p.error("expected ENDCLASS")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    .ClassDeclStmt(name, extends, body)
+}
+
+fn Parser.parse_module(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let name = p.ident_here()?
+    p.advance()
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("ENDMODULE") {
+        if p.at_eof() {
+            fail p.error("expected ENDMODULE")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    .ModuleDeclStmt(name, body)
+}
+
+fn Parser.parse_subid(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let target: str = if p.toks[p.pos] is .Str(s) {
+        s.clone()
+    } else {
+        p.ident_here()?
+    }
+    p.advance()
+    if !p.at_kw("ON") {
+        fail p.error("expected ON")
+    }
+    let event = p.upper()
+    if event == "" {
+        fail p.error("expected event name after ON")
+    }
+    p.advance()
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("ENDSUB") {
+        if p.at_eof() {
+            fail p.error("expected ENDSUB")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    .EventDeclStmt(target, event, body)
+}
+
+fn Parser.parse_subapp(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    if !p.at_kw("ON") {
+        fail p.error("expected ON")
+    }
+    p.advance()
+    let ev = p.upper()
+    if ev != "START" && ev != "EXIT" {
+        fail p.error("SUBAPP event must be START or EXIT")
+    }
+    p.advance()
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("ENDSUB") {
+        if p.at_eof() {
+            fail p.error("expected ENDSUB")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    .AppEventDeclStmt(ev, body)
+}
+
+fn Parser.parse_import(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let mods: Vec<ImportSpec> = []
+    while true {
+        let dotted = p.ident_here()?
+        while !p.at_eof() && (p.toks[p.pos] is .Dot) {
+            p.advance()
+            let part = p.ident_here()?
+            p.advance()
+            dotted = "$dotted.$part"
+        }
+        let alias: Option<str> = Option.None
+        if p.at_kw("AS") {
+            p.advance()
+            alias = .Some(p.ident_here()?)
+            p.advance()
+        }
+        mods.push(ImportSpec { dotted, alias })
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        } else {
+            break
+        }
+    }
+    .Import(mods)
 }
 
 fn Parser.expect_loop_kind(mut p: Parser) -> str fails { ParseFail } {
@@ -548,7 +797,8 @@ fn parse_type_name(mut p: Parser) -> str fails { ParseFail } {
     let t = p.upper()
     if t == "INTEGER" || t == "NUMBER" || t == "STRING" || t == "BOOLEAN"
         || t == "LIST" || t == "DICT" || t == "DATE" || t == "TIME"
-        || t == "DATETIME" || t == "OBJECT" {
+        || t == "DATETIME" || t == "OBJECT" || t == "BYTES" || t == "FILE"
+        || t == "DB" || t == "MODULE" {
         p.advance()
         return t
     }
@@ -718,28 +968,20 @@ fn Parser.parse_identifier_statement(mut p: Parser) -> Stmt fails { ParseFail } 
     }
     match move target {
         .Call(name, args) => {
-            let vals: Vec<Expr> = []
-            for a in move args {
-                vals.push(a.value)
-            }
             if p.at_end_of_stmt() || (p.toks[p.pos] is .Semi) {
-                return .Command(ascii_upper(name), vals)
+                return .Command(ascii_upper(name), args)
             }
             fail p.error("unexpected token after call")
         }
         .Method(obj, name, args) => {
-            let vals: Vec<Expr> = []
-            for a in move args {
-                vals.push(a.value)
-            }
             let base = module_base(obj)
             if base != "" {
                 let path = "$base.$name"
                 if p.at_end_of_stmt() || (p.toks[p.pos] is .Semi) {
-                    return .Command(ascii_upper(path), vals)
+                    return .Command(ascii_upper(path), args)
                 }
             }
-            .ExprStmt(.Method(obj, name, wrap_args(move vals)))
+            .ExprStmt(.Method(obj, name, args))
         }
         .Member(obj, name) => {
             let path = dotted_path_of(obj, name)
@@ -748,7 +990,11 @@ fn Parser.parse_identifier_statement(mut p: Parser) -> Stmt fails { ParseFail } 
                     return .Command(ascii_upper(path), [])
                 }
                 let vals = p.parse_argument_list()?
-                return .Command(ascii_upper(path), vals)
+                let argv: Vec<Arg> = []
+                for v in move vals {
+                    argv.push(Arg { name: Option.None, value: v })
+                }
+                return .Command(ascii_upper(path), argv)
             }
             .ExprStmt(.Member(obj, name))
         }
@@ -758,7 +1004,11 @@ fn Parser.parse_identifier_statement(mut p: Parser) -> Stmt fails { ParseFail } 
             }
             let args = p.parse_argument_list()?
             if args.len() > 0 {
-                return .Command(ascii_upper(name), args)
+                let argv: Vec<Arg> = []
+                for v in move args {
+                    argv.push(Arg { name: Option.None, value: v })
+                }
+                return .Command(ascii_upper(name), argv)
             }
             .ExprStmt(.Name(name))
         }
@@ -1099,10 +1349,19 @@ fn Parser.parse_primary(mut p: Parser) -> Expr fails { ParseFail } {
             return .Null
         }
         if up == "NEW" {
-            fail p.error("classes are not supported by the Blood port")
+            p.advance()
+            let cname = p.ident_here()?
+            p.advance()
+            let args: Vec<Arg> = []
+            if !p.at_eof() && (p.toks[p.pos] is .LParen) {
+                p.advance()
+                args = p.parse_call_args_open()?
+            }
+            return .New(cname, args)
         }
         if up == "ME" {
-            fail p.error("ME is not supported by the Blood port")
+            p.advance()
+            return .Me
         }
         p.advance()
         return .Name(name.clone())
