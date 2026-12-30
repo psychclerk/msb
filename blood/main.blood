@@ -1,0 +1,69 @@
+/// ABasic entry point: run a .bas file given as the first argument.
+///
+///     blood run .            # no argument prints usage
+///     blood run . script.bas
+namespace abasic
+
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let path = ""
+    for a in args {
+        if a.len() > 4 && a[a.len() - 4..a.len()] == ".bas" {
+            path = a.clone()
+        }
+    }
+    if path == "" {
+        std.sys.Stdio.write_out("usage: abasic <script.bas>\n")?
+        return
+    }
+    let src = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("abasic: cannot read '$path'\n")?
+            return
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.write_out("abasic: '$path' is not valid UTF-8\n")?
+            return
+        }
+    }
+    let body = parse(src) catch {
+        ParseFail.Bad { msg, line } => {
+            std.sys.Stdio.write_out("abasic: syntax error at line $line: $msg\n")?
+            return
+        }
+        LexFail.Bad { msg, line } => {
+            std.sys.Stdio.write_out("abasic: lex error at line $line: $msg\n")?
+            return
+        }
+    }
+    let prog = build_program(move body)
+    let it = Interp.new()
+    let outcome: i64 = try {
+        let f = run(mut it, prog)?
+        match f {
+            .ExitLoop(_) => {
+                it.err_kind = "CompileError"
+                it.err_msg = "EXIT without a loop"
+                0
+            }
+            .ContinueLoop(_) => {
+                it.err_kind = "CompileError"
+                it.err_msg = "CONTINUE without a loop"
+                0
+            }
+            _ => 1
+        }
+    } catch {
+        e => {
+            it.set_err(e)
+            0
+        }
+    }
+    let lines = it.out
+    for line in lines {
+        std.sys.Stdio.write_out("$line\n")?
+    }
+    if outcome == 0 {
+        std.sys.Stdio.write_out("${it.err_kind}: ${it.err_msg}\n")?
+    }
+}

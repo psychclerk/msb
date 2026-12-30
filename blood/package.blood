@@ -1,0 +1,5 @@
+Package {
+    name: "abasic"
+    version: "0.1.0"
+    entry: "abasic.main"
+}

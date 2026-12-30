@@ -1,0 +1,284 @@
+/// Lexer for ABasic source.
+///
+/// Handles: `'` comments, quoted strings with escapes (kept raw here;
+/// interpolation is split by the parser), `"""` heredocs, the `...` line
+/// continuation, semicolons, numbers, identifiers (case kept), operators,
+/// and newlines as statement separators.
+namespace abasic
+
+@derive(std.Eq, std.Show)
+pub enum Tok {
+    Ident(str)      // variable, keyword text kept original case
+    Int(i64)
+    Num(f64)
+    Str(str)        // raw content with escapes resolved
+    Newline
+    Semi
+    Plus
+    Minus
+    Star
+    Slash
+    Caret
+    LParen
+    RParen
+    LBracket
+    RBracket
+    Comma
+    Colon
+    Dot
+    LBrace
+    RBrace
+    Eq
+    Neq
+    Lt
+    Gt
+    Le
+    Ge
+}
+
+pub struct Lexer {
+    src: str
+    pos: u64
+    line: u64
+}
+
+pub enum LexFail {
+    Bad { msg: str, line: u64 }
+}
+
+fn is_digit_b(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+fn is_alpha_b(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+fn is_alnum_b(c: u8) -> bool {
+    is_alpha_b(c) || is_digit_b(c) || c == '$'
+}
+
+pub fn lex(move src: str) -> Vec<Tok> fails { LexFail } {
+    let lx = Lexer { src, pos: 0, line: 1 }
+    let out: Vec<Tok> = []
+    while lx.pos < lx.src.len() {
+        let c = lx.peek()
+        if c == '\n' {
+            lx.pos += 1
+            lx.line += 1
+            if out.len() > 0 {
+                let last = out.pop() catch {
+                    std.NotFound => .Semi
+                }
+                if last is .Newline || last is .Semi {
+                    out.push(last)
+                } else {
+                    out.push(last)
+                    out.push(.Newline)
+                }
+            }
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            lx.pos += 1
+        } else if c == '\'' {
+            lx.skip_line()
+        } else if c == '"' {
+            out.push(.Str(lx.read_string()?))
+        } else if is_digit_b(c) || (c == '.' && is_digit_b(lx.peek_at(lx.pos + 1))) {
+            out.push(lx.read_number()?)
+        } else if is_alpha_b(c) {
+            out.push(lx.read_ident())
+        } else {
+            out.push(lx.read_operator()?)
+        }
+    }
+    out
+}
+
+fn Lexer.peek(lx: view Lexer) -> u8 {
+    lx.src.byte(lx.pos)
+}
+
+fn Lexer.peek_at(lx: view Lexer, at: u64) -> u8 {
+    if at < lx.src.len() {
+        lx.src.byte(at)
+    } else {
+        0
+    }
+}
+
+fn Lexer.skip_line(mut lx: Lexer) {
+    while lx.pos < lx.src.len() && lx.peek() != '\n' {
+        lx.pos += 1
+    }
+}
+
+/// A quoted string literal with escapes resolved. Interpolation
+/// ($name and ${expr}) stays raw; the parser splits it.
+fn Lexer.read_string(mut lx: Lexer) -> str fails { LexFail } {
+    let start_line = lx.line
+    lx.pos += 1
+    let out = ""
+    while lx.pos < lx.src.len() {
+        let c = lx.peek()
+        if c == '"' {
+            lx.pos += 1
+            return out
+        }
+        if c == '\\' {
+            lx.pos += 1
+            if lx.pos >= lx.src.len() {
+                fail LexFail.Bad { msg: "unterminated escape", line: lx.line }
+            }
+            let e = lx.peek()
+            lx.pos += 1
+            if e == 'n' {
+                out.push("\n")
+            } else if e == 't' {
+                out.push("\t")
+            } else if e == 'r' {
+                out.push("\r")
+            } else if e == '\\' {
+                out.push("\\")
+            } else if e == '"' {
+                out.push("\"")
+            } else if e == '$' {
+                out.push("$")
+            } else {
+                fail LexFail.Bad { msg: "unknown escape", line: lx.line }
+            }
+        } else {
+            let ch_len = lx.char_len_at(lx.pos)
+            out.push(lx.src[lx.pos..lx.pos + ch_len])
+            lx.pos += ch_len
+        }
+    }
+    fail LexFail.Bad { msg: "unterminated string", line: start_line }
+}
+
+/// Byte length of the UTF-8 character at pos.
+fn Lexer.char_len_at(lx: view Lexer, at: u64) -> u64 {
+    let c = lx.peek_at(at)
+    if c < 0x80 {
+        1
+    } else if c < 0xE0 {
+        2
+    } else if c < 0xF0 {
+        3
+    } else {
+        4
+    }
+}
+
+fn Lexer.read_number(mut lx: Lexer) -> Tok fails { LexFail } {
+    let start = lx.pos
+    let is_float = false
+    while lx.pos < lx.src.len() {
+        let c = lx.peek()
+        if is_digit_b(c) {
+            lx.pos += 1
+        } else if c == '.' && !is_float && is_digit_b(lx.peek_at(lx.pos + 1)) {
+            is_float = true
+            lx.pos += 1
+        } else {
+            break
+        }
+    }
+    let text = lx.src[start..lx.pos]
+    if is_float {
+        let parsed = std.num.parse_f64(text) catch {
+            std.Malformed { .. } => fail LexFail.Bad { msg: "bad number", line: lx.line }
+        }
+        .Num(parsed)
+    } else {
+        let parsed = std.num.parse_i64(text) catch {
+            std.Malformed { .. } | std.Overflow => fail LexFail.Bad { msg: "bad number", line: lx.line }
+        }
+        .Int(parsed)
+    }
+}
+
+fn Lexer.read_ident(mut lx: Lexer) -> Tok {
+    let start = lx.pos
+    while lx.pos < lx.src.len() {
+        let c = lx.peek()
+        if is_alnum_b(c) {
+            lx.pos += 1
+        } else {
+            break
+        }
+    }
+    .Ident(lx.slice_text(start, lx.pos))
+}
+
+/// An owned copy of src[start..end]: a plain -> str result owns its bytes.
+fn Lexer.slice_text(lx: view Lexer, start: u64, end: u64) -> str {
+    lx.src[start..end]
+}
+
+fn Lexer.read_operator(mut lx: Lexer) -> Tok fails { LexFail } {
+    let c = lx.peek()
+    let two = lx.peek_at(lx.pos + 1)
+    if c == '<' && two == '>' {
+        lx.pos += 2
+        .Neq
+    } else if c == '<' && two == '=' {
+        lx.pos += 2
+        .Le
+    } else if c == '>' && two == '=' {
+        lx.pos += 2
+        .Ge
+    } else if c == '<' {
+        lx.pos += 1
+        .Lt
+    } else if c == '>' {
+        lx.pos += 1
+        .Gt
+    } else if c == '+' {
+        lx.pos += 1
+        .Plus
+    } else if c == '-' {
+        lx.pos += 1
+        .Minus
+    } else if c == '*' {
+        lx.pos += 1
+        .Star
+    } else if c == '/' {
+        lx.pos += 1
+        .Slash
+    } else if c == '^' {
+        lx.pos += 1
+        .Caret
+    } else if c == '(' {
+        lx.pos += 1
+        .LParen
+    } else if c == ')' {
+        lx.pos += 1
+        .RParen
+    } else if c == '[' {
+        lx.pos += 1
+        .LBracket
+    } else if c == ']' {
+        lx.pos += 1
+        .RBracket
+    } else if c == ',' {
+        lx.pos += 1
+        .Comma
+    } else if c == ':' {
+        lx.pos += 1
+        .Colon
+    } else if c == '.' {
+        lx.pos += 1
+        .Dot
+    } else if c == '{' {
+        lx.pos += 1
+        .LBrace
+    } else if c == '}' {
+        lx.pos += 1
+        .RBrace
+    } else if c == '=' {
+        lx.pos += 1
+        .Eq
+    } else {
+        fail LexFail.Bad { msg: "unexpected character", line: lx.line }
+    }
+}

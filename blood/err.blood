@@ -1,0 +1,41 @@
+/// ABasic runtime failures: the CATCH kinds and the ERR object.
+namespace abasic
+
+@derive(std.Eq, std.Show)
+pub enum Err {
+    DivisionByZero { msg: str }
+    Type { msg: str }
+    Key { msg: str }
+    Index { msg: str }
+    NullReference { msg: str }
+    Value { msg: str }
+    Argument { msg: str }
+    Compile { msg: str }
+}
+
+    /// The ABasic exception kind name a CATCH clause matches.
+    pub fn kind(e: view Err) -> str {
+        match e {
+            .DivisionByZero(_) => "DivisionByZeroException"
+            .Type(_) => "TypeException"
+            .Key(_) => "KeyException"
+            .Index(_) => "IndexException"
+            .NullReference(_) => "NullReferenceException"
+            .Value(_) => "ValueException"
+            .Argument(_) => "ArgumentException"
+            .Compile(_) => "CompileError"
+        }
+    }
+
+    pub fn message(e: view Err) -> str {
+        match e {
+            .DivisionByZero(m) => m.clone()
+            .Type(m) => m.clone()
+            .Key(m) => m.clone()
+            .Index(m) => m.clone()
+            .NullReference(m) => m.clone()
+            .Value(m) => m.clone()
+            .Argument(m) => m.clone()
+            .Compile(m) => m.clone()
+        }
+    }

@@ -1,0 +1,1309 @@
+/// Parser for ABasic: builds the AST from the token stream.
+///
+/// Covers the core language: DEF* declarations, CONST, assignment, PRINT,
+/// IF/ELSEIF/ELSE (single and multi line), FOR/STEP, WHILE, DO/UNTIL,
+/// EXIT/CONTINUE, RETURN, SUB, FUNCTION, TRY/CATCH/FINALLY, command
+/// statements, list and dict literals and string interpolation.
+namespace abasic
+
+pub enum ParseFail {
+    Bad { msg: str, line: u64 }
+}
+
+pub enum InterpPart {
+    Text(str)
+    Sub(Box<Expr>)
+}
+
+pub struct Arg {
+    name: Option<str>
+    value: Expr
+}
+
+pub struct Branch {
+    cond: Expr
+    body: Vec<Stmt>
+}
+
+pub struct CatchClause {
+    kind: str
+    var: Option<str>
+    body: Vec<Stmt>
+}
+
+pub struct Param {
+    name: str
+    ptype: Option<str>
+    default: Option<Expr>
+}
+
+pub enum Expr {
+    Int(i64)
+    Num(f64)
+    Str(str)
+    Bool(bool)
+    Null
+    Name(str)
+    List(Vec<Expr>)
+    Dict(Vec<str>, Vec<Expr>)
+    Unary(str, Box<Expr>)
+    Binary(str, Box<Expr>, Box<Expr>)
+    Index(Box<Expr>, Box<Expr>)
+    Member(Box<Expr>, str)
+    Call(str, Vec<Arg>)
+    Method(Box<Expr>, str, Vec<Arg>)
+    Interp(Vec<InterpPart>)
+}
+
+pub enum Stmt {
+    VarDecl(str, Vec<str>)
+    ConstDecl(str, Expr)
+    Assign(Expr, Expr)
+    Print(Vec<Expr>)
+    If(Vec<Branch>, Option<Vec<Stmt>>)
+    ForLoop(str, Expr, Expr, Option<Expr>, Vec<Stmt>)
+    WhileLoop(Expr, Vec<Stmt>)
+    DoUntil(Vec<Stmt>, Expr)
+    ExitLoop(str)
+    ContinueLoop(str)
+    ReturnStmt(Option<Expr>)
+    TryBlock(Vec<Stmt>, Vec<CatchClause>, Option<Vec<Stmt>>)
+    SubDecl(str, Vec<Param>, Vec<Stmt>)
+    FuncDecl(str, Vec<Param>, Option<str>, Vec<Stmt>)
+    Command(str, Vec<Expr>)
+    ExprStmt(Expr)
+    Nop
+}
+
+struct Parser {
+    toks: Vec<Tok>
+    pos: u64
+}
+
+/// ASCII-only uppercase; ABasic keywords and builtin names are ASCII.
+pub fn ascii_upper(s: str) -> str {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        let c = b[i]
+        if c >= 'a' && c <= 'z' {
+            out.push(c - 32)
+        } else {
+            out.push(c)
+        }
+    }
+    std.text.from_utf8_slice(out) catch {
+        std.Malformed { .. } => s.clone()
+    }
+}
+
+fn Tok.upper_text(t: view Tok) -> str {
+    if t is .Ident(name) {
+        ascii_upper(name)
+    } else {
+        ""
+    }
+}
+
+/// 1-based source line of the parser's current position (error path only).
+fn Parser.line(p: view Parser) -> u64 {
+    let n = 1
+    for i in 0..p.pos {
+        if p.toks[i] is .Newline {
+            n += 1
+        }
+    }
+    n
+}
+
+fn Parser.advance(mut p: Parser) {
+    if p.pos + 1 < p.toks.len() {
+        p.pos += 1
+    } else {
+        p.pos = p.toks.len()
+    }
+}
+
+fn Parser.at_eof(p: view Parser) -> bool {
+    p.pos >= p.toks.len()
+}
+
+/// An owned clone of the current token.
+fn Parser.cur(p: view Parser) -> Tok {
+    p.toks[p.pos].clone()
+}
+
+/// Uppercase text of the current Ident token, "" otherwise.
+fn Parser.upper(p: view Parser) -> str {
+    if p.at_eof() {
+        ""
+    } else {
+        p.toks[p.pos].upper_text()
+    }
+}
+
+fn Parser.at_kw(p: view Parser, kw: str) -> bool {
+    p.upper() == kw
+}
+
+fn Parser.at_end_of_stmt(p: view Parser) -> bool {
+    p.at_eof() || (p.toks[p.pos] is .Newline)
+}
+
+fn Parser.skip_separators(mut p: Parser) {
+    while !p.at_eof() {
+        if p.toks[p.pos] is .Newline {
+            p.advance()
+        } else if p.toks[p.pos] is .Semi {
+            p.advance()
+        } else {
+            break
+        }
+    }
+}
+
+fn Parser.error(p: view Parser, move msg: str) -> ParseFail {
+    ParseFail.Bad { msg, line: p.line() }
+}
+
+fn Parser.expect_kw(mut p: Parser, kw: str) fails { ParseFail } {
+    if !p.at_kw(kw) {
+        fail p.error("expected '$kw'")
+    }
+    p.advance()
+}
+
+/// Entry point: parse source into a statement list.
+pub fn parse(move src: str) -> Vec<Stmt> fails { LexFail, ParseFail } {
+    let toks = lex(src)?
+    toks.push(.Newline)
+    toks.push(.Newline)
+    let p = Parser { toks, pos: 0 }
+    let body: Vec<Stmt> = []
+    p.skip_separators()
+    while !p.at_eof() {
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    body
+}
+
+/// One statement, or several separated by ';'.
+fn Parser.parse_statement(mut p: Parser) -> Vec<Stmt> fails { ParseFail } {
+    let first = p.parse_single_statement()?
+    let out: Vec<Stmt> = []
+    out.push(first)
+    while !p.at_eof() && (p.toks[p.pos] is .Semi) {
+        p.advance()
+        if p.at_end_of_stmt() {
+            break
+        }
+        let nxt = p.parse_single_statement()?
+        out.push(nxt)
+    }
+    out
+}
+
+fn def_type_for(kw: str) -> str {
+    if kw == "DEFINT" {
+        "INTEGER"
+    } else if kw == "DEFNUM" {
+        "NUMBER"
+    } else if kw == "DEFSTR" {
+        "STRING"
+    } else if kw == "DEFBOOL" {
+        "BOOLEAN"
+    } else if kw == "DEFLIST" {
+        "LIST"
+    } else if kw == "DEFDICT" {
+        "DICT"
+    } else if kw == "DEFDATE" {
+        "DATE"
+    } else if kw == "DEFTIME" {
+        "TIME"
+    } else if kw == "DEFDATETIME" {
+        "DATETIME"
+    } else {
+        "OBJECT"
+    }
+}
+
+fn Parser.parse_single_statement(mut p: Parser) -> Stmt fails { ParseFail } {
+    if p.at_eof() {
+        return .Nop
+    }
+    let up = p.upper()
+    if up == "DEFINT" || up == "DEFNUM" || up == "DEFSTR" || up == "DEFBOOL"
+        || up == "DEFLIST" || up == "DEFDICT" || up == "DEFDATE"
+        || up == "DEFTIME" || up == "DEFDATETIME" || up == "DEFOBJ" {
+        return p.parse_var_decl(up)?
+    }
+    if up == "CONST" {
+        return p.parse_const_decl()?
+    }
+    if up == "IF" {
+        return p.parse_if()?
+    }
+    if up == "FOR" {
+        return p.parse_for()?
+    }
+    if up == "WHILE" {
+        return p.parse_while()?
+    }
+    if up == "DO" {
+        return p.parse_do()?
+    }
+    if up == "EXIT" {
+        p.advance()
+        let which = p.expect_loop_kind()?
+        return .ExitLoop(which)
+    }
+    if up == "CONTINUE" {
+        p.advance()
+        let which = p.expect_loop_kind()?
+        return .ContinueLoop(which)
+    }
+    if up == "RETURN" {
+        p.advance()
+        if p.at_end_of_stmt() {
+            return .ReturnStmt(Option.None)
+        }
+        let value = p.parse_expression()?
+        return .ReturnStmt(.Some(value))
+    }
+    if up == "PRINT" {
+        if p.peek_is_dot_after(1) {
+            return p.parse_identifier_statement()?
+        }
+        return p.parse_print()?
+    }
+    if up == "TRY" {
+        return p.parse_try()?
+    }
+    if up == "SUB" {
+        return p.parse_sub()?
+    }
+    if up == "FUNCTION" {
+        return p.parse_function()?
+    }
+    if up == "WAIT" || up == "END" {
+        p.advance()
+        return .Nop
+    }
+    if p.toks[p.pos] is .Ident(_) {
+        return p.parse_identifier_statement()?
+    }
+    fail p.error("unexpected token")
+}
+
+fn Parser.expect_loop_kind(mut p: Parser) -> str fails { ParseFail } {
+    let up = p.upper()
+    if up == "FOR" || up == "WHILE" || up == "DO" {
+        p.advance()
+        return up
+    }
+    fail p.error("expected FOR, WHILE or DO")
+}
+
+fn Parser.peek_is_dot_after(p: view Parser, off: u64) -> bool {
+    let at = p.pos + off
+    if at < p.toks.len() {
+        p.toks[at] is .Dot
+    } else {
+        false
+    }
+}
+
+fn Parser.ident_here(p: view Parser) -> str fails { ParseFail } {
+    let t = p.cur()
+    if t is .Ident(n) {
+        n
+    } else {
+        fail p.error("expected a name")
+    }
+}
+
+fn Parser.parse_var_decl(mut p: Parser, kw: str) -> Stmt fails { ParseFail } {
+    p.advance()
+    let names: Vec<str> = []
+    while true {
+        let name = p.ident_here()?
+        names.push(name)
+        p.advance()
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        } else {
+            break
+        }
+    }
+    .VarDecl(def_type_for(kw), names)
+}
+
+fn Parser.parse_const_decl(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let name = p.ident_here()?
+    p.advance()
+    if p.at_eof() || !(p.toks[p.pos] is .Eq) {
+        fail p.error("expected '=' after CONST name")
+    }
+    p.advance()
+    let value = p.parse_expression()?
+    .ConstDecl(name, value)
+}
+
+fn Parser.parse_if(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let cond = p.parse_expression()?
+    p.expect_kw("THEN")?
+    if !p.at_end_of_stmt() {
+        let then_body = p.parse_statement()?
+        if p.at_kw("ELSE") {
+            p.advance()
+            let eb = p.parse_statement()?
+            return .If(single_branch(move cond, move then_body), .Some(eb))
+        }
+        return .If(single_branch(move cond, move then_body), Option.None)
+    }
+    p.skip_separators()
+    let then_body: Vec<Stmt> = []
+    while !p.at_kw("ELSEIF") && !p.at_kw("ELSE") && !p.at_kw("ENDIF") {
+        if p.at_eof() {
+            fail p.error("expected ENDIF")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            then_body.push(s)
+        }
+        p.skip_separators()
+    }
+    let branches = single_branch(move cond, move then_body)
+    let else_body: Option<Vec<Stmt>> = Option.None
+    while true {
+        if p.at_kw("ELSEIF") {
+            p.advance()
+            let c = p.parse_expression()?
+            p.expect_kw("THEN")?
+            p.skip_separators()
+            let b: Vec<Stmt> = []
+            while !p.at_kw("ELSEIF") && !p.at_kw("ELSE") && !p.at_kw("ENDIF") {
+                if p.at_eof() {
+                    fail p.error("expected ENDIF")
+                }
+                let stmts = p.parse_statement()?
+                for s in move stmts {
+                    b.push(s)
+                }
+                p.skip_separators()
+            }
+            branches.push(Branch { cond: c, body: b })
+        } else if p.at_kw("ELSE") {
+            p.advance()
+            p.skip_separators()
+            let eb: Vec<Stmt> = []
+            while !p.at_kw("ENDIF") {
+                if p.at_eof() {
+                    fail p.error("expected ENDIF")
+                }
+                let stmts = p.parse_statement()?
+                for s in move stmts {
+                    eb.push(s)
+                }
+                p.skip_separators()
+            }
+            p.advance()
+            return .If(branches, .Some(eb))
+        } else {
+            p.advance()
+            break
+        }
+    }
+    .If(branches, else_body)
+}
+
+fn single_branch(move cond: Expr, move body: Vec<Stmt>) -> Vec<Branch> {
+    let out: Vec<Branch> = []
+    out.push(Branch { cond, body })
+    out
+}
+
+fn Parser.parse_for(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let var = p.ident_here()?
+    p.advance()
+    if p.at_eof() || !(p.toks[p.pos] is .Eq) {
+        fail p.error("expected '=' in FOR")
+    }
+    p.advance()
+    let start = p.parse_expression()?
+    p.expect_kw("TO")?
+    let stop = p.parse_expression()?
+    let step: Option<Expr> = Option.None
+    if p.at_kw("STEP") {
+        p.advance()
+        step = .Some(p.parse_expression()?)
+    }
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("NEXT") {
+        if p.at_eof() {
+            fail p.error("expected NEXT")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    if p.toks[p.pos] is .Ident(_) {
+        p.advance()
+    }
+    .ForLoop(var, start, stop, step, body)
+}
+
+fn Parser.parse_while(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let cond = p.parse_expression()?
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("ENDWHILE") {
+        if p.at_eof() {
+            fail p.error("expected ENDWHILE")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    .WhileLoop(cond, body)
+}
+
+fn Parser.parse_do(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("UNTIL") {
+        if p.at_eof() {
+            fail p.error("expected UNTIL after DO block")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    let cond = p.parse_expression()?
+    .DoUntil(body, cond)
+}
+
+fn Parser.parse_params(mut p: Parser) -> Vec<Param> fails { ParseFail } {
+    let params: Vec<Param> = []
+    if p.at_eof() || !(p.toks[p.pos] is .LParen) {
+        fail p.error("expected '('")
+    }
+    p.advance()
+    if !p.at_eof() && (p.toks[p.pos] is .RParen) {
+        p.advance()
+        return params
+    }
+    while true {
+        let name = p.ident_here()?
+        p.advance()
+        let ptype: Option<str> = Option.None
+        if p.at_kw("AS") {
+            p.advance()
+            let t = p.upper()
+            if t == "" {
+                fail p.error("unknown parameter type")
+            }
+            p.advance()
+            ptype = .Some(t)
+        }
+        let default: Option<Expr> = Option.None
+        if !p.at_eof() && (p.toks[p.pos] is .Eq) {
+            p.advance()
+            default = .Some(p.parse_expression()?)
+        }
+        params.push(Param { name, ptype, default })
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        } else {
+            break
+        }
+    }
+    if p.at_eof() || !(p.toks[p.pos] is .RParen) {
+        fail p.error("expected ')'")
+    }
+    p.advance()
+    params
+}
+
+fn parse_type_name(mut p: Parser) -> str fails { ParseFail } {
+    let t = p.upper()
+    if t == "INTEGER" || t == "NUMBER" || t == "STRING" || t == "BOOLEAN"
+        || t == "LIST" || t == "DICT" || t == "DATE" || t == "TIME"
+        || t == "DATETIME" || t == "OBJECT" {
+        p.advance()
+        return t
+    }
+    fail p.error("unknown type '$t'")
+}
+
+fn Parser.parse_function(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let name = p.ident_here()?
+    p.advance()
+    let params = p.parse_params()?
+    let return_type: Option<str> = Option.None
+    if p.at_kw("AS") {
+        p.advance()
+        return_type = .Some(parse_type_name(mut p)?)
+    }
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("ENDFUNCTION") {
+        if p.at_eof() {
+            fail p.error("expected ENDFUNCTION")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    .FuncDecl(name, params, return_type, body)
+}
+
+fn Parser.parse_sub(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let name = p.ident_here()?
+    p.advance()
+    let params: Vec<Param> = []
+    if !p.at_eof() && (p.toks[p.pos] is .LParen) {
+        params = p.parse_params()?
+    }
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("ENDSUB") {
+        if p.at_eof() {
+            fail p.error("expected ENDSUB")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    p.advance()
+    .SubDecl(name, params, body)
+}
+
+fn Parser.parse_try(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    p.skip_separators()
+    let body: Vec<Stmt> = []
+    while !p.at_kw("CATCH") && !p.at_kw("FINALLY") && !p.at_kw("ENDTRY") {
+        if p.at_eof() {
+            fail p.error("expected CATCH, FINALLY or ENDTRY")
+        }
+        let stmts = p.parse_statement()?
+        for s in move stmts {
+            body.push(s)
+        }
+        p.skip_separators()
+    }
+    let catches: Vec<CatchClause> = []
+    let finally_body: Option<Vec<Stmt>> = Option.None
+    while true {
+        if p.at_kw("CATCH") {
+            p.advance()
+            let kind = p.expect_exception_type()?
+            p.advance()
+            let var: Option<str> = Option.None
+            if p.at_kw("AS") {
+                p.advance()
+                let v = p.ident_here()?
+                var = .Some(v)
+                p.advance()
+            }
+            p.skip_separators()
+            let cbody: Vec<Stmt> = []
+            while !p.at_kw("CATCH") && !p.at_kw("FINALLY") && !p.at_kw("ENDTRY") {
+                if p.at_eof() {
+                    fail p.error("expected CATCH, FINALLY or ENDTRY")
+                }
+                let stmts = p.parse_statement()?
+                for s in move stmts {
+                    cbody.push(s)
+                }
+                p.skip_separators()
+            }
+            catches.push(CatchClause { kind, var, body: cbody })
+        } else if p.at_kw("FINALLY") {
+            p.advance()
+            p.skip_separators()
+            let fb: Vec<Stmt> = []
+            while !p.at_kw("ENDTRY") {
+                if p.at_eof() {
+                    fail p.error("expected ENDTRY")
+                }
+                let stmts = p.parse_statement()?
+                for s in move stmts {
+                    fb.push(s)
+                }
+                p.skip_separators()
+            }
+            p.advance()
+            return .TryBlock(body, catches, .Some(fb))
+        } else {
+            p.advance()
+            break
+        }
+    }
+    .TryBlock(body, catches, finally_body)
+}
+
+/// CATCH needs an exception type: an identifier starting uppercase.
+fn Parser.expect_exception_type(p: view Parser) -> str fails { ParseFail } {
+    let t = p.cur()
+    if t is .Ident(n) {
+        let nb: [u8] = n
+        if nb.len() > 0 && nb[0] >= 'A' && nb[0] <= 'Z' {
+            return n
+        }
+    }
+    fail p.error("expected exception type after CATCH")
+}
+
+fn Parser.parse_print(mut p: Parser) -> Stmt fails { ParseFail } {
+    p.advance()
+    let args: Vec<Expr> = []
+    if !p.at_end_of_stmt() {
+        args.push(p.parse_expression()?)
+        while !p.at_eof() {
+            if p.toks[p.pos] is .Comma {
+                p.advance()
+                if p.at_end_of_stmt() {
+                    break
+                }
+                args.push(p.parse_expression()?)
+            } else if p.toks[p.pos] is .Semi {
+                p.advance()
+                if p.at_end_of_stmt() {
+                    break
+                }
+                args.push(p.parse_expression()?)
+            } else {
+                break
+            }
+        }
+    }
+    .Print(args)
+}
+
+/// Assignment, expression statement, or command statement.
+fn Parser.parse_identifier_statement(mut p: Parser) -> Stmt fails { ParseFail } {
+    let target = p.parse_postfix(p.parse_primary()?)?
+    if !p.at_eof() && (p.toks[p.pos] is .Eq) {
+        p.advance()
+        let value = p.parse_expression()?
+        return .Assign(target, value)
+    }
+    match move target {
+        .Call(name, args) => {
+            let vals: Vec<Expr> = []
+            for a in move args {
+                vals.push(a.value)
+            }
+            if p.at_end_of_stmt() || (p.toks[p.pos] is .Semi) {
+                return .Command(ascii_upper(name), vals)
+            }
+            fail p.error("unexpected token after call")
+        }
+        .Method(obj, name, args) => {
+            let vals: Vec<Expr> = []
+            for a in move args {
+                vals.push(a.value)
+            }
+            let base = module_base(obj)
+            if base != "" {
+                let path = "$base.$name"
+                if p.at_end_of_stmt() || (p.toks[p.pos] is .Semi) {
+                    return .Command(ascii_upper(path), vals)
+                }
+            }
+            .ExprStmt(.Method(obj, name, wrap_args(move vals)))
+        }
+        .Member(obj, name) => {
+            let path = dotted_path_of(obj, name)
+            if path != "" && is_upper_path(path) {
+                if p.at_end_of_stmt() || (p.toks[p.pos] is .Semi) {
+                    return .Command(ascii_upper(path), [])
+                }
+                let vals = p.parse_argument_list()?
+                return .Command(ascii_upper(path), vals)
+            }
+            .ExprStmt(.Member(obj, name))
+        }
+        .Name(name) => {
+            if p.at_end_of_stmt() || (p.toks[p.pos] is .Semi) {
+                return .ExprStmt(.Name(name))
+            }
+            let args = p.parse_argument_list()?
+            if args.len() > 0 {
+                return .Command(ascii_upper(name), args)
+            }
+            .ExprStmt(.Name(name))
+        }
+        other => {
+            if p.at_end_of_stmt() || (p.toks[p.pos] is .Semi) {
+                return .ExprStmt(other)
+            }
+            fail p.error("unexpected token in statement")
+        }
+    }
+}
+
+/// Base name of a Module-style method target: "STRING" in STRING.REPEAT(..),
+/// "" when the target is not Name uppercase-rooted.
+fn module_base(obj: view Box<Expr>) -> str {
+    if obj.view() is .Name(n) {
+        let nb: [u8] = n
+        if nb.len() > 0 && nb[0] >= 'A' && nb[0] <= 'Z' {
+            return n
+        }
+    }
+    ""
+}
+
+fn wrap_args(move vals: Vec<Expr>) -> Vec<Arg> {
+    let out: Vec<Arg> = []
+    for v in move vals {
+        out.push(Arg { name: Option.None, value: v })
+    }
+    out
+}
+
+/// "A.B.C" for a Member chain ending at this name, "" when not a path.
+fn dotted_path_of(obj: view Box<Expr>, name: str) -> str {
+    let rest = dotted_path(obj.view())
+    if rest == "" {
+        ""
+    } else {
+        "$rest.$name"
+    }
+}
+
+/// "A.B.C" for a Member chain rooted at a Name, "" otherwise.
+fn dotted_path(e: view Expr) -> str {
+    if e is .Member(obj, name) {
+        dotted_path_of(obj, name)
+    } else if e is .Name(n) {
+        n.clone()
+    } else {
+        ""
+    }
+}
+
+/// Owned copy of the name when e is a bare Name, "" otherwise.
+fn name_of(e: view Expr) -> str {
+    if e is .Name(n) {
+        n.clone()
+    } else {
+        ""
+    }
+}
+
+fn is_upper_path(path: str) -> bool {
+    let ok = true
+    let b: [u8] = path
+    let at_start = true
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == '.' {
+            at_start = true
+        } else if at_start {
+            if !(c >= 'A' && c <= 'Z') {
+                ok = false
+            }
+            at_start = false
+        }
+    }
+    ok
+}
+
+fn Parser.parse_argument_list(mut p: Parser) -> Vec<Expr> fails { ParseFail } {
+    let args: Vec<Expr> = []
+    while !p.at_end_of_stmt() && !(p.toks[p.pos] is .Semi) {
+        if args.len() > 0 {
+            if p.toks[p.pos] is .Comma {
+                p.advance()
+                if p.at_end_of_stmt() {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        args.push(p.parse_expression()?)
+    }
+    args
+}
+
+// -- expressions -----------------------------------------------------------
+
+fn Parser.parse_expression(mut p: Parser) -> Expr fails { ParseFail } {
+    p.parse_or()?
+}
+
+fn Parser.parse_or(mut p: Parser) -> Expr fails { ParseFail } {
+    let left = p.parse_and()?
+    while p.at_kw("OR") {
+        p.advance()
+        let right = p.parse_and()?
+        left = .Binary("OR", Box.new(left), Box.new(right))
+    }
+    left
+}
+
+fn Parser.parse_and(mut p: Parser) -> Expr fails { ParseFail } {
+    let left = p.parse_not()?
+    while p.at_kw("AND") {
+        p.advance()
+        let right = p.parse_not()?
+        left = .Binary("AND", Box.new(left), Box.new(right))
+    }
+    left
+}
+
+fn Parser.parse_not(mut p: Parser) -> Expr fails { ParseFail } {
+    if p.at_kw("NOT") {
+        p.advance()
+        let operand = p.parse_not()?
+        return .Unary("NOT", Box.new(operand))
+    }
+    p.parse_comparison()?
+}
+
+fn Parser.parse_comparison(mut p: Parser) -> Expr fails { ParseFail } {
+    let left = p.parse_additive()?
+    if p.at_eof() {
+        return left
+    }
+    let t = p.cur()
+    let op = if t is .Eq {
+        "="
+    } else if t is .Neq {
+        "<>"
+    } else if t is .Lt {
+        "<"
+    } else if t is .Gt {
+        ">"
+    } else if t is .Le {
+        "<="
+    } else if t is .Ge {
+        ">="
+    } else {
+        ""
+    }
+    if op == "" {
+        return left
+    }
+    p.advance()
+    let right = p.parse_additive()?
+    .Binary(op, Box.new(left), Box.new(right))
+}
+
+fn Parser.parse_additive(mut p: Parser) -> Expr fails { ParseFail } {
+    let left = p.parse_term()?
+    while !p.at_eof() {
+        if p.toks[p.pos] is .Plus {
+            p.advance()
+            let right = p.parse_term()?
+            left = .Binary("+", Box.new(left), Box.new(right))
+        } else if p.toks[p.pos] is .Minus {
+            p.advance()
+            let right = p.parse_term()?
+            left = .Binary("-", Box.new(left), Box.new(right))
+        } else {
+            break
+        }
+    }
+    left
+}
+
+fn Parser.parse_term(mut p: Parser) -> Expr fails { ParseFail } {
+    let left = p.parse_unary()?
+    while !p.at_eof() {
+        if p.toks[p.pos] is .Star {
+            p.advance()
+            let right = p.parse_unary()?
+            left = .Binary("*", Box.new(left), Box.new(right))
+        } else if p.toks[p.pos] is .Slash {
+            p.advance()
+            let right = p.parse_unary()?
+            left = .Binary("/", Box.new(left), Box.new(right))
+        } else if p.at_kw("MOD") {
+            p.advance()
+            let right = p.parse_unary()?
+            left = .Binary("MOD", Box.new(left), Box.new(right))
+        } else {
+            break
+        }
+    }
+    left
+}
+
+fn Parser.parse_unary(mut p: Parser) -> Expr fails { ParseFail } {
+    if !p.at_eof() {
+        if p.toks[p.pos] is .Minus {
+            p.advance()
+            let operand = p.parse_unary()?
+            return .Unary("-", Box.new(operand))
+        }
+        if p.toks[p.pos] is .Plus {
+            p.advance()
+            return p.parse_unary()?
+        }
+    }
+    p.parse_power()?
+}
+
+fn Parser.parse_power(mut p: Parser) -> Expr fails { ParseFail } {
+    let base = p.parse_postfix(p.parse_primary()?)?
+    if !p.at_eof() && (p.toks[p.pos] is .Caret) {
+        p.advance()
+        let exponent = p.parse_unary()?
+        return .Binary("^", Box.new(base), Box.new(exponent))
+    }
+    base
+}
+
+fn Parser.parse_postfix(mut p: Parser, move expr: Expr) -> Expr fails { ParseFail } {
+    let out = expr
+    while !p.at_eof() {
+        if p.toks[p.pos] is .Dot {
+            p.advance()
+            let name = p.ident_here()?
+            p.advance()
+            if !p.at_eof() && (p.toks[p.pos] is .LParen) {
+                p.advance()
+                let args = p.parse_call_args_open()?
+                out = .Method(Box.new(out), name, args)
+            } else {
+                out = .Member(Box.new(out), name)
+            }
+        } else if p.toks[p.pos] is .LBracket {
+            p.advance()
+            let index = p.parse_expression()?
+            if p.at_eof() || !(p.toks[p.pos] is .RBracket) {
+                fail p.error("expected ']'")
+            }
+            p.advance()
+            out = .Index(Box.new(out), Box.new(index))
+        } else if p.toks[p.pos] is .LParen {
+            let callee = name_of(out)
+            if callee != "" {
+                p.advance()
+                let args = p.parse_call_args_open()?
+                out = .Call(callee, args)
+            } else {
+                break
+            }
+        } else {
+            break
+        }
+    }
+    out
+}
+
+/// Call arguments after the '(' has been consumed.
+fn Parser.parse_call_args_open(mut p: Parser) -> Vec<Arg> fails { ParseFail } {
+    let args: Vec<Arg> = []
+    if !p.at_eof() && (p.toks[p.pos] is .RParen) {
+        p.advance()
+        return args
+    }
+    while true {
+        let arg = p.parse_one_arg()?
+        args.push(arg)
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        } else {
+            break
+        }
+    }
+    if p.at_eof() || !(p.toks[p.pos] is .RParen) {
+        fail p.error("expected ')'")
+    }
+    p.advance()
+    args
+}
+
+fn Parser.parse_one_arg(mut p: Parser) -> Arg fails { ParseFail } {
+    let t = p.cur()
+    if t is .Ident(name) {
+        let at = p.pos + 1
+        if at < p.toks.len() {
+            if p.toks[at] is .Eq {
+                let up = ascii_upper(name)
+                if up != "AND" && up != "OR" && up != "NOT" && up != "MOD" {
+                    p.advance()
+                    p.advance()
+                    let value = p.parse_expression()?
+                    return Arg { name: .Some(name), value }
+                }
+            }
+        }
+    }
+    let value = p.parse_expression()?
+    Arg { name: Option.None, value }
+}
+
+fn Parser.parse_primary(mut p: Parser) -> Expr fails { ParseFail } {
+    if p.at_eof() {
+        fail p.error("unexpected end of input in expression")
+    }
+    let t = p.cur()
+    if t is .Int(v) {
+        p.advance()
+        return .Int(v)
+    }
+    if t is .Num(v) {
+        p.advance()
+        return .Num(v)
+    }
+    if t is .Str(raw) {
+        p.advance()
+        return split_interpolation(raw.clone())?
+    }
+    if t is .Ident(name) {
+        let up = ascii_upper(name)
+        if up == "TRUE" {
+            p.advance()
+            return .Bool(true)
+        }
+        if up == "FALSE" {
+            p.advance()
+            return .Bool(false)
+        }
+        if up == "NULL" {
+            p.advance()
+            return .Null
+        }
+        if up == "NEW" {
+            fail p.error("classes are not supported by the Blood port")
+        }
+        if up == "ME" {
+            fail p.error("ME is not supported by the Blood port")
+        }
+        p.advance()
+        return .Name(name.clone())
+    }
+    if t is .LParen {
+        p.advance()
+        let inner = p.parse_expression()?
+        if p.at_eof() || !(p.toks[p.pos] is .RParen) {
+            fail p.error("expected ')'")
+        }
+        p.advance()
+        return inner
+    }
+    if t is .LBracket {
+        return p.parse_list_literal()?
+    }
+    if t is .LBrace {
+        return p.parse_dict_literal()?
+    }
+    fail p.error("unexpected token in expression")
+}
+
+fn Parser.parse_list_literal(mut p: Parser) -> Expr fails { ParseFail } {
+    p.advance()
+    let items: Vec<Expr> = []
+    if !p.at_eof() && (p.toks[p.pos] is .RBracket) {
+        p.advance()
+        return .List(items)
+    }
+    while true {
+        items.push(p.parse_expression()?)
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        } else {
+            break
+        }
+    }
+    if p.at_eof() || !(p.toks[p.pos] is .RBracket) {
+        fail p.error("expected ']'")
+    }
+    p.advance()
+    .List(items)
+}
+
+fn Parser.parse_dict_literal(mut p: Parser) -> Expr fails { ParseFail } {
+    p.advance()
+    let keys: Vec<str> = []
+    let values: Vec<Expr> = []
+    if !p.at_eof() && (p.toks[p.pos] is .RBrace) {
+        p.advance()
+        return .Dict(keys, values)
+    }
+    while true {
+        let t = p.cur()
+        if t is .Str(k) {
+            keys.push(k.clone())
+        } else {
+            fail p.error("expected string key in dict literal")
+        }
+        p.advance()
+        if p.at_eof() || !(p.toks[p.pos] is .Colon) {
+            fail p.error("expected ':' after dict key")
+        }
+        p.advance()
+        values.push(p.parse_expression()?)
+        if !p.at_eof() && (p.toks[p.pos] is .Comma) {
+            p.advance()
+        } else {
+            break
+        }
+    }
+    if p.at_eof() || !(p.toks[p.pos] is .RBrace) {
+        fail p.error("expected '}'")
+    }
+    p.advance()
+    .Dict(keys, values)
+}
+
+/// Split a raw string literal into text and interpolated-expression parts.
+/// "$name" inserts a variable, "${expr}" any expression, "$$" a dollar.
+pub fn split_interpolation(move raw: str) -> Expr fails { ParseFail } {
+    let parts: Vec<InterpPart> = []
+    let b: [u8] = raw
+    let i = 0
+    let text_start = 0
+    while i < b.len() {
+        if b[i] != '$' {
+            i += 1
+        } else if i + 1 < b.len() && b[i + 1] == '$' {
+            i += 2
+        } else if i + 1 < b.len() && b[i + 1] == '{' {
+            flush_text(mut parts, raw, text_start, i)
+            let close = find_brace_close(b, i + 2)
+            if close == b.len() {
+                fail ParseFail.Bad { msg: "unterminated interpolation", line: 0 }
+            }
+            let inner = raw[i + 2..close]
+            let sub = parse_expr_text(inner)?
+            parts.push(.Sub(Box.new(sub)))
+            i = close + 1
+            text_start = i
+        } else {
+            let start = i + 1
+            let j = name_end(b, start)
+            if j == start {
+                i += 1
+            } else {
+                flush_text(mut parts, raw, text_start, i)
+                let name = raw[start..j].clone()
+                parts.push(.Sub(Box.new(.Name(name))))
+                i = j
+                text_start = i
+            }
+        }
+    }
+    flush_text(mut parts, raw, text_start, b.len())
+    .Interp(parts)
+}
+
+fn is_name_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+fn name_end(b: [u8], start: u64) -> u64 {
+    let j = start
+    while j < b.len() && is_name_byte(b[j]) {
+        j += 1
+    }
+    j
+}
+
+fn flush_text(mut parts: Vec<InterpPart>, raw: str, start: u64, end: u64) {
+    if end > start {
+        let text = unescape_dollars(raw[start..end].clone())
+        parts.push(.Text(text))
+    }
+}
+
+/// "$$" pairs collapse to a single "$".
+fn unescape_dollars(s: str) -> str {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    let i = 0
+    while i < b.len() {
+        if b[i] == '$' && i + 1 < b.len() && b[i + 1] == '$' {
+            out.push('$')
+            i += 2
+        } else {
+            out.push(b[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_slice(out) catch {
+        std.Malformed { .. } => s.clone()
+    }
+}
+
+/// Position just past the '}' matching the '{' at open, or len when missing.
+/// Skips over quoted strings and nested braces.
+fn find_brace_close(b: [u8], open: u64) -> u64 {
+    let depth: u64 = 1
+    let i: u64 = open
+    while i < b.len() {
+        let c = b[i]
+        if c == '"' {
+            i += 1
+            while i < b.len() && b[i] != '"' {
+                if b[i] == '\\' {
+                    i += 1
+                }
+                i += 1
+            }
+            i += 1
+        } else if c == '{' {
+            depth += 1
+            i += 1
+        } else if c == '}' {
+            depth -= 1
+            if depth == 0 {
+                return i
+            }
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    b.len()
+}
+
+fn parse_expr_text(text: str) -> Expr fails { ParseFail } {
+    let src = "$text\n"
+    let toks = lex(src) catch {
+        LexFail.Bad { .. } => fail ParseFail.Bad { msg: "bad interpolation", line: 0 }
+    }
+    toks.push(.Newline)
+    toks.push(.Newline)
+    let p = Parser { toks, pos: 0 }
+    let e = p.parse_expression()?
+    p.skip_separators()
+    if !p.at_eof() {
+        fail p.error("invalid expression in interpolation")
+    }
+    e
+}

@@ -1,0 +1,162 @@
+/// ABasic dynamic values.
+///
+/// Lists and dictionaries use reference semantics like the Python
+/// implementation: the value carries an arena index, so copying the value
+/// copies the reference and both names observe mutations. Equality of
+/// lists/dicts is identity, matching ABasic's `left is right` rule.
+namespace abasic
+
+@derive(std.Eq, std.Show)
+pub enum Value {
+    Int(i64)
+    Num(f64)
+    Str(str)
+    Bool(bool)
+    Null
+    ListId(u64)
+    DictId(u64)
+}
+
+/// What a value's type is called in ABasic terms.
+pub fn typeof(v: view Value) -> str {
+    match v {
+        .Int(_) => "INTEGER"
+        .Num(_) => "NUMBER"
+        .Str(_) => "STRING"
+        .Bool(_) => "BOOLEAN"
+        .Null => "NULL"
+        .ListId(_) => "LIST"
+        .DictId(_) => "DICT"
+    }
+}
+
+/// Default value for a declared type.
+pub fn default_value(vtype: str) -> Value {
+    if vtype == "INTEGER" {
+        .Int(0)
+    } else if vtype == "NUMBER" {
+        .Num(0.0)
+    } else if vtype == "STRING" {
+        .Str("")
+    } else if vtype == "BOOLEAN" {
+        .Bool(false)
+    } else if vtype == "LIST" {
+        // the interpreter replaces this with a real arena id
+        .ListId(0)
+    } else if vtype == "DICT" {
+        .DictId(0)
+    } else {
+        .Null
+    }
+}
+
+pub fn is_number(v: view Value) -> bool {
+    match v {
+        .Int(_) => true
+        .Num(_) => true
+        _ => false
+    }
+}
+
+pub fn is_integer(v: view Value) -> bool {
+    match v {
+        .Int(_) => true
+        _ => false
+    }
+}
+
+pub fn as_f64(v: view Value) -> f64 fails { Err } {
+    match v {
+        .Int(n) => n.to_f64()
+        .Num(x) => x
+        _ => fail Err.Type { msg: "expected a number, got ${typeof(v)}" }
+    }
+}
+
+pub fn as_i64(v: view Value) -> i64 fails { Err } {
+    match v {
+        .Int(n) => n
+        .Num(x) => {
+            let t = x.to_i64()
+            if x == t.to_f64() {
+                t
+            } else {
+                fail Err.Type { msg: "expected INTEGER, got NUMBER" }
+            }
+        }
+        _ => fail Err.Type { msg: "expected a number, got ${typeof(v)}" }
+    }
+}
+
+pub fn as_str(v: view Value) -> str fails { Err } {
+    match v {
+        .Str(s) => s.clone()
+        _ => fail Err.Type { msg: "expected STRING, got ${typeof(v)}" }
+    }
+}
+
+pub fn as_bool(v: view Value) -> bool fails { Err } {
+    match v {
+        .Bool(b) => b
+        _ => fail Err.Type { msg: "expected BOOLEAN, got ${typeof(v)}" }
+    }
+}
+
+/// ABasic numeric equality across INTEGER and NUMBER; bools never equal
+/// numbers; NULL equals NULL only; lists/dicts compare by identity.
+pub fn values_equal(a: view Value, b: view Value) -> bool {
+    match a {
+        .Null => match b {
+            .Null => true
+            _ => false
+        }
+        .Bool(x) => match b {
+            .Bool(y) => x == y
+            _ => false
+        }
+        .Int(x) => match b {
+            .Int(y) => x == y
+            .Num(y) => x.to_f64() == y
+            _ => false
+        }
+        .Num(x) => match b {
+            .Num(y) => x == y
+            .Int(y) => x == y.to_f64()
+            _ => false
+        }
+        .Str(x) => match b {
+            .Str(y) => x == y
+            _ => false
+        }
+        .ListId(x) => match b {
+            .ListId(y) => x == y
+            _ => false
+        }
+        .DictId(x) => match b {
+            .DictId(y) => x == y
+            _ => false
+        }
+    }
+}
+
+/// Rendering used by PRINT (abasic_repr in the Python implementation).
+pub fn repr(v: view Value) -> str {
+    match v {
+        .Int(n) => std.text.show(n)
+        .Num(x) => show_number(x)
+        .Str(s) => s.clone()
+        .Bool(b) => if b { "TRUE" } else { "FALSE" }
+        .Null => "NULL"
+        .ListId(_) => "[LIST]"
+        .DictId(_) => "[DICT]"
+    }
+}
+
+/// Python-style number text: integers stay integral, floats use repr.
+pub fn show_number(x: f64) -> str {
+    if x == x.to_i64().to_f64() && x.abs() < 1e15 {
+        "${x.to_i64()}.0"
+    } else {
+        std.text.show(x)
+    }
+}

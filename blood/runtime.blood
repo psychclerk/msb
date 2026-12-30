@@ -1,0 +1,1773 @@
+/// Tree-walking interpreter for the ABasic core language.
+///
+/// Scopes are a stack (globals at index 0); lists and dicts live in
+/// arenas inside the interpreter and Value.ListId/DictId carry the index,
+/// giving ABasic's reference semantics.
+namespace abasic
+
+pub enum Flow {
+    Done
+    Ret(Value)
+    ExitLoop(str)
+    ContinueLoop(str)
+}
+
+@derive(std.Eq, std.Hash)
+pub enum DKey {
+    KStr(str)
+    KInt(i64)
+    KBool(bool)
+}
+
+struct Scope {
+    vars: Map<str, Value>
+    types: Map<str, str>
+    consts: Set<str>
+}
+
+pub struct Interp {
+    scopes: Vec<Scope>
+    lists: Vec<Vec<Value>>
+    dicts: Vec<Map<DKey, Value>>
+    out: Vec<str>
+    err_kind: str
+    err_msg: str
+    rnd_state: u64
+}
+
+pub struct SubDef {
+    params: Vec<Param>
+    body: Vec<Stmt>
+}
+
+pub struct FuncDef {
+    params: Vec<Param>
+    return_type: Option<str>
+    body: Vec<Stmt>
+}
+
+pub struct Program {
+    body: Vec<Stmt>
+    subs: Map<str, SubDef>
+    funcs: Map<str, FuncDef>
+}
+
+/// Collect top-level SUB/FUNCTION declarations into lookup tables.
+pub fn build_program(move body: Vec<Stmt>) -> Program {
+    let subs: Map<str, SubDef> = Map.new()
+    let funcs: Map<str, FuncDef> = Map.new()
+    let keep_body: Vec<Stmt> = []
+    for s in move body {
+        match move s {
+            .SubDecl(name, params, sbody) => {
+                subs.insert(ascii_upper(name), SubDef { params, body: sbody })
+            }
+            .FuncDecl(name, params, rt, fbody) => {
+                funcs.insert(ascii_upper(name), FuncDef { params, return_type: rt, body: fbody })
+            }
+            other => keep_body.push(other)
+        }
+    }
+    Program { body: keep_body, subs, funcs }
+}
+
+fn Interp.new() -> Interp {
+    let g = Scope { vars: Map.new(), types: Map.new(), consts: Set.new() }
+    Interp { scopes: [g], lists: [], dicts: [], out: [], err_kind: "", err_msg: "", rnd_state: 0x2545F4914F6CDD1D }
+}
+
+fn Interp.push_scope(mut it: Interp) {
+    it.scopes.push(Scope { vars: Map.new(), types: Map.new(), consts: Set.new() })
+}
+
+fn Interp.pop_scope(mut it: Interp) {
+    if it.scopes.len() > 0 {
+        it.scopes.truncate(it.scopes.len() - 1)
+    }
+}
+
+/// Write output (PRINT); the caller flushes it to stdout.
+fn Interp.emit(mut it: Interp, move text: str) {
+    it.out.push(text)
+}
+
+fn Interp.set_err(mut it: Interp, e: view Err) {
+    it.err_kind = kind(e)
+    it.err_msg = message(e)
+}
+
+/// Deepest scope declaring name, or -1.
+fn Interp.owner_scope(it: view Interp, name: str) -> i64 {
+    let i = it.scopes.len().to_i64() - 1
+    while i >= 0 {
+        if it.scopes[i.to_u64()].types.contains_str(name) {
+            return i
+        }
+        i -= 1
+    }
+    -1
+}
+
+fn Interp.declared(it: view Interp, name: str) -> bool {
+    it.owner_scope(name) >= 0
+}
+
+fn Interp.get_var(it: view Interp, name: str) -> Value fails { Err } {
+    let i = it.scopes.len()
+    while i > 0 {
+        i -= 1
+        let m = it.scopes[i].vars.lookup_str(name)
+        if m is .Some(v) {
+            return v
+        }
+    }
+    fail Err.Compile { msg: "variable '$name' is not declared" }
+}
+
+fn Interp.declare(mut it: Interp, name: str, vtype: str) {
+    let top = it.scopes.len() - 1
+    let value = fresh_default(mut it, vtype)
+    it.scopes[top].types.insert(name.clone(), vtype.clone())
+    it.scopes[top].vars.insert(name.clone(), value)
+}
+
+fn Interp.declare_const(mut it: Interp, name: str, move value: Value, vtype: str) {
+    let top = it.scopes.len() - 1
+    it.scopes[top].types.insert(name.clone(), vtype.clone())
+    it.scopes[top].vars.insert(name.clone(), value)
+    let _ = it.scopes[top].consts.insert(name.clone())
+}
+
+/// Default for a declaration; LIST/DICT allocate a fresh arena slot.
+fn fresh_default(mut it: Interp, vtype: str) -> Value {
+    if vtype == "LIST" {
+        let id = it.lists.len()
+        it.lists.push([])
+        .ListId(id)
+    } else if vtype == "DICT" {
+        let id = it.dicts.len()
+        it.dicts.push(Map.new())
+        .DictId(id)
+    } else {
+        default_value(vtype)
+    }
+}
+
+/// ABasic's type_check on assignment.
+fn type_check(move v: Value, vtype: str, what: str) -> Value fails { Err } {
+    if v is .Null {
+        return v
+    }
+    if vtype == "INTEGER" {
+        if v is .Int(_) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected INTEGER, got ${typeof(v)}" }
+    }
+    if vtype == "NUMBER" {
+        if v is .Num(x) {
+            return .Num(x)
+        }
+        if v is .Int(n) {
+            return .Num(n.to_f64())
+        }
+        fail Err.Type { msg: "$what: expected NUMBER, got ${typeof(v)}" }
+    }
+    if vtype == "STRING" {
+        if v is .Str(_) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected STRING, got ${typeof(v)}" }
+    }
+    if vtype == "BOOLEAN" {
+        if v is .Bool(_) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected BOOLEAN, got ${typeof(v)}" }
+    }
+    if vtype == "LIST" {
+        if v is .ListId(_) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected LIST, got ${typeof(v)}" }
+    }
+    if vtype == "DICT" {
+        if v is .DictId(_) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected DICT, got ${typeof(v)}" }
+    }
+    .Null
+}
+
+fn Interp.assign_name(mut it: Interp, name: str, move value: Value) fails { Err } {
+    let owner = it.owner_scope(name)
+    if owner < 0 {
+        fail Err.Compile { msg: "variable '$name' is not declared" }
+    }
+    let oi = owner.to_u64()
+    if it.scopes[oi].consts.contains_str(name) {
+        fail Err.Compile { msg: "constant '$name' cannot be reassigned" }
+    }
+    let vtype = it.scopes[oi].types.get_str(name) catch {
+        std.NotFound => "OBJECT"
+    }
+    let checked = type_check(value, vtype, name)?
+    it.scopes[oi].vars.insert(name.clone(), checked)
+}
+
+// -- program execution -----------------------------------------------------
+
+pub fn run(mut it: Interp, prog: view Program) -> Flow fails { Err } {
+    it.exec_block(prog, prog.body)?
+}
+
+fn Interp.exec_block(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow fails { Err } {
+    for st in body {
+        let flow = it.exec_stmt(prog, st)?
+        match flow {
+            .Done => ()
+            other => return other
+        }
+    }
+    .Done
+}
+
+fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow fails { Err } {
+    if st is .VarDecl(vtype, names) {
+        for n in names {
+            it.declare(n, vtype)
+        }
+        return .Done
+    }
+    if st is .ConstDecl(name, value) {
+        let v = it.eval(prog, value)?
+        let vtype = typeof(v)
+        it.declare_const(name, v, vtype)
+        return .Done
+    }
+    if st is .Assign(target, value) {
+        it.exec_assign(prog, target, value)?
+        return .Done
+    }
+    if st is .Print(args) {
+        let parts: Vec<str> = []
+        for a in args {
+            let v = it.eval(prog, a)?
+            parts.push(it.render(v))
+        }
+        it.emit(replace_text_join(parts, " "))
+        return .Done
+    }
+    if st is .If(branches, else_body) {
+        for br in branches {
+            let c = it.eval(prog, br.cond)?
+            if it.truthy(c)? {
+                return it.run_scoped(prog, br.body)?
+            }
+        }
+        if else_body is .Some(eb) {
+            return it.run_scoped(prog, eb)?
+        }
+        return .Done
+    }
+    if st is .ForLoop(var, start_e, stop_e, step_e, body) {
+        return it.exec_for(prog, var, start_e, stop_e, step_e, body)?
+    }
+    if st is .WhileLoop(cond, body) {
+        while true {
+            let c = it.eval(prog, cond)?
+            if !it.truthy(c)? {
+                break
+            }
+            let f = it.run_scoped(prog, body)?
+            if f is .ExitLoop(k) {
+                if k == "WHILE" {
+                    break
+                }
+                return f
+            }
+            if f is .ContinueLoop(k) {
+                if k != "WHILE" {
+                    return f
+                }
+            }
+            if f is .Ret(v) {
+                return .Ret(v)
+            }
+        }
+        return .Done
+    }
+    if st is .DoUntil(body, cond) {
+        while true {
+            let f = it.run_scoped(prog, body)?
+            if f is .ExitLoop(k) {
+                if k == "DO" {
+                    break
+                }
+                return f
+            }
+            if f is .ContinueLoop(k) {
+                if k != "DO" {
+                    return f
+                }
+            }
+            if f is .Ret(v) {
+                return .Ret(v)
+            }
+            let c = it.eval(prog, cond)?
+            if it.truthy(c)? {
+                break
+            }
+        }
+        return .Done
+    }
+    if st is .ExitLoop(which) {
+        return Flow.ExitLoop(which.clone())
+    }
+    if st is .ContinueLoop(which) {
+        return Flow.ContinueLoop(which.clone())
+    }
+    if st is .ReturnStmt(value) {
+        if value is .Some(e) {
+            let v = it.eval(prog, e)?
+            return .Ret(v)
+        }
+        return .Ret(.Null)
+    }
+    if st is .TryBlock(body, catches, finally_body) {
+        return it.exec_try(prog, body, catches, finally_body)?
+    }
+    if st is .SubDecl(_, _, _) || st is .FuncDecl(_, _, _) {
+        // registered at build time; running over a declaration does nothing
+        return .Done
+    }
+    if st is .Command(name, args) {
+        return it.exec_command(prog, name, args)?
+    }
+    if st is .ExprStmt(e) {
+        it.eval(prog, e)?
+        return .Done
+    }
+    .Done
+}
+
+/// Run a block in a fresh child scope, popping it even on failure.
+fn Interp.run_scoped(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow fails { Err } {
+    it.push_scope()
+    let flow = try { it.exec_block(prog, body)? } catch {
+        e => {
+            it.pop_scope()
+            fail e
+        }
+    }
+    it.pop_scope()
+    flow
+}
+
+fn Interp.truthy(it: view Interp, v: Value) -> bool fails { Err } {
+    if v is .Bool(b) {
+        b
+    } else {
+        fail Err.Type { msg: "condition must be BOOLEAN, got ${typeof(v)}" }
+    }
+}
+
+/// Assignment to a name, list slot or dict key.
+fn Interp.exec_assign(mut it: Interp, prog: view Program, target: view Expr,
+                      value_e: view Expr) fails { Err } {
+    if target is .Name(name) {
+        let v = it.eval(prog, value_e)?
+        it.assign_name(name, v)?
+        return
+    }
+    if target is .Index(obj, index) {
+        let container = it.eval(prog, obj.view())?
+        let iv = it.eval(prog, index.view())?
+        let v = it.eval(prog, value_e)?
+        it.store_index(container, iv, v)?
+        return
+    }
+    fail Err.Compile { msg: "invalid assignment target" }
+}
+
+fn Interp.store_index(mut it: Interp, container: Value, index: Value,
+                      move v: Value) fails { Err } {
+    if container is .ListId(id) {
+        if !(index is .Int(_)) {
+            fail Err.Type { msg: "list index must be an INTEGER" }
+        }
+        let i = as_i64(index)?
+        if i < 0 || i >= it.lists[id].len().to_i64() {
+            fail Err.Index { msg: "list index $i out of range" }
+        }
+        it.lists[id].set(i.to_u64(), v) catch { _ =>
+            fail Err.Index { msg: "list index $i out of range" }
+        }
+        return
+    }
+    if container is .DictId(id) {
+        if !(index is .Str(_)) {
+            fail Err.Type { msg: "dictionary index must be a STRING" }
+        }
+        let k = as_str(index)?
+        it.dicts[id].insert(DKey.KStr(k), move v)
+        return
+    }
+    fail Err.Type { msg: "${typeof(container)} does not support index assignment" }
+}
+
+fn Interp.exec_for(mut it: Interp, prog: view Program, var: str, start_e: view Expr,
+                   stop_e: view Expr, step_e: view Option<Expr>,
+                   body: view Vec<Stmt>) -> Flow fails { Err } {
+    let owner = it.owner_scope(var)
+    if owner < 0 {
+        fail Err.Compile { msg: "FOR variable '$var' is not declared" }
+    }
+    let oi = owner.to_u64()
+    let vtype = it.scopes[oi].types.get_str(var) catch {
+        std.NotFound => "INTEGER"
+    }
+    if vtype != "INTEGER" && vtype != "NUMBER" {
+        fail Err.Compile { msg: "FOR variable '$var' must be INTEGER or NUMBER" }
+    }
+    let start_v = it.eval(prog, start_e)?
+    let stop_v = it.eval(prog, stop_e)?
+    let step_v = if step_e is .Some(se) {
+        it.eval(prog, se)?
+    } else {
+        Value.Int(1)
+    }
+    let start_f = numeric_of(start_v)?
+    let stop_f = numeric_of(stop_v)?
+    let step = numeric_of(step_v)?
+    if step == 0.0 {
+        fail Err.Value { msg: "FOR STEP is 0" }
+    }
+    let all_int = (start_v is .Int(_)) && (stop_v is .Int(_)) && (step_v is .Int(_))
+    let cur = start_f
+    while (step > 0.0 && cur <= stop_f) || (step < 0.0 && cur >= stop_f) {
+        let cur_v = if all_int || vtype == "INTEGER" {
+            Value.Int(cur.to_i64())
+        } else {
+            Value.Num(cur)
+        }
+        it.scopes[oi].vars.insert(var.clone(), cur_v)
+        let f = it.run_scoped(prog, body)?
+        if f is .ExitLoop(k) {
+            if k == "FOR" {
+                break
+            }
+            return f
+        }
+        if f is .ContinueLoop(k) {
+            if k != "FOR" {
+                return f
+            }
+        }
+        if f is .Ret(v) {
+            return .Ret(v)
+        }
+        cur += step
+    }
+    .Done
+}
+
+fn numeric_of(v: Value) -> f64 fails { Err } {
+    if v is .Bool(_) {
+        fail Err.Type { msg: "expected a number, got BOOLEAN" }
+    }
+    if v is .Int(n) {
+        return n.to_f64()
+    }
+    if v is .Num(x) {
+        return x
+    }
+    fail Err.Type { msg: "expected a number, got ${typeof(v)}" }
+}
+
+fn Interp.exec_try(mut it: Interp, prog: view Program, body: view Vec<Stmt>,
+                   catches: view Vec<CatchClause>,
+                   finally_body: view Option<Vec<Stmt>>) -> Flow fails { Err } {
+    let pending: Option<Err> = Option.None
+    let flow = try {
+        it.exec_block(prog, body)?
+    } catch {
+        e => {
+            it.set_err(e)
+            let k = it.err_kind.clone()
+            let clause = find_clause(catches, k)
+            match clause {
+                .Some(c) => {
+                    it.run_scoped(prog, c.body)?
+                }
+                .None => {
+                    pending = .Some(e)
+                    Flow.Done
+                }
+            }
+        }
+    }
+    if finally_body is .Some(fb) {
+        it.run_scoped(prog, fb)?
+    }
+    if pending is .Some(e) {
+        fail e
+    }
+    flow
+}
+
+fn find_clause(catches: view Vec<CatchClause>, kind: str) -> Option<view CatchClause> from { catches } {
+    for c in catches {
+        if c.kind == kind || c.kind == "Exception" || c.kind == "ALL" {
+            return .Some(c)
+        }
+    }
+    .None
+}
+
+/// Statement-level command: user SUB call or an unsupported builtin command.
+fn Interp.exec_command(mut it: Interp, prog: view Program, name: str,
+                       args: view Vec<Expr>) -> Flow fails { Err } {
+    let upper = ascii_upper(name)
+    if prog.subs.contains_str(upper) {
+        let vals: Vec<Value> = []
+        for a in args {
+            vals.push(it.eval(prog, a)?)
+        }
+        it.call_sub(prog, upper, vals)?
+        return .Done
+    }
+    fail Err.Compile { msg: "unknown command '$name'" }
+}
+
+// -- expressions -----------------------------------------------------------
+
+fn Interp.eval(mut it: Interp, prog: view Program, e: view Expr) -> Value fails { Err } {
+    if e is .Int(n) {
+        return .Int(n)
+    }
+    if e is .Num(x) {
+        return .Num(x)
+    }
+    if e is .Str(s) {
+        return .Str(s.clone())
+    }
+    if e is .Bool(b) {
+        return .Bool(b)
+    }
+    if e is .Null {
+        return .Null
+    }
+    if e is .Name(name) {
+        return it.eval_name(prog, name)?
+    }
+    if e is .List(items) {
+        let out: Vec<Value> = []
+        for item in items {
+            out.push(it.eval(prog, item)?)
+        }
+        let id = it.lists.len()
+        it.lists.push(out)
+        return .ListId(id)
+    }
+    if e is .Dict(keys, values) {
+        let m: Map<DKey, Value> = Map.new()
+        for i in 0..keys.len() {
+            let v = it.eval(prog, values[i])?
+            m.insert(DKey.KStr(keys[i].clone()), v)
+        }
+        let id = it.dicts.len()
+        it.dicts.push(m)
+        return .DictId(id)
+    }
+    if e is .Unary(op, operand) {
+        let v = it.eval(prog, operand.view())?
+        if op == "NOT" {
+            return .Bool(!it.truthy(v)?)
+        }
+        if v is .Bool(_) {
+            fail Err.Type { msg: "cannot negate BOOLEAN" }
+        }
+        if v is .Int(n) {
+            return .Int(-n)
+        }
+        if v is .Num(x) {
+            return .Num(-x)
+        }
+        fail Err.Type { msg: "cannot negate ${typeof(v)}" }
+    }
+    if e is .Binary(op, left, right) {
+        return it.eval_binary(prog, op, left.view(), right.view())?
+    }
+    if e is .Index(obj, index) {
+        let target = it.eval(prog, obj.view())?
+        let iv = it.eval(prog, index.view())?
+        return it.read_index(target, iv)?
+    }
+    if e is .Member(obj, name) {
+        return it.eval_member(prog, obj.view(), name)?
+    }
+    if e is .Call(callee, args) {
+        return it.eval_call(prog, callee, args)?
+    }
+    if e is .Method(obj, name, args) {
+        return it.eval_method(prog, obj.view(), name, args)?
+    }
+    if e is .Interp(parts) {
+        let out = ""
+        for part in parts {
+            if part is .Text(t) {
+                out.push(t)
+            } else if part is .Sub(sub) {
+                let v = it.eval(prog, sub.view())?
+                out.push(it.render(v))
+            }
+        }
+        return .Str(out)
+    }
+    fail Err.Compile { msg: "unsupported expression" }
+}
+
+fn Interp.eval_name(it: view Interp, prog: view Program, name: str) -> Value fails { Err } {
+    let upper = ascii_upper(name)
+    if upper == "PI" {
+        return .Num(3.141592653589793)
+    }
+    if upper == "E" {
+        return .Num(2.718281828459045)
+    }
+    if it.declared(name) {
+        return it.get_var(name)?
+    }
+    fail Err.Compile { msg: "name '$name' is not defined" }
+}
+
+fn Interp.eval_binary(mut it: Interp, prog: view Program, op: str,
+                      left: view Expr, right: view Expr) -> Value fails { Err } {
+    if op == "AND" {
+        let l = it.eval(prog, left)?
+        if !it.truthy(l)? {
+            return .Bool(false)
+        }
+        let r = it.eval(prog, right)?
+        return .Bool(it.truthy(r)?)
+    }
+    if op == "OR" {
+        let l = it.eval(prog, left)?
+        if it.truthy(l)? {
+            return .Bool(true)
+        }
+        let r = it.eval(prog, right)?
+        return .Bool(it.truthy(r)?)
+    }
+    let l = it.eval(prog, left)?
+    let r = it.eval(prog, right)?
+    if op == "=" {
+        return .Bool(values_equal(l, r))
+    }
+    if op == "<>" {
+        return .Bool(!values_equal(l, r))
+    }
+    if op == "<" || op == ">" || op == "<=" || op == ">=" {
+        return it.compare(op, l, r)?
+    }
+    if op == "+" {
+        if l is .Str(_) || r is .Str(_) {
+            if l is .Str(a) && r is .Str(b) {
+                return .Str("$a$b")
+            }
+            let other = if l is .Str(_) { typeof(r) } else { typeof(l) }
+            fail Err.Type { msg: "cannot join STRING and $other" }
+        }
+        return it.arithmetic("+", l, r)?
+    }
+    it.arithmetic(op, l, r)?
+}
+
+fn Interp.compare(it: view Interp, op: str, l: Value, r: Value) -> Value fails { Err } {
+    if l is .Null || r is .Null {
+        fail Err.Type { msg: "ordering comparison with NULL" }
+    }
+    let l_bool = l is .Bool(_)
+    let r_bool = r is .Bool(_)
+    if l_bool != r_bool {
+        fail Err.Type { msg: "cannot compare BOOLEAN with number" }
+    }
+    let cmp = if l is .Str(a) && r is .Str(b) {
+        ordering(a < b, a == b)
+    } else if l is .Int(a) && r is .Int(b) {
+        ordering(a < b, a == b)
+    } else if l is .Num(a) && r is .Num(b) {
+        ordering(a < b, a == b)
+    } else if l is .Int(a) && r is .Num(b) {
+        let af = a.to_f64()
+        ordering(af < b, af == b)
+    } else if l is .Num(a) && r is .Int(b) {
+        let bf = b.to_f64()
+        ordering(a < bf, a == bf)
+    } else {
+        fail Err.Type { msg: "cannot compare ${typeof(l)} with ${typeof(r)}" }
+    }
+    if op == "<" {
+        return .Bool(cmp < 0)
+    }
+    if op == ">" {
+        return .Bool(cmp > 0)
+    }
+    if op == "<=" {
+        return .Bool(cmp <= 0)
+    }
+    .Bool(cmp >= 0)
+}
+
+priv fn ordering(less: bool, equal: bool) -> i64 {
+    if equal {
+        0
+    } else if less {
+        -1
+    } else {
+        1
+    }
+}
+
+fn Interp.arithmetic(it: view Interp, op: str, l: Value, r: Value) -> Value fails { Err } {
+    if l is .Bool(_) || r is .Bool(_) {
+        fail Err.Type { msg: "arithmetic on BOOLEAN values" }
+    }
+    if op == "MOD" {
+        if !is_num(l) || !is_num(r) {
+            fail Err.Type { msg: "MOD needs numeric operands" }
+        }
+        let rf = numeric_of(r)?
+        if rf == 0.0 {
+            fail Err.DivisionByZero { msg: "MOD by zero" }
+        }
+        if l is .Int(a) && r is .Int(b) {
+            return .Int(a % b)
+        }
+        let lf = numeric_of(l)?
+        let m = lf - rf * (lf / rf).to_i64().to_f64()
+        if m != 0.0 && (m < 0.0) != (rf < 0.0) {
+            return .Num(m + rf)
+        }
+        return .Num(m)
+    }
+    if !is_num(l) || !is_num(r) {
+        fail Err.Type { msg: "arithmetic needs numbers, got ${typeof(l)} and ${typeof(r)}" }
+    }
+    if op == "+" {
+        if l is .Int(a) && r is .Int(b) {
+            return .Int(a + b)
+        }
+        return .Num(numeric_of(l)? + numeric_of(r)?)
+    }
+    if op == "-" {
+        if l is .Int(a) && r is .Int(b) {
+            return .Int(a - b)
+        }
+        return .Num(numeric_of(l)? - numeric_of(r)?)
+    }
+    if op == "*" {
+        if l is .Int(a) && r is .Int(b) {
+            return .Int(a * b)
+        }
+        return .Num(numeric_of(l)? * numeric_of(r)?)
+    }
+    if op == "/" {
+        let rf = numeric_of(r)?
+        if rf == 0.0 {
+            fail Err.DivisionByZero { msg: "division by zero" }
+        }
+        return .Num(numeric_of(l)? / rf)
+    }
+    if op == "^" {
+        let base = numeric_of(l)?
+        let ex = numeric_of(r)?
+        if base == 0.0 && ex < 0.0 {
+            fail Err.DivisionByZero { msg: "zero to a negative power" }
+        }
+        if base == base.to_i64().to_f64() && ex == ex.to_i64().to_f64()
+            && ex.abs() < 1000.0 && ex >= 0.0 {
+            return int_pow(l, ex.to_i64())?
+        }
+        let result = base.pow(ex)
+        if result.is_nan() {
+            fail Err.Value { msg: "power domain error" }
+        }
+        return .Num(result)
+    }
+    fail Err.Compile { msg: "unknown operator $op" }
+}
+
+fn is_num(v: view Value) -> bool {
+    v is .Int(_) || v is .Num(_)
+}
+
+/// Integer power keeping Int when both operands are integral.
+fn int_pow(l: Value, n: i64) -> Value fails { Err } {
+    let base = numeric_of(l)?
+    let acc: f64 = 1.0
+    let i: i64 = 0
+    while i < n {
+        acc *= base
+        i += 1
+    }
+    if l is .Int(_) && acc.abs() < 9.0e18 {
+        return .Int(acc.to_i64())
+    }
+    .Num(acc)
+}
+
+fn Interp.read_index(it: view Interp, target: Value, index: Value) -> Value fails { Err } {
+    if target is .ListId(id) {
+        if !(index is .Int(_)) {
+            fail Err.Type { msg: "list index must be an INTEGER" }
+        }
+        let i = as_i64(index)?
+        if i < 0 || i >= it.lists[id].len().to_i64() {
+            fail Err.Index { msg: "list index $i out of range" }
+        }
+        let v = it.lists[id].get(i.to_u64()) catch { _ =>
+            fail Err.Index { msg: "list index $i out of range" }
+        }
+        return v
+    }
+    if target is .DictId(id) {
+        if !(index is .Str(_)) {
+            fail Err.Type { msg: "dictionary index must be a STRING" }
+        }
+        let k = as_str(index)?
+        let v = it.dicts[id].get(DKey.KStr(k.clone())) catch { _ =>
+            fail Err.Key { msg: "key '$k' not found" }
+        }
+        return v
+    }
+    fail Err.Type { msg: "${typeof(target)} does not support indexing" }
+}
+
+fn Interp.eval_member(mut it: Interp, prog: view Program, obj: view Expr,
+                      name: str) -> Value fails { Err } {
+    let base = module_base_of(obj)
+    if base != "" {
+        return it.eval_call(prog, "$base.$name", no_args())?
+    }
+    let target = it.eval(prog, obj)?
+    if target is .Null {
+        fail Err.NullReference { msg: "NULL used as an object (property '$name')" }
+    }
+    fail Err.Type { msg: "${typeof(target)} has no property '$name'" }
+}
+
+fn no_args() -> Vec<Arg> {
+    []
+}
+
+/// Module-style base for method/member calls rooted at an uppercase Name.
+fn module_base_of(obj: view Expr) -> str {
+    if obj is .Name(n) {
+        let nb: [u8] = n
+        if nb.len() > 0 && nb[0] >= 'A' && nb[0] <= 'Z' {
+            return ascii_upper(n)
+        }
+    }
+    ""
+}
+
+fn Interp.eval_call(mut it: Interp, prog: view Program, callee: str,
+                    args: view Vec<Arg>) -> Value fails { Err } {
+    let upper = ascii_upper(callee)
+    let vals: Vec<Value> = []
+    for a in args {
+        vals.push(it.eval(prog, a.value)?)
+    }
+    if prog.funcs.contains_str(upper) {
+        return it.call_function(prog, upper, vals)?
+    }
+    call_builtin(mut it, upper, vals)?
+}
+
+fn Interp.eval_method(mut it: Interp, prog: view Program, obj: view Expr,
+                      name: str, args: view Vec<Arg>) -> Value fails { Err } {
+    let base = module_base_of(obj)
+    if base != "" {
+        let upper = ascii_upper("$base.$name")
+        let vals: Vec<Value> = []
+        for a in args {
+            vals.push(it.eval(prog, a.value)?)
+        }
+        return call_builtin(mut it, upper, vals)?
+    }
+    let target = it.eval(prog, obj)?
+    let vals: Vec<Value> = []
+    for a in args {
+        vals.push(it.eval(prog, a.value)?)
+    }
+    it.call_method(target, ascii_upper(name), vals)?
+}
+
+// -- calls into user code --------------------------------------------------
+
+fn Interp.call_sub(mut it: Interp, prog: view Program, upper: str,
+                   vals: Vec<Value>) fails { Err } {
+    let def = match prog.subs.get_view_str(upper) {
+        .Some(d) => d
+        .None => fail Err.Compile { msg: "unknown sub '$upper'" }
+    }
+    it.bind_params(prog, def.params, vals, upper)?
+    let flow = try { it.exec_block(prog, def.body)? } catch {
+        e => {
+            it.pop_scope()
+            fail e
+        }
+    }
+    it.pop_scope()
+    match flow {
+        _ => ()
+    }
+}
+
+fn Interp.call_function(mut it: Interp, prog: view Program, upper: str,
+                        vals: Vec<Value>) -> Value fails { Err } {
+    let def = match prog.funcs.get_view_str(upper) {
+        .Some(d) => d
+        .None => fail Err.Compile { msg: "unknown function '$upper'" }
+    }
+    it.bind_params(prog, def.params, vals, upper)?
+    let flow = try { it.exec_block(prog, def.body)? } catch {
+        e => {
+            it.pop_scope()
+            fail e
+        }
+    }
+    it.pop_scope()
+    let result = match flow {
+        .Ret(v) => v
+        _ => .Null
+    }
+    if def.return_type is .Some(rt) {
+        return type_check(result, rt, upper)?
+    }
+    result
+}
+
+/// Push a call scope and bind parameters (defaults included).
+fn Interp.bind_params(mut it: Interp, prog: view Program, params: view Vec<Param>,
+                      vals: Vec<Value>, what: str) fails { Err } {
+    it.push_scope()
+    let top = it.scopes.len() - 1
+    if vals.len() > params.len() {
+        it.pop_scope()
+        fail Err.Argument { msg: "$what takes at most ${params.len()} argument(s)" }
+    }
+    let i: u64 = 0
+    while i < params.len() {
+        let p = params[i]
+        let vtype = match p.ptype {
+            .Some(t) => t.clone()
+            .None => "OBJECT"
+        }
+        if i < vals.len() {
+            let checked = type_check(vals[i].clone(), vtype, p.name)?
+            it.scopes[top].types.insert(p.name.clone(), vtype.clone())
+            it.scopes[top].vars.insert(p.name.clone(), checked)
+        } else if p.default is .Some(d) {
+            let dv = it.eval(prog, d)?
+            let checked = type_check(dv, vtype, p.name)?
+            it.scopes[top].types.insert(p.name.clone(), vtype.clone())
+            it.scopes[top].vars.insert(p.name.clone(), checked)
+        } else {
+            it.pop_scope()
+            fail Err.Argument { msg: "$what missing argument '${p.name}'" }
+        }
+        i += 1
+    }
+}
+
+// -- rendering, methods, builtins ------------------------------------------
+
+/// PRINT rendering, expanding list/dict contents from the arenas.
+fn Interp.render(it: view Interp, v: view Value) -> str {
+    if v is .ListId(id) {
+        let items = it.lists[id]
+        let parts: Vec<str> = []
+        for item in items {
+            parts.push(it.render(item))
+        }
+        return "[${join_comma(parts)}]"
+    }
+    if v is .DictId(id) {
+        let d = it.dicts[id]
+        let parts: Vec<str> = []
+        for k in d.keys_view() {
+            let key_text = match k {
+                .KStr(s) => "'$s'"
+                .KInt(n) => std.text.show(n)
+                .KBool(b) => if b { "TRUE" } else { "FALSE" }
+            }
+            let mv = d.get(k.clone()) catch {
+                std.NotFound => .Null
+            }
+            parts.push("$key_text: ${it.render(mv)}")
+        }
+        return "{${join_comma(parts)}}"
+    }
+    repr(v)
+}
+
+fn join_comma(parts: Vec<str>) -> str {
+    let out = ""
+    let first = true
+    for p in parts {
+        if !first {
+            out.push(", ")
+        }
+        first = false
+        out.push(p)
+    }
+    out
+}
+
+fn Interp.call_method(mut it: Interp, target: Value, name: str,
+                      args: Vec<Value>) -> Value fails { Err } {
+    if target is .ListId(id) {
+        return it.list_method(id, name, args)?
+    }
+    if target is .DictId(id) {
+        return it.dict_method(id, name, args)?
+    }
+    if target is .Str(s) {
+        return str_method(s.clone(), name, args)?
+    }
+    if target is .Null {
+        fail Err.NullReference { msg: "NULL used as an object (method '$name')" }
+    }
+    fail Err.Type { msg: "${typeof(target)} has no method '$name'" }
+}
+
+fn arg1(args: view Vec<Value>, i: u64) -> Value fails { Err } {
+    if i >= args.len() {
+        fail Err.Argument { msg: "missing argument" }
+    }
+    args[i].clone()
+}
+
+fn Interp.list_method(mut it: Interp, id: u64, name: str,
+                      args: Vec<Value>) -> Value fails { Err } {
+    if name == "ADD" {
+        let v = arg1(args, 0)?
+        it.lists[id].push(v)
+        return .Null
+    }
+    if name == "INSERT" {
+        let i = as_i64(arg1(args, 0)?)?
+        let v = arg1(args, 1)?
+        if i < 0 || i > it.lists[id].len().to_i64() {
+            fail Err.Index { msg: "insert index $i out of range" }
+        }
+        it.lists[id].insert(i.to_u64(), v) catch { _ =>
+            fail Err.Index { msg: "insert index $i out of range" }
+        }
+        return .Null
+    }
+    if name == "INDEX" {
+        let v = arg1(args, 0)?
+        let lst = it.lists[id]
+        let i: u64 = 0
+        while i < lst.len() {
+            if values_equal(lst[i], v) {
+                return .Int(i.to_i64())
+            }
+            i += 1
+        }
+        return .Int(-1)
+    }
+    if name == "REMOVE" {
+        let i = as_i64(arg1(args, 0)?)?
+        if i < 0 || i >= it.lists[id].len().to_i64() {
+            fail Err.Index { msg: "list index $i out of range" }
+        }
+        let removed = it.lists[id].remove(i.to_u64()) catch { _ =>
+            fail Err.Index { msg: "list index $i out of range" }
+        }
+        return removed
+    }
+    if name == "COUNT" || name == "SIZE" {
+        return .Int(it.lists[id].len().to_i64())
+    }
+    if name == "CLEAR" {
+        it.lists[id].clear()
+        return .Null
+    }
+    fail Err.Type { msg: "LIST has no method $name taking ${args.len()} argument(s)" }
+}
+
+fn Interp.dict_method(mut it: Interp, id: u64, name: str,
+                      args: Vec<Value>) -> Value fails { Err } {
+    if name == "ADD" {
+        let k = arg1(args, 0)?
+        let v = arg1(args, 1)?
+        let key = dkey_of(k)?
+        it.dicts[id].insert(key, v)
+        return .Null
+    }
+    if name == "REMOVE" {
+        let k = arg1(args, 0)?
+        let key = dkey_of(k)?
+        match it.dicts[id].remove(key) {
+            .Some(v) => return v
+            .None => fail Err.Key { msg: "key not found" }
+        }
+    }
+    if name == "CONTAINS" {
+        let k = arg1(args, 0)?
+        let key = dkey_of(k)?
+        return .Bool(it.dicts[id].contains(key))
+    }
+    if name == "KEYS" {
+        let out: Vec<Value> = []
+        for k in it.dicts[id].keys_view() {
+            out.push(dkey_value(k.clone()))
+        }
+        return it.make_list(out)
+    }
+    if name == "VALUES" {
+        let out: Vec<Value> = []
+        for k in it.dicts[id].keys_view() {
+            let v = it.dicts[id].get(k.clone()) catch {
+                std.NotFound => .Null
+            }
+            out.push(v)
+        }
+        return it.make_list(out)
+    }
+    if name == "COUNT" || name == "SIZE" {
+        return .Int(it.dicts[id].len().to_i64())
+    }
+    if name == "CLEAR" {
+        it.dicts[id].clear()
+        return .Null
+    }
+    fail Err.Type { msg: "DICT has no method $name taking ${args.len()} argument(s)" }
+}
+
+fn dkey_value(move k: DKey) -> Value {
+    match k {
+        .KStr(s) => .Str(s)
+        .KInt(n) => .Int(n)
+        .KBool(b) => .Bool(b)
+    }
+}
+
+fn str_method(move s: str, name: str, args: Vec<Value>) -> Value fails { Err } {
+    if name == "UPPER" {
+        return .Str(ascii_upper(s))
+    }
+    if name == "LOWER" {
+        return .Str(ascii_lower(s))
+    }
+    if name == "LEN" || name == "COUNT" {
+        return .Int(char_len(s))
+    }
+    if name == "TRIM" {
+        return .Str(trim_spaces(s))
+    }
+    if name == "LEFT" {
+        let n = as_i64(arg1(args, 0)?)?
+        return .Str(slice_chars(s, 0, n))
+    }
+    if name == "RIGHT" {
+        let n = as_i64(arg1(args, 0)?)?
+        let total = char_len(s)
+        let start = total - n
+        if start < 0 {
+            return .Str(s)
+        }
+        return .Str(slice_chars(s, start, total))
+    }
+    fail Err.Type { msg: "STRING has no method $name" }
+}
+
+/// UTF-8 character count.
+pub fn char_len(s: str) -> i64 {
+    let b: [u8] = s
+    let n: i64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c < 0x80 {
+            n += 1
+            i += 1
+        } else if c < 0xE0 {
+            n += 1
+            i += 2
+        } else if c < 0xF0 {
+            n += 1
+            i += 3
+        } else {
+            n += 1
+            i += 4
+        }
+    }
+    n
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        let c = b[i]
+        if c >= 'A' && c <= 'Z' {
+            out.push(c + 32)
+        } else {
+            out.push(c)
+        }
+    }
+    std.text.from_utf8_slice(out) catch {
+        std.Malformed { .. } => s.clone()
+    }
+}
+
+pub fn trim_spaces(s: str) -> str {
+    let b: [u8] = s
+    let start: u64 = 0
+    while start < b.len() && (b[start] == ' ' || b[start] == '\t' || b[start] == '\r' || b[start] == '\n') {
+        start += 1
+    }
+    let end = b.len()
+    while end > start && (b[end - 1] == ' ' || b[end - 1] == '\t' || b[end - 1] == '\r' || b[end - 1] == '\n') {
+        end -= 1
+    }
+    s[start..end].clone()
+}
+
+/// Character-bounded slice (UTF-8 aware), clamped.
+pub fn slice_chars(s: str, start: i64, end: i64) -> str {
+    if end <= start {
+        return ""
+    }
+    let total = char_len(s)
+    let s0 = if start < 0 { 0 } else if start > total { total } else { start }
+    let e0 = if end > total { total } else { end }
+    let b: [u8] = s
+    let byte_start = byte_index_of(b, s0.to_u64())
+    let byte_end = byte_index_of(b, e0.to_u64())
+    s[byte_start..byte_end].clone()
+}
+
+fn byte_index_of(b: [u8], char_index: u64) -> u64 {
+    let i: u64 = 0
+    let n: u64 = 0
+    while i < b.len() && n < char_index {
+        let c = b[i]
+        if c < 0x80 {
+            i += 1
+        } else if c < 0xE0 {
+            i += 2
+        } else if c < 0xF0 {
+            i += 3
+        } else {
+            i += 4
+        }
+        n += 1
+    }
+    i
+}
+
+fn dkey_of(v: view Value) -> DKey fails { Err } {
+    if v is .Str(s) {
+        return .KStr(s.clone())
+    }
+    if v is .Bool(b) {
+        return .KBool(b)
+    }
+    if v is .Int(n) {
+        return .KInt(n)
+    }
+    if v is .Num(x) {
+        if x == x.to_i64().to_f64() {
+            return .KInt(x.to_i64())
+        }
+        return .KStr(show_number(x))
+    }
+    fail Err.Type { msg: "dictionary keys must be STRING or NUMBER" }
+}
+
+// -- builtin functions -----------------------------------------------------
+
+fn call_builtin(mut it: Interp, upper: str, args: Vec<Value>) -> Value fails { Err } {
+    if upper == "STRLEN" {
+        return .Int(char_len(as_str(arg1(args, 0)?)?))
+    }
+    if upper == "LEFT$" {
+        let s = as_str(arg1(args, 0)?)?
+        let n = as_i64(arg1(args, 1)?)?
+        return .Str(slice_chars(s, 0, n))
+    }
+    if upper == "RIGHT$" {
+        let s = as_str(arg1(args, 0)?)?
+        let n = as_i64(arg1(args, 1)?)?
+        let total = char_len(s)
+        if n <= 0 {
+            return .Str("")
+        }
+        let start = total - n
+        if start < 0 {
+            return .Str(s)
+        }
+        return .Str(slice_chars(s, start, total))
+    }
+    if upper == "MID$" {
+        let s = as_str(arg1(args, 0)?)?
+        let start = as_i64(arg1(args, 1)?)?
+        if start < 0 {
+            fail Err.Value { msg: "MID$ start < 0" }
+        }
+        if args.len() >= 3 {
+            let count = as_i64(arg1(args, 2)?)?
+            if count < 0 {
+                return .Str("")
+            }
+            return .Str(slice_chars(s, start, start + count))
+        }
+        return .Str(slice_chars(s, start, char_len(s)))
+    }
+    if upper == "UPPER$" {
+        return .Str(ascii_upper(as_str(arg1(args, 0)?)?))
+    }
+    if upper == "LOWER$" {
+        return .Str(ascii_lower(as_str(arg1(args, 0)?)?))
+    }
+    if upper == "TRIM$" {
+        return .Str(trim_spaces(as_str(arg1(args, 0)?)?))
+    }
+    if upper == "REPLACE$" {
+        let s = as_str(arg1(args, 0)?)?
+        let from = as_str(arg1(args, 1)?)?
+        let to = as_str(arg1(args, 2)?)?
+        if from.len() == 0 {
+            fail Err.Value { msg: "REPLACE$ search string is empty" }
+        }
+        return .Str(replace_text(s, from, to))
+    }
+    if upper == "SPLIT$" {
+        let s = as_str(arg1(args, 0)?)?
+        let delim = as_str(arg1(args, 1)?)?
+        return it.make_list(split_text(s, delim))
+    }
+    if upper == "JOIN$" {
+        let lv = arg1(args, 0)?
+        let delim = as_str(arg1(args, 1)?)?
+        if lv is .ListId(id) {
+            let items = it.lists[id]
+            let parts: Vec<str> = []
+            for item in items {
+                parts.push(repr(item))
+            }
+            return .Str(replace_text_join(parts, delim))
+        }
+        fail Err.Type { msg: "JOIN$ needs a LIST" }
+    }
+    if upper == "CHR$" {
+        let n = as_i64(arg1(args, 0)?)?
+        if n < 0 || n > 0x10FFFF {
+            fail Err.Value { msg: "CHR$ code out of range" }
+        }
+        return .Str(std.text.from_scalar(n.to_u32()))
+    }
+    if upper == "INSTR" {
+        if args.len() >= 3 {
+            let start = as_i64(arg1(args, 0)?)?
+            let s = as_str(arg1(args, 1)?)?
+            let sub = as_str(arg1(args, 2)?)?
+            let from = if start < 0 { 0 } else { start }
+            return .Int(find_text(s, sub, from))
+        }
+        let s = as_str(arg1(args, 0)?)?
+        let sub = as_str(arg1(args, 1)?)?
+        return .Int(find_text(s, sub, 0))
+    }
+    if upper == "STR$" {
+        return .Str(repr(arg1(args, 0)?))
+    }
+    if upper == "VAL" {
+        let v = arg1(args, 0)?
+        if v is .Str(s) {
+            return val_parse(s)
+        }
+        if is_num(v) {
+            return v
+        }
+        if v is .Bool(b) {
+            return .Int(if b { 1 } else { 0 })
+        }
+        fail Err.Type { msg: "VAL expects a string or number" }
+    }
+    if upper == "ABS" {
+        let v = arg1(args, 0)?
+        if v is .Int(n) {
+            return .Int(if n < 0 { -n } else { n })
+        }
+        return .Num(std.f64.abs(numeric_of(v)?))
+    }
+    if upper == "SGN" {
+        let f = numeric_of(arg1(args, 0)?)?
+        if f > 0.0 {
+            return .Int(1)
+        }
+        if f < 0.0 {
+            return .Int(-1)
+        }
+        return .Int(0)
+    }
+    if upper == "INT" {
+        let f = numeric_of(arg1(args, 0)?)?
+        return .Int(std.f64.floor(f).to_i64())
+    }
+    if upper == "SQR" {
+        let f = numeric_of(arg1(args, 0)?)?
+        if f < 0.0 {
+            fail Err.Value { msg: "SQR of a negative number" }
+        }
+        return .Num(std.f64.sqrt(f))
+    }
+    if upper == "MIN" || upper == "MAX" {
+        if args.len() == 0 {
+            fail Err.Argument { msg: "$upper needs at least one argument" }
+        }
+        let best = numeric_of(args[0].clone())?
+        let all_int = args[0] is .Int(_)
+        let i: u64 = 1
+        while i < args.len() {
+            let f = numeric_of(args[i].clone())?
+            if upper == "MIN" && f < best {
+                best = f
+            }
+            if upper == "MAX" && f > best {
+                best = f
+            }
+            if !(args[i] is .Int(_)) {
+                all_int = false
+            }
+            i += 1
+        }
+        if all_int {
+            return .Int(best.to_i64())
+        }
+        return .Num(best)
+    }
+    if upper == "SIN" {
+        return .Num(std.f64.sin(numeric_of(arg1(args, 0)?)?))
+    }
+    if upper == "COS" {
+        return .Num(std.f64.cos(numeric_of(arg1(args, 0)?)?))
+    }
+    if upper == "TAN" {
+        return .Num(std.f64.tan(numeric_of(arg1(args, 0)?)?))
+    }
+    if upper == "LN" {
+        return .Num(std.f64.ln(numeric_of(arg1(args, 0)?)?))
+    }
+    if upper == "LOG" {
+        return .Num(std.f64.log10(numeric_of(arg1(args, 0)?)?))
+    }
+    if upper == "EXP" {
+        return .Num(std.f64.exp(numeric_of(arg1(args, 0)?)?))
+    }
+    if upper == "RND" {
+        return .Num(it.next_random())
+    }
+    if upper == "TYPEOF" {
+        return .Str(typeof(arg1(args, 0)?))
+    }
+    if upper == "ISSTRING" {
+        let v = arg1(args, 0)?
+        return .Bool(v is .Str(_))
+    }
+    if upper == "ISNUMBER" {
+        let v = arg1(args, 0)?
+        return .Bool(is_num(v))
+    }
+    if upper == "ISBOOLEAN" {
+        let v = arg1(args, 0)?
+        return .Bool(v is .Bool(_))
+    }
+    if upper == "ISLIST" {
+        let v = arg1(args, 0)?
+        return .Bool(v is .ListId(_))
+    }
+    if upper == "ISDICT" {
+        let v = arg1(args, 0)?
+        return .Bool(v is .DictId(_))
+    }
+    if upper == "ISNULL" {
+        let v = arg1(args, 0)?
+        return .Bool(v is .Null)
+    }
+    if upper == "COUNT" {
+        let v = arg1(args, 0)?
+        if v is .ListId(id) {
+            return .Int(it.lists[id].len().to_i64())
+        }
+        if v is .DictId(id) {
+            return .Int(it.dicts[id].len().to_i64())
+        }
+        if v is .Str(s) {
+            return .Int(char_len(s))
+        }
+        fail Err.Type { msg: "COUNT needs a LIST or DICT" }
+    }
+    if upper == "MATH.POW" {
+        let a = numeric_of(arg1(args, 0)?)?
+        let b = numeric_of(arg1(args, 1)?)?
+        return .Num(a.pow(b))
+    }
+    if upper == "MATH.HYPOT" {
+        let a = numeric_of(arg1(args, 0)?)?
+        let b = numeric_of(arg1(args, 1)?)?
+        return .Num(std.f64.sqrt(a * a + b * b))
+    }
+    if upper == "MATH.RANDOM" {
+        let lo = numeric_of(arg1(args, 0)?)?
+        let hi = numeric_of(arg1(args, 1)?)?
+        let r = it.next_random()
+        return .Num(lo + r * (hi - lo))
+    }
+    if upper == "STRING.REPEAT" {
+        let s = as_str(arg1(args, 0)?)?
+        let n = as_i64(arg1(args, 1)?)?
+        if n < 0 {
+            return .Str("")
+        }
+        return .Str(std.text.repeat(s, n.to_u64()))
+    }
+    if upper == "STRING.REVERSE" {
+        let s = as_str(arg1(args, 0)?)?
+        return .Str(reverse_text(s))
+    }
+    if upper == "STRING.FORMAT" {
+        let fmt = as_str(arg1(args, 0)?)?
+        return .Str(format_text(fmt, args))
+    }
+    if upper == "STRING.UPPER" {
+        return .Str(ascii_upper(as_str(arg1(args, 0)?)?))
+    }
+    if upper == "STRING.LOWER" {
+        return .Str(ascii_lower(as_str(arg1(args, 0)?)?))
+    }
+    if upper == "STRING.LEFT" {
+        let s = as_str(arg1(args, 0)?)?
+        let n = as_i64(arg1(args, 1)?)?
+        return .Str(slice_chars(s, 0, n))
+    }
+    if upper == "STRING.TONUMBER" {
+        let v = arg1(args, 0)?
+        if v is .Str(s) {
+            return val_parse(s)
+        }
+        if is_num(v) {
+            return v
+        }
+        return .Num(0.0)
+    }
+    if upper == "STRING.LEN" {
+        return .Int(char_len(as_str(arg1(args, 0)?)?))
+    }
+    if upper == "ERR.TYPE" {
+        return .Str(it.err_kind.clone())
+    }
+    if upper == "ERR.MESSAGE" {
+        return .Str(it.err_msg.clone())
+    }
+    fail Err.Compile { msg: "unknown function '$upper'" }
+}
+
+/// One random f64 in [0, 1) from a xorshift state (deterministic per run).
+fn Interp.next_random(mut it: Interp) -> f64 {
+    let x = it.rnd_state
+    let shifted = x ^ (x << 13)
+    let shifted2 = shifted ^ (shifted >> 7)
+    let shifted3 = shifted2 ^ (shifted2 << 17)
+    it.rnd_state = shifted3
+    ((shifted3 >> 11) % 1000003).to_f64() / 1000003.0
+}
+
+fn Interp.make_list(mut it: Interp, move items: Vec<Value>) -> Value {
+    let id = it.lists.len()
+    it.lists.push(items)
+    .ListId(id)
+}
+
+fn val_parse(s: str) -> Value {
+    let t = trim_spaces(s)
+    if t.len() == 0 {
+        return .Int(0)
+    }
+    let i = std.num.parse_i64(t) catch {
+        std.Malformed { .. } | std.Overflow => -1
+    }
+    if i != -1 {
+        return .Int(i)
+    }
+    let f = std.num.parse_f64(t) catch {
+        std.Malformed { .. } => return .Int(0)
+    }
+    .Num(f)
+}
+
+fn replace_text(s: str, from: str, to: str) -> str {
+    if from.len() == 0 {
+        return s.clone()
+    }
+    let out = ""
+    let b: [u8] = s
+    let fb: [u8] = from
+    let i: u64 = 0
+    while i < b.len() {
+        if i + fb.len() <= b.len() && bytes_eq(b[i..i + fb.len()], fb) {
+            out.push(to)
+            i += fb.len()
+        } else {
+            let ch = utf8_len_at(b, i)
+            out.push(s[i..i + ch].clone())
+            i += ch
+        }
+    }
+    out
+}
+
+fn replace_text_join(parts: Vec<str>, delim: str) -> str {
+    let out = ""
+    let first = true
+    for p in parts {
+        if !first {
+            out.push(delim)
+        }
+        first = false
+        out.push(p)
+    }
+    out
+}
+
+fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn utf8_len_at(b: [u8], i: u64) -> u64 {
+    let c = b[i]
+    if c < 0x80 {
+        1
+    } else if c < 0xE0 {
+        2
+    } else if c < 0xF0 {
+        3
+    } else {
+        4
+    }
+}
+
+fn find_text(s: str, sub: str, from: i64) -> i64 {
+    let b: [u8] = s
+    let sb: [u8] = sub
+    if sb.len() == 0 {
+        return if from < 0 { 0 } else { from }
+    }
+    let start = if from < 0 { 0 } else { from }
+    let i = start
+    while i >= 0 && i + sb.len().to_i64() <= b.len().to_i64() {
+        if bytes_eq(b[i.to_u64()..i.to_u64() + sb.len()], sb) {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+fn split_text(move s: str, delim: str) -> Vec<Value> {
+    let out: Vec<Value> = []
+    if delim.len() == 0 {
+        out.push(.Str(s))
+        return out
+    }
+    let b: [u8] = s
+    let fb: [u8] = delim
+    let seg_start: u64 = 0
+    let i: u64 = 0
+    while i + fb.len() <= b.len() {
+        if bytes_eq(b[i..i + fb.len()], fb) {
+            out.push(.Str(s[seg_start..i].clone()))
+            i += fb.len()
+            seg_start = i
+        } else {
+            i += 1
+        }
+    }
+    out.push(.Str(s[seg_start..b.len()].clone()))
+    out
+}
+
+fn reverse_text(s: str) -> str {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    let end: u64 = b.len()
+    while end > 0 {
+        let start = end - 1
+        if b[start] >= 0x80 {
+            let j = start
+            while j > 0 && (b[j] & 0xC0) == 0x80 {
+                j -= 1
+            }
+            let k: u64 = j
+            while k < end {
+                out.push(b[k])
+                k += 1
+            }
+            end = j
+        } else {
+            out.push(b[start])
+            end = start
+        }
+    }
+    std.text.from_utf8_slice(out) catch {
+        std.Malformed { .. } => s.clone()
+    }
+}
+
+/// STRING.FORMAT("x={0} y={1}", ...) with {n} placeholders.
+fn format_text(fmt: str, args: view Vec<Value>) -> str {
+    let out = ""
+    let b: [u8] = fmt
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '{' && i + 1 < b.len() && b[i + 1] >= '0' && b[i + 1] <= '9' {
+            let j = i + 1
+            let n: u64 = 0
+            while j < b.len() && b[j] >= '0' && b[j] <= '9' {
+                n = n * 10 + (b[j] - '0').to_u64()
+                j += 1
+            }
+            if j < b.len() && b[j] == '}' && n + 1 < args.len() {
+                out.push(repr(args[n + 1]))
+                i = j + 1
+            } else {
+                out.push(fmt[i..i + 1].clone())
+                i += 1
+            }
+        } else {
+            let ch = utf8_len_at(b, i)
+            out.push(fmt[i..i + ch].clone())
+            i += ch
+        }
+    }
+    out
+}
