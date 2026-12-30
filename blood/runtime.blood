@@ -2887,7 +2887,10 @@ pub fn Interp.finish(move it: Interp) needs { std.sys.Fs } {
 }
 
 pub fn Interp.abs_path(it: view Interp, move p: str) -> str {
-    if p.len() > 0 && p.byte(0) == '/' {
+    if p.len() > 0 && (p.byte(0) == 47u8 || p.byte(0) == 92u8) {
+        return p
+    }
+    if p.len() > 1 && p.byte(1) == 58u8 && ((p.byte(0) >= 65u8 && p.byte(0) <= 90u8) || (p.byte(0) >= 97u8 && p.byte(0) <= 122u8)) {
         return p
     }
     if it.script_dir.len() == 0 || it.script_dir == "." {

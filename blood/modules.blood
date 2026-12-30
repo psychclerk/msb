@@ -139,7 +139,13 @@ fn host_arch_name() -> str  needs { std.sys.Env }{
             }
             "aarch64"
         }
-        .None => ""
+        .None => {
+            let pa = std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? ""
+            if pa == "AMD64" || pa == "ARM64" {
+                return pa
+            }
+            "x86_64"
+        }
     }
 }
 
@@ -1839,16 +1845,20 @@ fn zip_write_archive(mut it: Interp, arch: zip.Archive, path: str)  needs { std.
 
 fn base_name_of(move p: str) -> str {
     let idx = find_last_byte(p, 47u8)
-    if idx >= 0 {
-        return p[(idx + 1).to_u64()..p.len()].clone()
+    let idx2 = find_last_byte(p, 92u8)
+    let i = if idx2 > idx { idx2 } else { idx }
+    if i >= 0 {
+        return p[(i + 1).to_u64()..p.len()].clone()
     }
     p
 }
 
 fn dir_name_of(move p: str) -> str {
     let idx = find_last_byte(p, 47u8)
-    if idx > 0 {
-        return p[..idx.to_u64()].clone()
+    let idx2 = find_last_byte(p, 92u8)
+    let i = if idx2 > idx { idx2 } else { idx }
+    if i > 0 {
+        return p[..i.to_u64()].clone()
     }
     ""
 }
