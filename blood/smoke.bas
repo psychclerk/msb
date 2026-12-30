@@ -177,9 +177,9 @@ DB.EXEC db, "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v TEXT)"
 DB.EXEC db, "DELETE FROM t"
 DB.EXEC db, "INSERT INTO t (v) VALUES (?)", "hello"
 CHECK("db lastid", (DB.LASTID(db) >= 1))
-r = DB.QUERY(db, "SELECT v FROM t WHERE v = ?", "hello")
+r = db.QUERY("SELECT v FROM t WHERE v = ?", "hello")
 CHECK("db query", (COUNT(r) = 1))
-CHECK("db cell", (r[0][0] = "hello"))
+CHECK("db cell", (r[0]["v"] = "hello"))
 db.CLOSE()
 
 ' CONFIG

@@ -168,7 +168,7 @@ fn now_value() -> Value needs { std.sys.Clock } {
 
 /// A module FUNCTION or module-style command (FILE.WRITE "x", "y").
 fn call_module_fn(mut it: Interp, prog: view Program, module: str,
-                  func: str, vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                  func: str, move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
     let m = ascii_upper(module)
     let f = ascii_upper(func)
     if m == "ENV" {
@@ -235,21 +235,24 @@ fn call_module_fn(mut it: Interp, prog: view Program, module: str,
         return jobs_fn(mut it, prog, f, vals)?
     }
     if m == "HTTP" {
-        fail Err.Http { msg: "HTTP is not supported in this port" }
+        return http_fn(mut it, prog, f, vals)?
     }
     if m == "WSOCKET" {
-        fail Err.Connection { msg: "WSOCKET is not supported in this port" }
+        return wsocket_fn(mut it, f, vals)?
     }
     if m == "CLIPBOARD" {
         fail Err.Gui { msg: gui_unavailable("CLIPBOARD") }
+    }
+    if prog.modules.contains_str(m) {
+        return it.call_module_member_fn(prog, m, f, move vals)?
     }
     fail Err.Compile { msg: "unknown module '$module'" }
 }
 
 /// Statement-level MODULE.COMMAND form; same behavior as the call form.
 fn call_module_command(mut it: Interp, prog: view Program, module: str,
-                       cmd: str, vals: Vec<Value>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
-    let _ = call_module_fn(mut it, prog, module, cmd, vals)?
+                       cmd: str, move vals: Vec<Value>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+    let _ = call_module_fn(mut it, prog, module, cmd, move vals)?
     .Done
 }
 
@@ -1196,7 +1199,7 @@ fn Interp.json_dumps(mut it: Interp, v: view Value) -> str fails { Err } {
 /// JSON-required escapes, other characters stay raw).
 fn json_escape_str(move s: str) -> str {
     let b: [u8] = s
-    let out = ""
+    let out = "\""
     let i: u64 = 0
     while i < b.len() {
         let c = b[i]
@@ -1243,6 +1246,7 @@ fn json_escape_str(move s: str) -> str {
             i += ch_len
         }
     }
+    out.push("\"")
     out
 }
 
@@ -1512,6 +1516,16 @@ fn url_fn(mut it: Interp, f: str, vals: Vec<Value>) -> Value fails { Err } {
     fail Err.Compile { msg: "module URL has no function $f" }
 }
 
+fn hex_digit_upper(c: u8) -> str {
+    if c < 10 {
+        let ch = 48u8 + c
+        std.text.from_scalar(ch.to_u32())
+    } else {
+        let ch = 55u8 + c
+        std.text.from_scalar(ch.to_u32())
+    }
+}
+
 fn url_encode(s: str) -> str {
     let b: [u8] = s
     let out = ""
@@ -1524,8 +1538,8 @@ fn url_encode(s: str) -> str {
             out.push(slice_text(b[i..i + 1]))
         } else {
             out.push("%")
-            out.push(hex_digit(c / 16u8))
-            out.push(hex_digit(c % 16u8))
+            out.push(hex_digit_upper(c / 16u8))
+            out.push(hex_digit_upper(c % 16u8))
         }
         i += 1
     }
@@ -2207,6 +2221,58 @@ fn split_sql_statements(move s: str) -> Vec<str> {
 
 // -- TASK / JOBS (lazy synchronous port) --------------------------------------
 
+/// HTTP without sockets: REQUEST/STREAM mirror the Python error paths.
+fn http_fn(mut it: Interp, prog: view Program, f: str, vals: Vec<Value>) -> Value fails { Err } {
+    if f == "REQUEST" && vals.len() >= 2 {
+        fail Err.Http { msg: "HTTP REQUEST https://example.com failed: network is not available in this port" }
+    }
+    if f == "STREAM" && vals.len() >= 1 {
+        let handler = as_str(arg1(vals, 1)?)?
+        let upper = ascii_upper(handler)
+        if !prog.subs.contains_str(upper) && !prog.funcs.contains_str(upper) {
+            fail Err.Value { msg: "HTTP.STREAM: no SUB or FUNCTION named '$handler'" }
+        }
+        fail Err.Http { msg: "HTTP.STREAM https://example.com failed: network is not available in this port" }
+    }
+    fail Err.Compile { msg: "module HTTP has no function $f" }
+}
+
+/// WSOCKET without sockets: OPEN always fails to connect; the other
+/// functions keep the Python error semantics for unknown sockets.
+fn wsocket_fn(mut it: Interp, f: str, vals: Vec<Value>) -> Value fails { Err } {
+    if f == "OPEN" && vals.len() >= 2 {
+        let name = as_str(arg1(vals, 0)?)?
+        let url = as_str(arg1(vals, 1)?)?
+        if !std.text.starts_with(url, "ws://") && !std.text.starts_with(url, "wss://") {
+            fail Err.Connection { msg: "WSOCKET.OPEN failed: unsupported scheme" }
+        }
+        fail Err.Connection { msg: "WSOCKET.OPEN failed: connection refused" }
+    }
+    if f == "SEND" && vals.len() == 2 {
+        let name = as_str(arg1(vals, 0)?)?
+        fail Err.Value { msg: "unknown WebSocket '$name'" }
+    }
+    if f == "RECV" && vals.len() >= 1 {
+        let name = as_str(arg1(vals, 0)?)?
+        fail Err.Value { msg: "unknown WebSocket '$name'" }
+    }
+    if f == "CLOSE" && vals.len() == 1 {
+        let name = as_str(arg1(vals, 0)?)?
+        fail Err.Value { msg: "unknown WebSocket '$name'" }
+    }
+    if f == "OPENED" && vals.len() == 1 {
+        return .Bool(false)
+    }
+    if f == "COUNT" && vals.len() == 0 {
+        return .Int(0)
+    }
+    if f == "ON" && vals.len() == 2 {
+        let name = as_str(arg1(vals, 0)?)?
+        fail Err.Value { msg: "unknown WebSocket '$name'" }
+    }
+    fail Err.Compile { msg: "module WSOCKET has no function $f" }
+}
+
 fn task_fn(mut it: Interp, prog: view Program, f: str, vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
     if f == "RUN" && vals.len() >= 2 {
         let name = as_str(arg1(vals, 0)?)?
@@ -2371,21 +2437,26 @@ fn Interp.task_set_cancel(mut it: Interp, name: str) fails { Err } {
     let st = it.tasks.get_str(name) catch {
         std.NotFound => fail Err.Value { msg: "unknown task '$name'" }
     }
-    st.cancel = true
+    let st2 = st
+    st2.cancel = true
+    it.tasks.insert(name.clone(), st2)
 }
 
 fn Interp.task_set_notify(mut it: Interp, prog: view Program, name: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
     let st = it.tasks.get_str(name) catch {
         std.NotFound => fail Err.Value { msg: "unknown task '$name'" }
     }
-    st.notify = true
-    if st.done && !st.fired {
-        st.fired = true
-        if st.has_error {
-            it.fire_event(prog, name, "ERROR", .Str(st.error.clone()))?
-        } else {
-            it.fire_event(prog, name, "DONE", st.result.clone())?
-        }
+    let st2 = st
+    st2.notify = true
+    let fire = st2.done && !st2.fired
+    if fire {
+        st2.fired = true
+    }
+    let kind = if st2.has_error { "ERROR" } else { "DONE" }
+    let value: Value = if st2.has_error { Value.Str(st2.error.clone()) } else { st2.result.clone() }
+    it.tasks.insert(name.clone(), st2)
+    if fire {
+        it.fire_event(prog, name, kind, value)?
     }
 }
 
@@ -2433,10 +2504,15 @@ fn Interp.task_run_inline(mut it: Interp, prog: view Program, name: str)      ne
             let st = it.tasks.get_str(name) catch {
                 std.NotFound => return
             }
-            st.result = v.clone()
-            st.done = true
-            if st.notify && !st.fired {
-                st.fired = true
+            let st2 = st
+            st2.result = v.clone()
+            st2.done = true
+            let fire = (st2.notify || it.events.contains_str(name)) && !st2.fired
+            if fire {
+                st2.fired = true
+            }
+            it.tasks.insert(name.clone(), st2)
+            if fire {
                 it.fire_event(prog, name, "DONE", v)?
             }
         }
@@ -2445,11 +2521,16 @@ fn Interp.task_run_inline(mut it: Interp, prog: view Program, name: str)      ne
             let st = it.tasks.get_str(name) catch {
                 std.NotFound => return
             }
-            st.error = text.clone()
-            st.has_error = true
-            st.done = true
-            if st.notify && !st.fired {
-                st.fired = true
+            let st2 = st
+            st2.error = text.clone()
+            st2.has_error = true
+            st2.done = true
+            let fire = (st2.notify || it.events.contains_str(name)) && !st2.fired
+            if fire {
+                st2.fired = true
+            }
+            it.tasks.insert(name.clone(), st2)
+            if fire {
                 it.fire_event(prog, name, "ERROR", .Str(text))?
             }
         }

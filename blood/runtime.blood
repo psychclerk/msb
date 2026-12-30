@@ -74,6 +74,7 @@ pub struct DbHandle {
 
 pub struct ObjInst {
     cls: str
+    cls_name: str
     fields: Map<str, Value>
 }
 
@@ -627,7 +628,8 @@ fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow n
 
 /// The error the Python CLI gives when the GUI backend is unavailable.
 fn gui_unavailable(what: str) -> str {
-    "wxPython is not installed - install it with 'pip install wxPython' ($what)"
+    let _ = what
+    "wxPython is not installed - install it with 'pip install wxPython'"
 }
 
 /// Run a block in a fresh child scope, popping it even on failure.
@@ -665,6 +667,15 @@ fn Interp.exec_assign(mut it: Interp, prog: view Program, target: view Expr,
         let v = it.eval(prog, value_e)?
         it.store_index(container, iv, v)?
         return
+    }
+    if target is .Member(obj, name) {
+        let base = it.eval(prog, obj.view())?
+        if base is .ObjId(id) {
+            let v = it.eval(prog, value_e)?
+            it.objs[id].fields.insert(name.clone(), v)
+            return
+        }
+        fail Err.Compile { msg: "invalid assignment target" }
     }
     fail Err.Compile { msg: "invalid assignment target" }
 }
@@ -826,7 +837,7 @@ fn Interp.exec_command(mut it: Interp, prog: view Program, name: str,
             vals.push(it.eval(prog, a.value)?)
         }
         if prog.modules.contains_str(mod_name) {
-            call_module_fn(mut it, prog, mod_name, member, vals)?
+            call_module_fn(mut it, prog, mod_name, member, move vals)?
             return .Done
         }
         call_module_command(mut it, prog, mod_name, member, vals)?
@@ -1296,11 +1307,11 @@ fn Interp.eval_method(mut it: Interp, prog: view Program, obj: view Expr,
         if upper != "ME" && !it.declared(base) {
             if prog.modules.contains_str(upper) {
                 let vals = it.eval_args(prog, args)?
-                return call_module_fn(mut it, prog, upper, ascii_upper(name), vals)?
+                return call_module_fn(mut it, prog, upper, ascii_upper(name), move vals)?
             }
             if is_std_module(upper) {
                 let vals = it.eval_args(prog, args)?
-                return call_module_fn(mut it, prog, upper, ascii_upper(name), vals)?
+                return call_module_fn(mut it, prog, upper, ascii_upper(name), move vals)?
             }
             if prog.classes.contains_str(upper) {
                 let vals = it.eval_args(prog, args)?
@@ -1391,6 +1402,43 @@ fn Interp.call_sub(mut it: Interp, prog: view Program, upper: str,
     match flow {
         _ => ()
     }
+}
+
+/// Call a user MODULE member (FUNCTION or SUB). Module CONSTs are visible
+/// inside the body, mirroring the Python interpreter's module scope.
+fn Interp.call_module_member_fn(mut it: Interp, prog: view Program, module: str,
+                                member: str, move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+    let def = prog.modules.get_str(module) catch {
+        std.NotFound => fail Err.Compile { msg: "unknown module '$module'" }
+    }
+    let fd = def.members.get_str(member) catch {
+        std.NotFound => fail Err.Compile { msg: "unknown function '$module.$member'" }
+    }
+    let label = "MODULE $module.$member"
+    it.bind_params(prog, fd.params, value_args(vals), label)?
+    for ce in def.consts {
+        if !it.declared(ce.0) {
+            let cv = it.eval(prog, ce.1)?
+            let top = it.scopes.len() - 1
+            it.scopes[top].vars.insert(ce.0.clone(), cv)
+            it.scopes[top].types.insert(ce.0.clone(), "OBJECT")
+        }
+    }
+    let flow = try { it.exec_block(prog, fd.body)? } catch {
+        e => {
+            it.pop_scope()
+            fail e
+        }
+    }
+    it.pop_scope()
+    let result = match flow {
+        .Ret(v) => v
+        _ => .Null
+    }
+    if fd.return_type is .Some(rt) {
+        return type_check(result, rt, label)?
+    }
+    result
 }
 
 fn Interp.call_function(mut it: Interp, prog: view Program, upper: str,
@@ -1988,7 +2036,11 @@ fn call_builtin(mut it: Interp, upper: str, args: Vec<Value>) -> Value needs { s
         return .Num(it.next_random())
     }
     if upper == "TYPEOF" {
-        return .Str(typeof(arg1(args, 0)?))
+        let v = arg1(args, 0)?
+        if v is .ObjId(id) {
+            return .Str(it.objs[id].cls_name.clone())
+        }
+        return .Str(typeof(v))
     }
     if upper == "ISSTRING" {
         let v = arg1(args, 0)?
@@ -2325,17 +2377,21 @@ fn Interp.instantiate(mut it: Interp, prog: view Program, cname: str,
     }
     let chain = it.class_chain(prog, upper)?
     let id = it.objs.len()
-    it.objs.push(ObjInst { cls: upper, fields: Map.new() })
+    it.objs.push(ObjInst { cls: upper, cls_name: cname.clone(), fields: Map.new() })
     for c in chain {
         let def = prog.classes.get_str(c) catch {
             std.NotFound => fail Err.Compile { msg: "unknown class '$c'" }
         }
         for f in def.fields {
-            it.objs[id].fields.insert(f.0.clone(), default_value(f.1))
+            if !it.objs[id].fields.contains_str(f.0) {
+                it.objs[id].fields.insert(f.0.clone(), default_value(f.1))
+            }
         }
         for cst in def.consts {
-            let cv = it.eval(prog, cst.1)?
-            it.objs[id].fields.insert(cst.0.clone(), cv)
+            if !it.objs[id].fields.contains_str(cst.0) {
+                let cv = it.eval(prog, cst.1)?
+                it.objs[id].fields.insert(cst.0.clone(), cv)
+            }
         }
     }
     let vals = it.eval_args(prog, args)?
@@ -2674,8 +2730,8 @@ fn scan_for_byte(b: Vec<u8>, from: u64, c: u8) -> i64 {
 
 fn Interp.db_open(mut it: Interp, move path: str) -> Value needs { std.sys.Env, std.sys.Fs } fails { Err } {
     let rp = it.abs_path(path.clone())
-    let db: bsqlite.Database = if rp == ":memory:" {
-        bsqlite.Database.open(":memory:") catch {
+    let db: bsqlite.Database = if path == ":memory:" || rp == ":memory:" {
+        bsqlite.Database.open_memory_rw() catch {
             _ => fail Err.Database { msg: "cannot open database $path" }
         }
     } else {
@@ -2753,11 +2809,11 @@ fn Interp.db_execute(mut it: Interp, id: u64, sql: str,
     let pv = db_params_of(params)?
     let changes: i64 = if pv.len() > 0 {
         bsqlite.Database.exec_params(mut it.dbs[id].db, sql, pv) catch {
-            _ => fail Err.Database { msg: "DB.EXECUTE failed: $sql" }
+            e2 => fail Err.Database { msg: "DB.EXECUTE failed [$e2]: $sql" }
         }
     } else {
         let outcome = bsqlite.Database.exec(mut it.dbs[id].db, sql) catch {
-            _ => fail Err.Database { msg: "DB.EXECUTE failed: $sql" }
+            e2 => fail Err.Database { msg: "DB.EXECUTE failed [$e2]: $sql" }
         }
         outcome.changes
     }

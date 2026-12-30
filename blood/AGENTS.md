@@ -10,14 +10,18 @@ semantics for the language core; it does not wrap the Python package.
 
 ## Layout
 
-- `lexer.blood` — tokenizer: `'` comments, strings with escapes, `...`
-  continuations are NOT handled yet, `$`-suffixed identifiers (LEFT$,
+- `lexer.blood` — tokenizer: `'` comments, strings with escapes, `"""`
+  heredocs, `...` continuations, `$`-suffixed identifiers (LEFT$,
   SPLIT$...), `<` `<=` `>` `>=` `<>` operators, numbers, newlines.
+  `lex_with_lines` also returns each token's source line (1-based).
 - `parser.blood` — AST (`Stmt`/`Expr`) + recursive-descent parser: DEF*
-  declarations, CONST, IF/ELSEIF/ELSE (single and multi line), FOR/STEP,
-  WHILE, DO/UNTIL, EXIT/CONTINUE, RETURN, SUB, FUNCTION (defaults, keyword
-  args, AS types), TRY/CATCH/FINALLY, command statements, list/dict
+  declarations (incl. DEFBYTES/DEFFILE/DEFDB), CONST, IF/ELSEIF/ELSE
+  (single and multi line), FOR/STEP, WHILE, DO/UNTIL, EXIT/CONTINUE,
+  RETURN, SUB, FUNCTION (defaults, keyword args, AS types), WIN/WCONTROL
+  (fixed arg counts), OPENFILE/WRITEFILE/CLOSEFILE, SUBID/SUBAPP event
+  declarations, TRY/CATCH/FINALLY, command statements, list/dict
   literals, string interpolation (`$name`, `${expr}`, `$$`).
+  `parse_with_lines` pairs each statement with its source line.
 - `value.blood` — dynamic `Value` (Int/Num/Str/Bool/Null/ListId/DictId),
   equality, PRINT rendering.
 - `err.blood` — `Err` failure enum; `kind()` maps to ABasic exception names
@@ -26,7 +30,9 @@ semantics for the language core; it does not wrap the Python package.
   list/dict arenas with reference semantics, ~60 builtin functions
   (string/math/type predicates/STRING./MATH.), FOR..NEXT, SUB/FUNCTION
   calls with per-call scopes.
-- `main.blood` — entry: `blood run . -- script.bas` runs a `.bas` file.
+- `main.blood` — entry: `blood run . -- script.bas` runs a `.bas` file;
+  reports runtime errors Rust-style (`error[code]: Kind: msg` +
+  `--> file:line` + `help:`), mirroring Python `report.py` headless.
 - `modules.blood` — the full stdlib module dispatch (ENV, ARGS, KWARGS,
   TIMER, MATH, STRING, JSON, CSV, URL, REGEX, LOG, PROCESS, ZIP, CONFIG,
   PASSWORD, PRINT, DB, TASK/JOBS, FILE/DIR, DATE/TIME) plus fs/db/pdf/csv
@@ -52,8 +58,14 @@ PASSWORD, PROCESS.OUTPUT, ENV (SETVAR is an interpreter overlay; CWD is
 
 ## Not ported
 
-GUI, HTTP/WSOCKET/CLIPBOARD (fail with a clear Err.Gui-style message),
-print dialogs/preview, IMPORT of other .bas files, local-timezone dates.
+GUI (WIN/WCONTROL/controls/dialogs raise E3000 GuiException with the
+wxPython message, matching headless Python), HTTP/WSOCKET/CLIPBOARD
+(real network is unavailable: HTTP raises HttpException on REQUEST/STREAM
+and ValueException for an unknown STREAM handler; WSOCKET.OPEN always
+fails with ConnectionException while SEND/RECV/CLOSE/ON on unknown
+sockets raise ValueException, mirroring the Python error paths), print
+dialogs/preview, IMPORT of other .bas files, local-timezone dates (all
+dates are UTC).
 
 ## ABasic semantics worth remembering
 
@@ -65,4 +77,10 @@ print dialogs/preview, IMPORT of other .bas files, local-timezone dates.
 - `/` always yields a NUMBER; `MOD` on two INTEGERs stays INTEGER.
 - PRINT joins arguments with one space, rendering via `abasic_repr` rules
   (integral floats print as e.g. `8.0`).
-- CATCH matches the exception kind name; `CATCH ALL` catches everything.
+- CATCH matches the exception kind name; `CATCH ALL` and `CATCH
+  Exception` catch every error, CompileError included.
+- A handled TRY/CATCH error sets ERR.KIND/ERR.MESSAGE/ERR.LINE (last error
+  stays visible after ENDTRY); it does not abort the program.
+- Concordance gate: `blood run . -- /path/to/abasic/examples/test.bas`
+  reproduces the Python headless run byte-for-byte (318 PASS lines on
+  stdout, then E3000 GuiException on stderr, exit 1).

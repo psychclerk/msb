@@ -60,8 +60,15 @@ fn is_alnum_b(c: u8) -> bool {
 }
 
 pub fn lex(move src: str) -> Vec<Tok> fails { LexFail } {
+    let parsed = lex_with_lines(move src)?
+    parsed.0
+}
+
+/// Tokens plus each token's starting source line (1-based).
+pub fn lex_with_lines(move src: str) -> (Vec<Tok>, Vec<u64>) fails { LexFail } {
     let lx = Lexer { src, pos: 0, line: 1 }
     let out: Vec<Tok> = []
+    let tl: Vec<u64> = []
     while lx.pos < lx.src.len() {
         let c = lx.peek()
         if c == '\n' {
@@ -71,14 +78,20 @@ pub fn lex(move src: str) -> Vec<Tok> fails { LexFail } {
                 let last = out.pop() catch {
                     std.NotFound => .Semi
                 }
+                let last_line = tl.pop() catch {
+                    std.NotFound => 0u64
+                }
                 if last is .Ellipsis {
                     continue
                 }
                 if last is .Newline || last is .Semi {
                     out.push(last)
+                    tl.push(last_line)
                 } else {
                     out.push(last)
+                    tl.push(last_line)
                     out.push(.Newline)
+                    tl.push(lx.line - 1)
                 }
             }
         } else if c == ' ' || c == '\t' || c == '\r' {
@@ -88,21 +101,27 @@ pub fn lex(move src: str) -> Vec<Tok> fails { LexFail } {
         } else if c == '"' {
             if lx.peek_at(lx.pos + 1) == '"' && lx.peek_at(lx.pos + 2) == '"' {
                 out.push(.Str(lx.read_heredoc()?))
+                tl.push(lx.line)
             } else {
                 out.push(.Str(lx.read_string()?))
+                tl.push(lx.line)
             }
         } else if c == '.' && lx.peek_at(lx.pos + 1) == '.' && lx.peek_at(lx.pos + 2) == '.' {
             lx.pos += 3
             out.push(.Ellipsis)
+            tl.push(lx.line)
         } else if is_digit_b(c) || (c == '.' && is_digit_b(lx.peek_at(lx.pos + 1))) {
             out.push(lx.read_number()?)
+            tl.push(lx.line)
         } else if is_alpha_b(c) {
             out.push(lx.read_ident())
+            tl.push(lx.line)
         } else {
             out.push(lx.read_operator()?)
+            tl.push(lx.line)
         }
     }
-    out
+    (out, tl)
 }
 
 fn Lexer.peek(lx: view Lexer) -> u8 {

@@ -94,6 +94,7 @@ pub struct ImportSpec {
 
 struct Parser {
     toks: Vec<Tok>
+    tok_lines: Vec<u64>
     pos: u64
 }
 
@@ -124,13 +125,13 @@ fn Tok.upper_text(t: view Tok) -> str {
 
 /// 1-based source line of the parser's current position (error path only).
 fn Parser.line(p: view Parser) -> u64 {
-    let n = 1
-    for i in 0..p.pos {
-        if p.toks[i] is .Newline {
-            n += 1
-        }
+    if p.pos < p.tok_lines.len() {
+        return p.tok_lines[p.pos]
     }
-    n
+    if p.tok_lines.len() > 0 {
+        return p.tok_lines[p.tok_lines.len() - 1]
+    }
+    0
 }
 
 fn Parser.advance(mut p: Parser) {
@@ -198,10 +199,15 @@ pub fn parse(move src: str) -> Vec<Stmt> fails { LexFail, ParseFail } {
 
 /// The program body plus each top-level statement's 1-based source line.
 pub fn parse_with_lines(move src: str) -> (Vec<Stmt>, Vec<u64>) fails { LexFail, ParseFail } {
-    let toks = lex(src)?
+    let parsed = lex_with_lines(move src)?
+    let toks = parsed.0
+    let tok_lines = parsed.1
+    let last_line = Parser.line_at_end(tok_lines)
     toks.push(.Newline)
     toks.push(.Newline)
-    let p = Parser { toks, pos: 0 }
+    tok_lines.push(last_line)
+    tok_lines.push(last_line)
+    let p = Parser { toks, tok_lines, pos: 0 }
     let body: Vec<Stmt> = []
     let lines: Vec<u64> = []
     p.skip_separators()
@@ -473,6 +479,7 @@ fn Parser.parse_subid(mut p: Parser) -> Stmt fails { ParseFail } {
     if !p.at_kw("ON") {
         fail p.error("expected ON")
     }
+    p.advance()
     let event = p.upper()
     if event == "" {
         fail p.error("expected event name after ON")
@@ -1553,16 +1560,29 @@ fn find_brace_close(b: [u8], open: u64) -> u64 {
 
 fn parse_expr_text(text: str) -> Expr fails { ParseFail } {
     let src = "$text\n"
-    let toks = lex(src) catch {
+    let parsed = lex_with_lines(src) catch {
         LexFail.Bad { .. } => fail ParseFail.Bad { msg: "bad interpolation", line: 0 }
     }
+    let toks = parsed.0
+    let tok_lines = parsed.1
+    let last_line = Parser.line_at_end(tok_lines)
     toks.push(.Newline)
     toks.push(.Newline)
-    let p = Parser { toks, pos: 0 }
+    tok_lines.push(last_line)
+    tok_lines.push(last_line)
+    let p = Parser { toks, tok_lines, pos: 0 }
     let e = p.parse_expression()?
     p.skip_separators()
     if !p.at_eof() {
         fail p.error("invalid expression in interpolation")
     }
     e
+}
+
+/// Last recorded token line, or 0 for an empty token stream.
+fn Parser.line_at_end(tok_lines: view Vec<u64>) -> u64 {
+    if tok_lines.len() > 0 {
+        return tok_lines[tok_lines.len() - 1]
+    }
+    0
 }
