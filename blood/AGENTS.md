@@ -27,13 +27,33 @@ semantics for the language core; it does not wrap the Python package.
   (string/math/type predicates/STRING./MATH.), FOR..NEXT, SUB/FUNCTION
   calls with per-call scopes.
 - `main.blood` — entry: `blood run . -- script.bas` runs a `.bas` file.
-- `tests.blood` — 29 `blood test` cases over parse+run output.
+- `modules.blood` — the full stdlib module dispatch (ENV, ARGS, KWARGS,
+  TIMER, MATH, STRING, JSON, CSV, URL, REGEX, LOG, PROCESS, ZIP, CONFIG,
+  PASSWORD, PRINT, DB, TASK/JOBS, FILE/DIR, DATE/TIME) plus fs/db/pdf/csv
+  helpers and `call_date_builtin`.
+- `dates.blood` — DATE/TIME/DATETIME values, DATEADD/DATEDIFF/FORMATDATE,
+  DATE.PARSE/DATE.MAKE/TIME.MAKE (UTC; no local timezone).
+- `vendor/` — vendored Blood packages (csv, regex/pcre, zip, pdf, bsqlite,
+  verify) referenced by `package.blood` deps and the workspace members.
+- `blood-lint.json` (repo root and here) — allows intentional
+  silent-catch/clone-in-loop patterns.
+- `smoke.bas` — an in-language smoke suite over the full-spec surface
+  (`blood run blood -- blood/smoke.bas` prints `CHECKS: n FAILURES: 0`).
 
-## Not ported (yet)
+## Ported beyond the core
 
-Classes (NEW/ME/METHOD), MODULE/IMPORT, heredocs (`"""`), files, DB, HTTP,
-sockets, GUI, TIMER/RND services (RND uses a deterministic xorshift seed),
-date/time values (DEFDATE etc. default to NULL).
+Classes (NEW/ME, DEF* fields, CONST, EXTENDS override incl. consts),
+MODULE (consts + members), heredocs (`"""`), `...` line continuation,
+files (FILE/DIR/OPENFILE), DB (bsqlite-backed), JSON/CSV/ZIP/PDF, REGEX
+(literal replacement, no backrefs), LOG (file only, no stderr echo),
+TASK/JOBS (synchronous: run inline at AWAIT/DONE/RESULT), CONFIG,
+PASSWORD, PROCESS.OUTPUT, ENV (SETVAR is an interpreter overlay; CWD is
+"."; no DIR.CHANGE).
+
+## Not ported
+
+GUI, HTTP/WSOCKET/CLIPBOARD (fail with a clear Err.Gui-style message),
+print dialogs/preview, IMPORT of other .bas files, local-timezone dates.
 
 ## ABasic semantics worth remembering
 
