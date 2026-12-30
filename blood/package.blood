@@ -2,4 +2,11 @@ Package {
     name: "abasic"
     version: "0.1.0"
     entry: "abasic.main"
+    deps: [
+        Dep { name: "csv" }
+        Dep { name: "regex" }
+        Dep { name: "zip" }
+        Dep { name: "pdf" }
+        Dep { name: "bsqlite", caps: [.Clock, .Fs, .Stdio] }
+    ]
 }

@@ -11,6 +11,12 @@ pub enum Err {
     Value { msg: str }
     Argument { msg: str }
     Compile { msg: str }
+    Import { msg: str }
+    Gui { msg: str }
+    Io { msg: str }
+    FileNotFound { msg: str }
+    Database { msg: str }
+    Job { msg: str }
 }
 
     /// The ABasic exception kind name a CATCH clause matches.
@@ -24,6 +30,12 @@ pub enum Err {
             .Value(_) => "ValueException"
             .Argument(_) => "ArgumentException"
             .Compile(_) => "CompileError"
+            .Import(_) => "ImportException"
+            .Gui(_) => "GuiException"
+            .Io(_) => "IOException"
+            .FileNotFound(_) => "FileNotFoundException"
+            .Database(_) => "DatabaseException"
+            .Job(_) => "JobException"
         }
     }
 
@@ -37,5 +49,11 @@ pub enum Err {
             .Value(m) => m.clone()
             .Argument(m) => m.clone()
             .Compile(m) => m.clone()
+            .Import(m) => m.clone()
+            .Gui(m) => m.clone()
+            .Io(m) => m.clone()
+            .FileNotFound(m) => m.clone()
+            .Database(m) => m.clone()
+            .Job(m) => m.clone()
         }
     }

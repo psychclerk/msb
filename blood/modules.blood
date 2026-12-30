@@ -1,0 +1,2139 @@
+// Standard-library module dispatch for ABasic: property access, function
+// calls and command statements on ENV, ARGS, KWARGS, FILE, DIR, DATE, TIME,
+// TIMER, MATH, STRING, JSON, CSV, URL, DB, REGEX, LOG, PROCESS, ZIP, CONFIG,
+// JOBS, TASK, PASSWORD and PRINT. HTTP, WSOCKET, CLIPBOARD and the GUI
+// dialogs report clear "not supported in this port" errors.
+
+namespace abasic;
+
+// -- module table ----------------------------------------------------------
+
+pub fn is_std_module(name: str) -> bool {
+    match ascii_upper(name) {
+        "ENV" | "ARGS" | "KWARGS" | "FILE" | "DIR" | "DATE" | "TIME"
+        | "TIMER" | "MATH" | "STRING" | "JSON" | "CSV" | "URL" | "DB"
+        | "HTTP" | "REGEX" | "LOG" | "PROCESS" | "ZIP" | "CONFIG"
+        | "CLIPBOARD" | "JOBS" | "TASK" | "WSOCKET" | "PASSWORD"
+        | "PRINT" => true
+        _ => false
+    }
+}
+
+/// Property access on a stdlib module (ENV.OS, TIMER.MILLIS, ...).
+pub fn std_module_member(mut it: Interp, prog: view Program, module: str,
+                         prop: str) -> Value needs { std.sys.Clock, std.sys.Env } fails { Err } {
+    let m = ascii_upper(module)
+    let p = ascii_upper(prop)
+    if m == "ENV" {
+        if p == "OS" {
+            return .Str(os_name())
+        }
+        if p == "ARCH" {
+            return .Str("")
+        }
+        if p == "APPDIR" || p == "EXEDIR" {
+            return .Str("")
+        }
+        if p == "TEMP" {
+            return .Str(std.sys.temp_dir())
+        }
+        if p == "HOME" {
+            return .Str(std.sys.home_dir() ?? "")
+        }
+        if p == "USER" {
+            let u = env_lookup(mut it, "USER")
+            if u.len() > 0 {
+                return .Str(u)
+            }
+            return .Str(env_lookup(mut it, "USERNAME"))
+        }
+        if p == "CWD" {
+            return .Str(".")
+        }
+        fail Err.Compile { msg: "module ENV has no property $prop" }
+    }
+    if m == "ARGS" || m == "KWARGS" {
+        if p == "COUNT" {
+            return .Int(it.program_args.len().to_i64())
+        }
+        if p == "SCRIPT" {
+            if it.program_args.len() > 0 {
+                return .Str(it.program_args[0].clone())
+            }
+            return .Str("")
+        }
+        fail Err.Compile { msg: "module $m has no property $prop" }
+    }
+    if m == "TIMER" {
+        let ns = timer_now_ns()
+        let elapsed = ns.saturating_sub(it.timer_start_ns)
+        if p == "MILLIS" {
+            return .Int((elapsed / 1000000).to_i64())
+        }
+        if p == "SECONDS" {
+            return .Num((elapsed / 1000).to_f64() / 1000000.0)
+        }
+        fail Err.Compile { msg: "module TIMER has no property $prop" }
+    }
+    if m == "MATH" {
+        if p == "PI" {
+            return .Num(3.141592653589793)
+        }
+        if p == "E" {
+            return .Num(2.718281828459045)
+        }
+        fail Err.Compile { msg: "module MATH has no property $prop" }
+    }
+    if m == "DATE" {
+        if p == "TODAY" {
+            return today_value()
+        }
+        if p == "NOW" {
+            return now_value()
+        }
+        fail Err.Compile { msg: "module DATE has no property $prop" }
+    }
+    if m == "TIME" {
+        if p == "NOW" {
+            return now_value()
+        }
+        fail Err.Compile { msg: "module TIME has no property $prop" }
+    }
+    if m == "PRINT" || m == "LOG" || m == "DB" {
+        fail Err.Compile { msg: "module $m has no property $prop" }
+    }
+    fail Err.Compile { msg: "module $m has no property $prop" }
+}
+
+fn os_name() -> str {
+    match std.os.target() {
+        .Linux => "linux"
+        .MacOs => "darwin"
+        .Windows => "win32"
+        .Wasm => "wasm"
+    }
+}
+
+fn env_lookup(mut it: Interp, name: str) -> str needs { std.sys.Env } {
+    if it.env_overlay.lookup_str(name) is .Some(v) {
+        return v
+    }
+    std.sys.Env.var(name) ?? ""
+}
+
+fn timer_now_ns() -> u64 needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    if ns < 0 {
+        return 0u64
+    }
+    ns.to_u64()
+}
+
+/// Call a stdlib module function (JSON.PARSE(text), HTTP.GET(url), ...).
+pub fn call_module_fn(mut it: Interp, prog: view Program, module: str,
+           func: str, args: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Err } {
+    let m = ascii_upper(module)
+    let f = ascii_upper(func)
+    if m == "DB" {
+        return db_module(mut it, prog, f, args)?
+    }
+    if m == "TASK" {
+        return task_module(mut it, prog, f, args)?
+    }
+    if m == "JOBS" {
+        return jobs_module(mut it, prog, f, args)?
+    }
+    if m == "ENV" {
+        if f == "GETVAR" {
+            return .Str(env_lookup(mut it, as_str(arg1(args, 0)?)?))
+        }
+        if f == "SETVAR" {
+            let name = as_str(arg1(args, 0)?)?
+            let value = as_str(arg1(args, 1)?)?
+            it.env_overlay.insert(name, value)
+            return .Null
+        }
+        return std_module_member(mut it, prog, "ENV", f)?
+    }
+    if m == "ARGS" || m == "KWARGS" {
+        if f == "GET" {
+            let index = as_i64(arg1(args, 0)?)?
+            if index < 0 || index >= it.program_args.len().to_i64() {
+                fail Err.Index { msg: "argument index $index out of range" }
+            }
+            return .Str(it.program_args[index.to_u64()].clone())
+        }
+        return std_module_member(mut it, prog, m, f)?
+    }
+    if m == "FILE" {
+        return file_module(mut it, f, args)?
+    }
+    if m == "DIR" {
+        return dir_module(mut it, f, args)?
+    }
+    if m == "DATE" {
+        return date_module(mut it, prog, f, args)?
+    }
+    if m == "TIME" {
+        return time_module(mut it, prog, f, args)?
+    }
+    if m == "TIMER" {
+        return timer_module(mut it, prog, f, args)?
+    }
+    if m == "MATH" {
+        return math_module(mut it, f, args)?
+    }
+    if m == "STRING" {
+        return string_module(mut it, f, args)?
+    }
+    if m == "JSON" {
+        return json_module(mut it, f, args)?
+    }
+    if m == "CSV" {
+        return csv_module(mut it, f, args)?
+    }
+    if m == "URL" {
+        return url_module(mut it, f, args)?
+    }
+    if m == "REGEX" {
+        return regex_module(mut it, f, args)?
+    }
+    if m == "LOG" {
+        return log_module(mut it, f, args)?
+    }
+    if m == "PROCESS" {
+        return process_module(f, args)?
+    }
+    if m == "ZIP" {
+        return zip_module(mut it, f, args)?
+    }
+    if m == "CONFIG" {
+        return config_module(mut it, f, args)?
+    }
+    if m == "PASSWORD" {
+        return password_module(f, args)?
+    }
+    if m == "PRINT" {
+        return print_module(mut it, f, args)?
+    }
+    fail Err.Compile { msg: "module $m is not supported in this port ($f)" }
+}
+
+/// Command form (LOG.INFO "msg", ZIP.ADD ...). Most modules treat commands
+/// like function calls; LOG and PRINT add command-only spellings.
+pub fn call_module_command(mut it: Interp, prog: view Program, module: str,
+              cmd: str, args: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Err } {
+    let m = ascii_upper(module)
+    let c = ascii_upper(cmd)
+    if m == "LOG" {
+        if c == "DEBUG" || c == "INFO" || c == "WARN" || c == "ERROR" {
+            return log_write(mut it, c, args)?
+        }
+    }
+    if m == "PRINT" && c == "TEXT" {
+        let line = args_text(args)
+        return print_add_line(mut it, line)
+    }
+    call_module_fn(mut it, prog, m, c, args)?
+}
+
+// -- environment helpers ---------------------------------------------------
+
+fn args_text(args: Vec<Value>) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < args.len() {
+        if i > 0 {
+            out.push(" ")
+        }
+        out.push(repr(args[i]))
+        i += 1
+    }
+    out
+}
+
+// -- FILE ------------------------------------------------------------------
+
+fn file_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    if f == "READ" {
+        let path = as_str(arg1(args, 0)?)?
+        let raw = fs_read(path)?
+        return .Str(std.text.from_utf8_lossy(raw))
+    }
+    if f == "WRITE" {
+        let path = as_str(arg1(args, 0)?)?
+        let text = as_str(arg1(args, 1)?)?
+        let b: [u8] = text
+        fs_write(path, vec_of(b))?
+        return .Null
+    }
+    if f == "READBYTES" {
+        let raw = fs_read(as_str(arg1(args, 0)?)?)?
+        return .Bytes(raw)
+    }
+    if f == "WRITEBYTES" {
+        let path = as_str(arg1(args, 0)?)?
+        let data = arg1(args, 1)?
+        if data is .Bytes(raw) {
+            fs_write(path, raw)?
+            return .Null
+        }
+        let text = as_str(data)?
+        let b: [u8] = text
+        fs_write(path, vec_of(b))?
+        return .Null
+    }
+    if f == "EXISTS" {
+        let path = as_str(arg1(args, 0)?)?
+        let found = try { std.sys.Fs.exists(path)? } catch { _ => false }
+        return .Bool(found)
+    }
+    if f == "DELETE" {
+        fs_remove(as_str(arg1(args, 0)?)?)?
+        return .Null
+    }
+    if f == "COPY" {
+        fs_copy(as_str(arg1(args, 0)?)?, as_str(arg1(args, 1)?)?)?
+        return .Null
+    }
+    if f == "MOVE" {
+        fs_rename(as_str(arg1(args, 0)?)?, as_str(arg1(args, 1)?)?)?
+        return .Null
+    }
+    if f == "SIZE" {
+        let path = as_str(arg1(args, 0)?)?
+        let raw = fs_read(path)?
+        return .Int(raw.len().to_i64())
+    }
+    if f == "NAME" {
+        return .Str(base_name(as_str(arg1(args, 0)?)?))
+    }
+    if f == "EXTENSION" {
+        let name = base_name(as_str(arg1(args, 0)?)?)
+        let dot = find_in_str(name, ".")
+        if dot <= 0 {
+            return .Str("")
+        }
+        return .Str(name[(dot + 1).to_u64()..].clone())
+    }
+    if f == "LINES" {
+        let path = as_str(arg1(args, 0)?)?
+        let raw = fs_read(path)?
+        let text = std.text.from_utf8_lossy(raw)
+        return it.make_list(split_text(text, "\n"))
+    }
+    fail Err.Compile { msg: "module FILE has no function $f" }
+}
+
+fn fs_read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Err } {
+    let raw = std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } =>
+            fail Err.FileNotFound { msg: "file not found: $path" }
+    }
+    raw
+}
+
+fn fs_write(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { Err } {
+    std.sys.Fs.write(path, data) catch {
+        std.sys.IoError { .. } => fail Err.Io { msg: "cannot write: $path" }
+    }
+}
+
+fn fs_mkdir(path: str) needs { std.sys.Fs } fails { Err } {
+    std.sys.Fs.make_dir_all(path) catch {
+        std.sys.IoError { .. } => fail Err.Io { msg: "cannot create dir: $path" }
+    }
+}
+
+fn fs_rmtree(path: str) needs { std.sys.Fs } fails { Err } {
+    std.sys.Fs.remove_tree(path) catch {
+        std.sys.IoError { .. } => fail Err.Io { msg: "cannot delete dir: $path" }
+    }
+}
+
+fn fs_remove(path: str) needs { std.sys.Fs } fails { Err } {
+    std.sys.Fs.remove(path) catch {
+        std.sys.IoError { .. } =>
+            fail Err.FileNotFound { msg: "file not found: $path" }
+    }
+}
+
+fn fs_rename(from: str, to: str) needs { std.sys.Fs } fails { Err } {
+    std.sys.Fs.rename(from, to) catch {
+        std.sys.IoError { .. } => fail Err.Io { msg: "cannot move: $from" }
+    }
+}
+
+fn fs_copy(from: str, to: str) needs { std.sys.Fs } fails { Err } {
+    let copied = std.sys.Fs.copy_file(from, to) catch {
+        std.sys.IoError { .. } => fail Err.Io { msg: "cannot copy: $from" }
+    }
+    let _ = copied
+}
+
+fn db_exec_raw(mut it: Interp, id: u64, sql: str) -> bsqlite.Outcome needs { std.sys.Fs } fails { Err } {
+    it.dbs[id].exec(sql) catch {
+        _ => fail Err.Database { msg: "DB: $sql" }
+    }
+}
+
+fn db_exec_params(mut it: Interp, id: u64, sql: str, params: Vec<bsqlite.OwnedVal>) -> i64 needs { std.sys.Fs } fails { Err } {
+    it.dbs[id].exec_params(sql, params.view_of()) catch {
+        _ => fail Err.Database { msg: "DB: $sql" }
+    }
+}
+
+fn db_query_raw(mut it: Interp, id: u64, sql: str) -> bsqlite.RowSet needs { std.sys.Fs } fails { Err } {
+    it.dbs[id].query(sql) catch {
+        _ => fail Err.Database { msg: "DB: $sql" }
+    }
+}
+
+fn db_query_params(mut it: Interp, id: u64, sql: str, params: Vec<bsqlite.OwnedVal>) -> bsqlite.RowSet needs { std.sys.Fs } fails { Err } {
+    it.dbs[id].query_params(sql, params.view_of()) catch {
+        _ => fail Err.Database { msg: "DB: $sql" }
+    }
+}
+
+fn db_query_one(mut it: Interp, id: u64, sql: str, params: Vec<bsqlite.OwnedVal>) -> bsqlite.RowSet needs { std.sys.Fs } fails { Err } {
+    it.dbs[id].query_params(sql, params.view_of()) catch {
+        _ => fail Err.Database { msg: "DB: $sql" }
+    }
+}
+
+fn vec_of(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len() {
+        out.push(b[i])
+        i += 1
+    }
+    out
+}
+
+fn base_name(move path: str) -> str {
+    let b: [u8] = path
+    let last: u64 = b.len()
+    let i: u64 = b.len()
+    while i > 0 {
+        let c = b[i - 1]
+        if c == '/' || c == 92u8 {
+            last = i
+            break
+        }
+        i -= 1
+    }
+    if last == b.len() {
+        return path
+    }
+    path[last..].clone()
+}
+
+// -- DIR -------------------------------------------------------------------
+
+fn dir_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    if f == "EXISTS" {
+        let path = as_str(arg1(args, 0)?)?
+        let found = try {
+            let _entries = std.sys.Fs.list(path)?
+            true
+        } catch {
+            _ => false
+        }
+        return .Bool(found)
+    }
+    if f == "CREATE" {
+        fs_mkdir(as_str(arg1(args, 0)?)?)?
+        return .Null
+    }
+    if f == "DELETE" {
+        fs_rmtree(as_str(arg1(args, 0)?)?)?
+        return .Null
+    }
+    if f == "LIST" {
+        let path = as_str(arg1(args, 0)?)?
+        let entries: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(path)?
+        } catch {
+            std.sys.IoError { .. } =>
+                fail Err.FileNotFound { msg: "directory not found: $path" }
+        }
+        let names: Vec<str> = []
+        for e in entries {
+            names.push(e.name.clone())
+        }
+        let sorted = split_text_sorted(names)
+        let out: Vec<Value> = []
+        for n in sorted {
+            out.push(.Str(n.clone()))
+        }
+        return it.make_list(move out)
+    }
+    if f == "CURRENT" {
+        return .Str(".")
+    }
+    if f == "CHANGE" {
+        fail Err.Io { msg: "DIR.CHANGE is not supported in this port" }
+    }
+    fail Err.Compile { msg: "module DIR has no function $f" }
+}
+
+fn split_text_sorted(names: Vec<str>) -> Vec<str> {
+    let copy = names.clone()
+    copy.sort_by(|a: str, b: str| -> std.Ordering {
+        if a < b {
+            std.Ordering.Less
+        } else if a == b {
+            std.Ordering.Equal
+        } else {
+            std.Ordering.Greater
+        }
+    })
+    move copy
+}
+
+// -- DATE / TIME -----------------------------------------------------------
+
+fn date_module(mut it: Interp, prog: view Program, f: str, args: Vec<Value>) -> Value needs { std.sys.Env, std.sys.Clock } fails { Err } {
+    if f == "ADD" {
+        return call_builtin(mut it, "DATEADD", args)?
+    }
+    if f == "DIFF" {
+        return call_builtin(mut it, "DATEDIFF", args)?
+    }
+    if f == "FORMAT" {
+        return call_builtin(mut it, "FORMATDATE", args)?
+    }
+    if f == "MAKE" {
+        return call_builtin(mut it, "DATE", args)?
+    }
+    if f == "PARSE" {
+        let value = as_str(arg1(args, 0)?)?
+        let fmt = as_str(arg1(args, 1)?)?
+        return parse_datetime(value, fmt)?
+    }
+    return std_module_member(mut it, prog, "DATE", f)?
+}
+
+fn time_module(mut it: Interp, prog: view Program, f: str, args: Vec<Value>) -> Value needs { std.sys.Env, std.sys.Clock } fails { Err } {
+    if f == "MAKE" {
+        return call_builtin(mut it, "TIME", args)?
+    }
+    if f == "FORMAT" {
+        return call_builtin(mut it, "FORMATTIME", args)?
+    }
+    return std_module_member(mut it, prog, "TIME", f)?
+}
+
+fn timer_module(mut it: Interp, prog: view Program, f: str, args: Vec<Value>) -> Value needs { std.sys.Env, std.sys.Clock } fails { Err } {
+    if f == "MILLIS" {
+        return std_module_member(mut it, prog, "TIMER", "MILLIS")?
+    }
+    if f == "SECONDS" {
+        return std_module_member(mut it, prog, "TIMER", "SECONDS")?
+    }
+    if f == "RESET" {
+        it.timer_start_ns = timer_now_ns()
+        return .Null
+    }
+    if f == "SLEEP" {
+        let ms = as_f64(arg1(args, 0)?)?
+        std.time.sleep(std.time.millis(ms.to_i64()))
+        return .Null
+    }
+    fail Err.Compile { msg: "module TIMER has no function $f" }
+}
+
+// -- MATH / STRING ---------------------------------------------------------
+
+fn math_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Clock } fails { Err } {
+    if f == "FLOOR" {
+        return .Int(floor_i(as_f64(arg1(args, 0)?)?))
+    }
+    if f == "CEIL" {
+        return .Int(ceil_i(as_f64(arg1(args, 0)?)?))
+    }
+    if f == "ROUND" {
+        return .Int(floor_i(as_f64(arg1(args, 0)?)? + 0.5))
+    }
+    if f == "SQRT" {
+        return call_builtin(mut it, "SQR", args)?
+    }
+    if f == "ATAN" || f == "ASIN" || f == "ACOS" || f == "SINH" || f == "COSH"
+        || f == "TANH" || f == "DEG" || f == "RAD" {
+        return .Num(one_arg_math(f, as_f64(arg1(args, 0)?)?))
+    }
+    if f == "ATAN2" {
+        let a = as_f64(arg1(args, 0)?)?
+        let b = as_f64(arg1(args, 1)?)?
+        return .Num(atan2_approx(a, b))
+    }
+    if f == "POW" {
+        return call_builtin(mut it, "MATH.POW", args)?
+    }
+    if f == "HYPOT" {
+        return call_builtin(mut it, "MATH.HYPOT", args)?
+    }
+    if f == "RANDOM" {
+        return call_builtin(mut it, "MATH.RANDOM", args)?
+    }
+    return call_builtin(mut it, f, args)?
+}
+
+fn one_arg_math(name: str, x: f64) -> f64 {
+    match name {
+        "ATAN" => atan2_approx(x, 1.0)
+        "ASIN" => atan2_approx(x, sqrt1(1.0 - x * x))
+        "ACOS" => atan2_approx(sqrt1(1.0 - x * x), x)
+        "SINH" => {
+            let e = exp_approx(x)
+            (e - 1.0 / e) / 2.0
+        }
+        "COSH" => {
+            let e = exp_approx(x)
+            (e + 1.0 / e) / 2.0
+        }
+        "TANH" => {
+            let e = exp_approx(2.0 * x)
+            (e - 1.0) / (e + 1.0)
+        }
+        "DEG" => x * 180.0 / 3.141592653589793
+        "RAD" => x * 3.141592653589793 / 180.0
+        _ => x
+    }
+}
+
+fn sqrt1(x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0
+    }
+    let g = x
+    let i: i64 = 0
+    while i < 60 {
+        g = (g + x / g) / 2.0
+        i += 1
+    }
+    g
+}
+
+fn exp_approx(x: f64) -> f64 {
+    let term = 1.0
+    let sum = 1.0
+    let i: i64 = 1
+    while i < 40 {
+        term = term * x / i.to_f64()
+        sum = sum + term
+        i += 1
+    }
+    sum
+}
+
+fn floor_i(x: f64) -> i64 {
+    x.to_i64()
+}
+
+fn ceil_i(x: f64) -> i64 {
+    let t = x.to_i64()
+    if x > t.to_f64() {
+        t + 1
+    } else {
+        t
+    }
+}
+
+/// atan2 via the argument-halving series (no libm dependency).
+fn atan2_approx(y: f64, x: f64) -> f64 {
+    if x == 0.0 && y == 0.0 {
+        return 0.0
+    }
+    let ax = if x < 0.0 { -x } else { x }
+    let ay = if y < 0.0 { -y } else { y }
+    let a = if ax > ay { ay / ax } else { ax / ay }
+    let s = a
+    let a2 = a * a
+    let n: i64 = 1
+    let term = a
+    while n < 40 {
+        term = term * a2 * (2 * n).to_f64() / ((2 * n + 1).to_f64())
+        s = s + term
+        n += 1
+    }
+    let result = if ax > ay { s } else { 1.5707963267948966 - s }
+    if x < 0.0 {
+        result = 3.141592653589793 - result
+    }
+    if y < 0.0 {
+        result = -result
+    }
+    result
+}
+
+fn string_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Clock } fails { Err } {
+    if f == "LEN" {
+        return call_builtin(mut it, "STRLEN", args)?
+    }
+    if f == "LEFT" {
+        return call_builtin(mut it, "LEFT$", args)?
+    }
+    if f == "RIGHT" {
+        return call_builtin(mut it, "RIGHT$", args)?
+    }
+    if f == "MID" {
+        return call_builtin(mut it, "MID$", args)?
+    }
+    if f == "UPPER" {
+        return call_builtin(mut it, "UPPER$", args)?
+    }
+    if f == "LOWER" {
+        return call_builtin(mut it, "LOWER$", args)?
+    }
+    if f == "TRIM" {
+        return call_builtin(mut it, "TRIM$", args)?
+    }
+    if f == "REPLACE" {
+        return call_builtin(mut it, "REPLACE$", args)?
+    }
+    if f == "SPLIT" {
+        return call_builtin(mut it, "SPLIT$", args)?
+    }
+    if f == "JOIN" {
+        return call_builtin(mut it, "JOIN$", args)?
+    }
+    if f == "INSTR" {
+        return call_builtin(mut it, "INSTR", args)?
+    }
+    if f == "CHAR" {
+        return call_builtin(mut it, "CHR$", args)?
+    }
+    if f == "FROMNUMBER" {
+        return call_builtin(mut it, "STR$", args)?
+    }
+    if f == "TONUMBER" {
+        return call_builtin(mut it, "VAL", args)?
+    }
+    if f == "REPEAT" {
+        return call_builtin(mut it, "STRING.REPEAT", args)?
+    }
+    if f == "REVERSE" {
+        return call_builtin(mut it, "STRING.REVERSE", args)?
+    }
+    if f == "FORMAT" {
+        return call_builtin(mut it, "STRING.FORMAT", args)?
+    }
+    fail Err.Compile { msg: "module STRING has no function $f" }
+}
+
+// -- JSON ------------------------------------------------------------------
+
+fn json_module(mut it: Interp, f: str, args: Vec<Value>) -> Value fails { Err } {
+    if f == "PARSE" {
+        let text = as_str(arg1(args, 0)?)?
+        let b: [u8] = text
+        let jv = std.json.decode_value_bytes(b, std.json.MAX_VALUE_DEPTH) catch {
+            _ =>
+                fail Err.Value { msg: "JSON.PARSE: invalid JSON" }
+        }
+        return json_to_value(mut it, jv)?
+    }
+    if f == "STRINGIFY" || f == "TOSTRING" {
+        let v = arg1(args, 0)?
+        let jv = value_to_json(mut it, v)?
+        return .Str(std.json.encode(jv))
+    }
+    fail Err.Compile { msg: "module JSON has no function $f" }
+}
+
+fn json_to_value(mut it: Interp, jv: view std.json.Value) -> Value fails { Err } {
+    match jv {
+        .Null => .Null
+        .Bool { value } => .Bool(value)
+        .Number { value } => number_text_to_value(value.text)
+        .Str { value } => .Str(value.clone())
+        .List { items } => {
+            let out: Vec<Value> = []
+            let i: u64 = 0
+            while i < std.buf.len(items) {
+                let item = std.buf.get(items, i)
+                out.push(json_to_value(mut it, item)?)
+                i += 1
+            }
+            it.make_list(move out)
+        }
+        .Object { keys, values } => {
+            let m: Map<DKey, Value> = Map.new()
+            let i: u64 = 0
+            while i < std.buf.len(keys) && i < std.buf.len(values) {
+                let v = json_to_value(mut it, std.buf.get(values, i))?
+                let k = std.buf.get(keys, i).clone()
+                m.insert(DKey.KStr(k), v)
+                i += 1
+            }
+            it.make_dict(m)
+        }
+    }
+}
+
+fn number_text_to_value(text: str) -> Value {
+    if find_in_str(text, ".") < 0 && find_in_str(text, "e") < 0
+        && find_in_str(text, "E") < 0 {
+        let n = std.num.parse_i64(text) catch { _ => 0i64 }
+        return .Int(n)
+    }
+    .Num(std.num.parse_f64(text) catch { _ => 0.0 })
+}
+
+fn value_to_json(mut it: Interp, v: view Value) -> std.json.Value fails { Err } {
+    match v {
+        .Null => .Null
+        .Bool(b) => .Bool { value: b }
+        .Int(n) => std.json.Value.from_i64(n)
+        .Num(n) => std.json.Value.from_f64(n)
+        .Str(s) => .Str { value: s.clone() }
+        .Bytes(b) => .Str { value: std.text.from_utf8_lossy(b) }
+        .ListId(id) => {
+            let items = it.lists[id].clone()
+            let _ = v
+            let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+            let i: u64 = 0
+            while i < items.len() {
+                std.buf.push(mut out, value_to_json(mut it, items[i].clone())?)
+                i += 1
+            }
+            .List { items: out }
+        }
+        .DictId(id) => {
+            let m = it.dicts[id].clone()
+            let keys: buf<str> = std.buf.new<str>()
+            let vals: buf<std.json.Value> = std.buf.new<std.json.Value>()
+            for kv in std.Map.entries(m) {
+                let key = match kv.0 {
+                    .KStr(s) => s.clone()
+                    .KInt(n) => std.text.show(n)
+                    .KBool(b) => if b { "true" } else { "false" }
+                }
+                std.buf.push(mut keys, key)
+                std.buf.push(mut vals, value_to_json(mut it, kv.1)?)
+            }
+            .Object { keys, values: vals }
+        }
+        .DateV(d) => .Str { value: format_dt(.DateV(d), "%Y-%m-%d")? }
+        .TimeV(t) => .Str { value: format_dt(.TimeV(t), "%H:%M:%S")? }
+        .DateTimeV(e, us) => .Str { value: format_dt(.DateTimeV(e, us), "%Y-%m-%d %H:%M:%S")? }
+        .ObjId(id) => .Str { value: "<object ${id}>" }
+        .FileId(id) => .Str { value: "<file ${id}>" }
+        .DbId(id) => .Str { value: "<db ${id}>" }
+    }
+}
+
+// -- CSV -------------------------------------------------------------------
+
+fn csv_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    if f == "READ" {
+        let raw = fs_read(as_str(arg1(args, 0)?)?)?
+        let text = std.text.from_utf8_lossy(raw)
+        let rows = csv_split_rows(text)
+        let out: Vec<Value> = []
+        for row in rows {
+            let cells = row.cells.clone()
+            let vals: Vec<Value> = []
+            for c in cells {
+                vals.push(Value.Str(c.clone()))
+            }
+            out.push(it.make_list(move vals))
+        }
+        return it.make_list(move out)
+    }
+    if f == "READDICT" {
+        let raw = fs_read(as_str(arg1(args, 0)?)?)?
+        let text = std.text.from_utf8_lossy(raw)
+        let rows = csv_split_rows(text)
+        if rows.len() == 0 {
+            return it.make_list([])
+        }
+        let header = rows[0].clone().cells
+        let out: Vec<Value> = []
+        let i: u64 = 1
+        while i < rows.len() {
+            let m: Map<DKey, Value> = Map.new()
+            let c: u64 = 0
+            while c < header.len() {
+                let v: Value = if c < rows[i].cells.len() {
+                    Value.Str(rows[i].cells[c].clone())
+                } else {
+                    Value.Str("")
+                }
+                m.insert(DKey.KStr(header[c].clone()), v)
+                c += 1
+            }
+            out.push(it.make_dict(m))
+            i += 1
+        }
+        return it.make_list(move out)
+    }
+    if f == "WRITE" {
+        let path = as_str(arg1(args, 0)?)?
+        let rows = arg1(args, 1)?
+        if rows is .ListId(id) {
+            return csv_write_rows(mut it, path, id)?
+        }
+        fail Err.Type { msg: "CSV.WRITE expects a LIST of rows" }
+    }
+    fail Err.Compile { msg: "module CSV has no function $f" }
+}
+
+fn csv_write_rows(mut it: Interp, path: str, id: u64) -> Value needs { std.sys.Fs } fails { Err } {
+    let items = it.lists[id].clone()
+        let text = ""
+        let r: u64 = 0
+        while r < items.len() {
+            let row = items[r].clone()
+            if row is .ListId(rid) {
+                let cells = it.lists[rid].clone()
+                text.push(csv_row_text(mut it, cells))
+                text.push("\n")
+            } else if row is .DictId(did) {
+                let m = it.dicts[did].clone()
+                let keys: Vec<str> = []
+                let vals: Vec<Value> = []
+                for (k, v) in std.Map.entries(m) {
+                    match k {
+                        .KStr(s) => keys.push(s.clone())
+                        .KInt(n) => keys.push(std.text.show(n))
+                        .KBool(b) => keys.push(if b { "true" } else { "false" })
+                    }
+                    vals.push(v.clone())
+                }
+                if r == 0 {
+                    text.push(csv_cell_list(keys))
+                    text.push("\n")
+                }
+                text.push(csv_row_text(mut it, vals))
+                text.push("\n")
+            } else {
+                let single: Vec<Value> = [row]
+                text.push(csv_row_text(mut it, single))
+                text.push("\n")
+            }
+            r += 1
+        }
+        let b: [u8] = text
+        fs_write(path, vec_of(b))?
+        .Null
+}
+
+fn csv_cell_list(cells: Vec<str>) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < cells.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(csv_cell(cells[i].clone()))
+        i += 1
+    }
+    out
+}
+
+fn csv_row_text(mut it: Interp, cells: Vec<Value>) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < cells.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        let v = cells[i].clone()
+        if v is .ListId(id) {
+            let inner = it.lists[id].clone()
+            out.push(csv_row_text(mut it, inner))
+        } else {
+            out.push(csv_cell(repr(v)))
+        }
+        i += 1
+    }
+    out
+}
+
+fn csv_cell(move s: str) -> str {
+    let quote = std.text.from_scalar(34u32)
+    let need = find_in_str(s, ",") >= 0 || find_in_str(s, quote) >= 0
+        || find_in_str(s, "\n") >= 0
+    if need {
+        let out = quote.clone()
+        out.push(replace_text(s, quote, "$quote$quote"))
+        out.push(quote)
+        return out
+    }
+    s
+}
+
+struct CsvRow {
+    cells: Vec<str>
+}
+
+/// Split CSV text into rows honouring quoted cells.
+fn csv_split_rows(text: str) -> Vec<CsvRow> {
+    let out: Vec<CsvRow> = []
+    let b: [u8] = text
+    let row: Vec<str> = []
+    let cell = ""
+    let in_quotes = false
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if in_quotes {
+            if c == 34u8 {
+                if i + 1 < b.len() && b[i + 1] == 34u8 {
+                    cell.push(std.text.from_scalar(34u32))
+                    i += 1
+                } else {
+                    in_quotes = false
+                }
+            } else {
+                cell.push(std.text.from_utf8_lossy(b[i..i + 1]))
+            }
+        } else if c == 34u8 {
+            in_quotes = true
+        } else if c == 44u8 {
+            row.push(cell)
+            cell = ""
+        } else if c == 10u8 {
+            row.push(cell)
+            cell = ""
+            out.push(CsvRow { cells: row })
+            row = []
+        } else if c == 13u8 {
+            // drop; handled by the newline case
+        } else {
+            cell.push(std.text.from_utf8_lossy(b[i..i + 1]))
+        }
+        i += 1
+    }
+    if cell.len() > 0 || row.len() > 0 {
+        row.push(cell)
+        out.push(CsvRow { cells: row })
+    }
+    out
+}
+
+// -- URL -------------------------------------------------------------------
+
+fn url_module(mut it: Interp, f: str, args: Vec<Value>) -> Value fails { Err } {
+    if f == "PARSE" {
+        let url = as_str(arg1(args, 0)?)?
+        let m: Map<DKey, Value> = Map.new()
+        let rest = url.clone()
+        let scheme = ""
+        let after = ""
+        let colon = find_in_str(rest, ":")
+        if colon > 0 {
+            scheme = rest[..colon.to_u64()].clone()
+            after = rest[(colon + 1).to_u64()..].clone()
+        } else {
+            after = rest
+        }
+        let body = after.clone()
+        if body.len() >= 2 && body[..2] == "//" {
+            body = body[2..].clone()
+        }
+        let fragment = ""
+        let hash = find_in_str(body, "#")
+        if hash >= 0 {
+            fragment = body[(hash + 1).to_u64()..].clone()
+            body = body[..hash.to_u64()].clone()
+        }
+        let query = ""
+        let qmark = find_in_str(body, "?")
+        if qmark >= 0 {
+            query = body[(qmark + 1).to_u64()..].clone()
+            body = body[..qmark.to_u64()].clone()
+        }
+        let host = ""
+        let port: i64 = 0
+        let path = ""
+        let slash = find_in_str(body, "/")
+        if slash >= 0 {
+            path = body[slash.to_u64()..].clone()
+            host = body[..slash.to_u64()].clone()
+        } else {
+            host = body
+        }
+        let hcolon = find_in_str(host, ":")
+        if hcolon >= 0 {
+            let pt = host[(hcolon + 1).to_u64()..].clone()
+            port = std.num.parse_i64(pt) catch { _ => 0i64 }
+            host = host[..hcolon.to_u64()].clone()
+        }
+        m.insert(DKey.KStr("scheme"), .Str(scheme))
+        m.insert(DKey.KStr("host"), .Str(host))
+        m.insert(DKey.KStr("port"), .Int(port))
+        m.insert(DKey.KStr("path"), .Str(path))
+        m.insert(DKey.KStr("query"), .Str(query))
+        m.insert(DKey.KStr("fragment"), .Str(fragment))
+        return it.make_dict(m)
+    }
+    if f == "ENCODE" {
+        return .Str(url_encode(as_str(arg1(args, 0)?)?))
+    }
+    if f == "DECODE" {
+        return .Str(url_decode(as_str(arg1(args, 0)?)?))
+    }
+    fail Err.Compile { msg: "module URL has no function $f" }
+}
+
+fn hex_digit(n: u8) -> str {
+    match n {
+        0 => "0"
+        1 => "1"
+        2 => "2"
+        3 => "3"
+        4 => "4"
+        5 => "5"
+        6 => "6"
+        7 => "7"
+        8 => "8"
+        9 => "9"
+        10 => "A"
+        11 => "B"
+        12 => "C"
+        13 => "D"
+        14 => "E"
+        _ => "F"
+    }
+}
+
+fn url_encode(s: str) -> str {
+    let b: [u8] = s
+    let out = ""
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        let ok = (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+            || (c >= 48u8 && c <= 57u8) || c == 45u8 || c == 95u8
+            || c == 46u8 || c == 126u8
+        if ok {
+            out.push(std.text.from_utf8_lossy(b[i..i + 1]))
+        } else {
+            out.push("%")
+            out.push(hex_digit((c / 16) % 16))
+            out.push(hex_digit(c % 16))
+        }
+        i += 1
+    }
+    out
+}
+
+fn url_decode(s: str) -> str {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == 37u8 && i + 2 < b.len() {
+            let hi = hex_val(b[i + 1])
+            let lo = hex_val(b[i + 2])
+            if hi >= 0 && lo >= 0 {
+                out.push((hi * 16 + lo).to_u8())
+                i += 2
+            } else {
+                out.push(c)
+            }
+        } else {
+            out.push(c)
+        }
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+fn hex_val(c: u8) -> i64 {
+    if c >= 48u8 && c <= 57u8 {
+        return (c - '0').to_i64()
+    }
+    if c >= 65u8 && c <= 70u8 {
+        return (c - 'A').to_i64() + 10
+    }
+    if c >= 97u8 && c <= 'F' {
+        return (c - 'a').to_i64() + 10
+    }
+    -1
+}
+
+// -- REGEX -----------------------------------------------------------------
+
+fn regex_module(mut it: Interp, f: str, args: Vec<Value>) -> Value fails { Err } {
+    if args.len() == 0 {
+        fail Err.Argument { msg: "REGEX.$f: missing pattern" }
+    }
+    let pattern = as_str(arg1(args, 0)?)?
+    let m = regex.compile_pcre(pattern) catch {
+        _ =>
+            fail Err.Value { msg: "REGEX: bad pattern: $pattern" }
+    }
+    if f == "MATCH" {
+        let hay: [u8] = as_str(arg1(args, 1)?)?
+        return .Bool(m.is_match(hay))
+    }
+    if f == "FIND" {
+        let hay: [u8] = as_str(arg1(args, 1)?)?
+        match m.find(hay) {
+            .Some(span) => return .Str(std.text.from_utf8_lossy(hay[span.lo..span.hi]))
+            .None => return .Null
+        }
+    }
+    if f == "FINDALL" {
+        let hay: [u8] = as_str(arg1(args, 1)?)?
+        let found: Vec<str> = []
+        let at: u64 = 0
+        let guard: i64 = 0
+        while at <= hay.len() && guard < 10000 {
+            guard += 1
+            match m.find_at(hay, at) {
+                .Some(span) => {
+                    found.push(std.text.from_utf8_lossy(hay[span.lo..span.hi]))
+                    at = if span.hi > at { span.hi } else { at + 1 }
+                }
+                .None => break
+            }
+        }
+        let out: Vec<Value> = []
+        for s in found {
+            out.push(.Str(s.clone()))
+        }
+        return it.make_list(move out)
+    }
+    if f == "REPLACE" {
+        let hay: [u8] = as_str(arg1(args, 2)?)?
+        let repl = as_str(arg1(args, 1)?)?
+        let repl2 = repl.clone()
+        let out = ""
+        let at: u64 = 0
+        let guard: i64 = 0
+        while at <= hay.len() && guard < 10000 {
+            guard += 1
+            match m.find_at(hay, at) {
+                .Some(span) => {
+                    out.push(std.text.from_utf8_lossy(hay[at..span.lo]))
+                    out.push(repl2)
+                    at = if span.hi > at { span.hi } else { at + 1 }
+                }
+                .None => break
+            }
+        }
+        if at < hay.len() {
+            out.push(std.text.from_utf8_lossy(hay[at..]))
+        }
+        return .Str(out)
+    }
+    fail Err.Compile { msg: "module REGEX has no function $f" }
+}
+
+// -- LOG -------------------------------------------------------------------
+
+fn log_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Fs, std.sys.Clock } fails { Err } {
+    if f == "SETFILE" {
+        it.log_path = as_str(arg1(args, 0)?)?
+        return .Null
+    }
+    if f == "SETLEVEL" {
+        let level = ascii_upper(as_str(arg1(args, 0)?)?)
+        it.log_level = log_level_num(level)
+        return .Null
+    }
+    if f == "DEBUG" || f == "INFO" || f == "WARN" || f == "ERROR" {
+        return log_write(mut it, f, args)?
+    }
+    fail Err.Compile { msg: "module LOG has no function $f" }
+}
+
+fn log_level_num(level: str) -> i64 {
+    match level {
+        "DEBUG" => 10
+        "INFO" => 20
+        "WARN" => 30
+        "ERROR" => 40
+        _ => 20
+    }
+}
+
+fn log_write(mut it: Interp, level: str, args: Vec<Value>) -> Value needs { std.sys.Fs, std.sys.Clock } fails { Err } {
+    if log_level_num(level) < it.log_level {
+        return .Null
+    }
+    let msg = args_text(args)
+    let now = now_value()
+    let stamp = format_dt(now, "%Y-%m-%d %H:%M:%S")?
+    let line = "[$stamp] [$level] $msg"
+    let _ = line
+    if it.log_path.len() > 0 {
+        let existing = try { std.sys.Fs.read(it.log_path)? } catch {
+            _ => Vec.new()
+        }
+        let lb: [u8] = "$line\\n"
+        let all = existing
+        let i: u64 = 0
+        while i < lb.len() {
+            all.push(lb[i])
+            i += 1
+        }
+        std.sys.Fs.write(it.log_path, all) catch {
+            _ => return .Null
+        }
+    }
+    .Null
+}
+
+// -- PROCESS ---------------------------------------------------------------
+
+fn process_module(f: str, args: Vec<Value>) -> Value needs { std.sys.Process } fails { Err } {
+    if f == "OUTPUT" || f == "RUN" {
+        if args.len() == 0 {
+            fail Err.Argument { msg: "PROCESS.$f: missing command" }
+        }
+        let prog = as_str(arg1(args, 0)?)?
+        let cmd = std.sys.command(prog)
+        let i: u64 = 1
+        while i < args.len() {
+            std.sys.arg(mut cmd, as_str(args[i].clone())?)
+            i += 1
+        }
+        let out = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } =>
+                fail Err.FileNotFound { msg: "command not found: $prog" }
+            std.sys.Nonzero { .. } => return .Str("")
+        }
+        if f == "RUN" {
+            match out.status {
+                .Code { code } => return .Int(code.to_i64())
+                _ => return .Int(0)
+            }
+        }
+        let text = out.stdout
+        if out.stderr.len() > 0 {
+            text.push(out.stderr)
+        }
+        return .Str(text)
+    }
+    fail Err.Compile { msg: "module PROCESS has no function $f (only OUTPUT and RUN are supported in this port)" }
+}
+
+// -- ZIP -------------------------------------------------------------------
+
+fn zip_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    if f == "CREATE" {
+        if args.len() == 0 {
+            fail Err.Argument { msg: "ZIP.CREATE: missing archive path" }
+        }
+        let archive = as_str(arg1(args, 0)?)?
+        let arch = zip.Archive.new()
+        let i: u64 = 1
+        while i < args.len() {
+            let path = as_str(args[i].clone())?
+            let data = fs_read(path)?
+            let put = try {
+                zip.Archive.put(mut arch, base_name(path.clone()), data, zip.Method.Deflated)?
+            } catch {
+                _ => fail Err.Io { msg: "ZIP.CREATE failed for $path" }
+            }
+            let _ = put
+            i += 1
+        }
+        fs_write(archive, zip.Archive.to_bytes(arch))?
+        return .Null
+    }
+    if f == "ADD" {
+        let archive = as_str(arg1(args, 0)?)?
+        let path = as_str(arg1(args, 1)?)?
+        let data = fs_read(archive)?
+        let arch: zip.Archive = try {
+            zip.Archive.from_bytes(data)?
+        } catch {
+            _ => fail Err.Io { msg: "ZIP.ADD: bad archive $archive" }
+        }
+        let content = fs_read(path)?
+        let put = try {
+            zip.Archive.put(mut arch, base_name(path.clone()), content, zip.Method.Deflated)?
+        } catch {
+            _ => fail Err.Io { msg: "ZIP.ADD failed for $path" }
+        }
+        let _ = put
+        fs_write(archive, zip.Archive.to_bytes(arch))?
+        return .Null
+    }
+    if f == "EXTRACT" {
+        let archive = as_str(arg1(args, 0)?)?
+        let dir = as_str(arg1(args, 1)?)?
+        let data = fs_read(archive)?
+        let arch: zip.Archive = try {
+            zip.Archive.from_bytes(data)?
+        } catch {
+            _ => fail Err.Io { msg: "ZIP.EXTRACT: bad archive $archive" }
+        }
+        for entry in zip.Archive.entries(arch) {
+            let epath = entry.path.clone()
+            let dest = "$dir/$epath"
+            let bytes: Vec<u8> = try {
+                zip.Archive.bytes(arch, epath, zip.Options.default())?
+            } catch {
+                _ => fail Err.Io { msg: "ZIP.EXTRACT failed for $epath" }
+            }
+            let slash = find_in_str(dest, "/")
+            let _ = slash
+            let bl: [u8] = dest.clone()
+            let sl: u64 = bl.len()
+            let i2: u64 = bl.len()
+            while i2 > 0 {
+                if bl[i2 - 1] == '/' {
+                    sl = i2 - 1
+                    break
+                }
+                i2 -= 1
+            }
+            if sl > 0 && sl < dest.len() {
+                fs_mkdir(dest[..sl].clone())?
+            }
+            fs_write(dest, bytes)?
+        }
+        return .Null
+    }
+    if f == "LIST" {
+        let archive = as_str(arg1(args, 0)?)?
+        let data = fs_read(archive)?
+        let arch: zip.Archive = try {
+            zip.Archive.from_bytes(data)?
+        } catch {
+            _ => fail Err.Io { msg: "ZIP.LIST: bad archive $archive" }
+        }
+        let out: Vec<Value> = []
+        for entry in zip.Archive.entries(arch) {
+            out.push(.Str(entry.path.clone()))
+        }
+        return it.make_list(move out)
+    }
+    fail Err.Compile { msg: "module ZIP has no function $f" }
+}
+
+// -- CONFIG ----------------------------------------------------------------
+
+fn config_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Fs, std.sys.Env } fails { Err } {
+    if f == "USE" {
+        let app = as_str(arg1(args, 0)?)?
+        let base = std.sys.config_dir() ?? "."
+        it.config_path = "$base/abasic/$app.config.json"
+        it.config = Map.new()
+        it.config_loaded = false
+        return .Null
+    }
+    it.config_load()?
+    if f == "GET" {
+        let key = as_str(arg1(args, 0)?)?
+        let v = try {
+            std.Map.get(it.config, DKey.KStr(key))?
+        } catch {
+            std.NotFound => {
+                if args.len() > 1 {
+                    return arg1(args, 1)?
+                }
+                return .Null
+            }
+        }
+        return v
+    }
+    if f == "SET" {
+        let key = as_str(arg1(args, 0)?)?
+        it.config.insert(DKey.KStr(key), arg1(args, 1)?)
+        it.config_save()?
+        return .Null
+    }
+    if f == "REMOVE" || f == "DELETE" {
+        let key = as_str(arg1(args, 0)?)?
+        it.config.remove(DKey.KStr(key))
+        it.config_save()?
+        return .Null
+    }
+    if f == "HAS" {
+        return .Bool(std.Map.index_of_opt(it.config, DKey.KStr(as_str(arg1(args, 0)?)?)) is .Some(_))
+    }
+    fail Err.Compile { msg: "module CONFIG has no function $f" }
+}
+
+fn Interp.config_load(mut it: Interp) needs { std.sys.Fs } fails { Err } {
+    if it.config_loaded {
+        return
+    }
+    it.config_loaded = true
+    let path = if it.config_path.len() > 0 {
+        it.config_path.clone()
+    } else {
+        it.config_path = "abasic_config.json"
+        "abasic_config.json"
+    }
+    let found = try { std.sys.Fs.exists(path)? } catch { _ => false }
+    if !found {
+        return
+    }
+    let raw = try { std.sys.Fs.read(path)? } catch { _ => return }
+    let jv = std.json.decode_value_bytes(raw, std.json.MAX_VALUE_DEPTH) catch {
+        _ => return
+    }
+    let vals = json_to_value(mut it, jv)?
+    if vals is .DictId(id) {
+        it.config = it.dicts[id].clone()
+    }
+}
+
+fn Interp.config_save(mut it: Interp) needs { std.sys.Fs } fails { Err } {
+    let m = it.config.clone()
+    let dict = it.make_dict(m)
+    let jv = value_to_json(mut it, dict)?
+    let text = std.json.encode(jv)
+    let b: [u8] = text
+    fs_write(it.config_path, vec_of(b))?
+}
+
+// -- TASK / JOBS (lazy synchronous) ----------------------------------------
+
+fn Interp.call_target(mut it: Interp, prog: view Program, target: str,
+           vals: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
+    let upper = ascii_upper(target)
+    if prog.funcs.contains_str(upper) {
+        return it.call_function(prog, upper, vals)?
+    }
+    if prog.subs.contains_str(upper) {
+        it.call_sub(prog, upper, vals)?
+        return .Null
+    }
+    fail Err.Value { msg: "no SUB or FUNCTION named '$target'" }
+}
+
+fn task_module(mut it: Interp, prog: view Program, f: str,
+        args: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
+    if f == "RUN" {
+        if args.len() < 2 {
+            fail Err.Argument { msg: "TASK.RUN needs a name and a target" }
+        }
+        let name = as_str(arg1(args, 0)?)?
+        let target = as_str(arg1(args, 1)?)?
+        if !prog.funcs.contains_str(ascii_upper(target))
+            && !prog.subs.contains_str(ascii_upper(target)) {
+            fail Err.Value { msg: "TASK.RUN: no SUB or FUNCTION named '$target'" }
+        }
+        let vals: Vec<Value> = []
+        let i: u64 = 2
+        while i < args.len() {
+            vals.push(args[i].clone())
+            i += 1
+        }
+        it.tasks.insert(name.clone(), TaskState {
+            target, args: vals, done: false, result: .Null, error: "",
+            has_error: false, cancelled: false
+        })
+        return .Null
+    }
+    if f == "AWAIT" || f == "WAIT" || f == "RESULT" || f == "DONE"
+        || f == "RUNNING" || f == "ERROR" {
+        let name = as_str(arg1(args, 0)?)?
+        let st = it.tasks.get_str(name) catch {
+            std.NotFound => fail Err.Value { msg: "unknown task '$name'" }
+        }
+        if !st.done {
+            let result = it.call_target(prog, st.target, st.args)?
+            let cur = it.tasks.get_str(name) catch {
+                std.NotFound => fail Err.Value { msg: "unknown task '$name'" }
+            }
+            let cur2 = cur
+            cur2.done = true
+            cur2.result = result
+            it.tasks.insert(name.clone(), cur2)
+            let updated = it.tasks.get_str(name.clone()) catch {
+                std.NotFound => fail Err.Value { msg: "unknown task '$name'" }
+            }
+            return task_state_answer(updated, f)?
+        }
+        return task_state_answer(st, f)?
+    }
+    if f == "CANCEL" {
+        let name = as_str(arg1(args, 0)?)?
+        if it.tasks.contains_str(name.clone()) {
+            let cur = it.tasks.get_str(name) catch {
+                std.NotFound => fail Err.Value { msg: "unknown task '$name'" }
+            }
+            let cur2 = cur
+            cur2.cancelled = true
+            it.tasks.insert(name, cur2)
+        }
+        return .Null
+    }
+    if f == "CANCELLED" {
+        let name = as_str(arg1(args, 0)?)?
+        let cur = it.tasks.get_str(name) catch {
+            std.NotFound => fail Err.Value { msg: "unknown task '$name'" }
+        }
+        return .Bool(cur.cancelled)
+    }
+    if f == "YIELD" {
+        return .Null
+    }
+    if f == "ON" {
+        return .Null
+    }
+    if f == "COUNT" {
+        return .Int(it.tasks.len().to_i64())
+    }
+    fail Err.Compile { msg: "module TASK has no function $f" }
+}
+
+fn task_state_answer(move st: TaskState, f: str) -> Value fails { Err } {
+    if f == "DONE" || f == "WAIT" {
+        return .Bool(st.done)
+    }
+    if f == "RUNNING" {
+        return .Bool(!st.done)
+    }
+    if f == "ERROR" {
+        if st.has_error {
+            return .Str(st.error)
+        }
+        return .Null
+    }
+    if f == "AWAIT" || f == "RESULT" {
+        if st.has_error {
+            fail Err.Job { msg: "task failed: ${st.error}" }
+        }
+        return st.result.clone()
+    }
+    .Null
+}
+
+fn jobs_module(mut it: Interp, prog: view Program, f: str,
+        args: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
+    if f == "SPAWN" {
+        if args.len() < 2 {
+            fail Err.Argument { msg: "JOBS.SPAWN needs a name and a target" }
+        }
+        let name = as_str(arg1(args, 0)?)?
+        let target = as_str(arg1(args, 1)?)?
+        if !prog.funcs.contains_str(ascii_upper(target))
+            && !prog.subs.contains_str(ascii_upper(target)) {
+            fail Err.Value { msg: "JOBS.SPAWN: no SUB or FUNCTION named '$target'" }
+        }
+        it.tasks.insert(name.clone(), TaskState {
+            target, args: [], done: false, result: .Null, error: "",
+            has_error: false, cancelled: false
+        })
+        return .Null
+    }
+    if f == "COUNT" {
+        return .Int(it.tasks.len().to_i64())
+    }
+    if f == "YIELD" {
+        return .Null
+    }
+    return task_module(mut it, prog, f, args)?
+}
+
+// -- PASSWORD --------------------------------------------------------------
+
+pub fn password_score(password: str) -> i64 {
+    let score: i64 = 0
+    let length = char_len(password)
+    if length >= 8 {
+        score += 25
+    }
+    if length >= 12 {
+        score += 15
+    }
+    if has_char_class(password, 0) {
+        score += 15
+    }
+    if has_char_class(password, 1) {
+        score += 15
+    }
+    if has_char_class(password, 2) {
+        score += 15
+    }
+    if has_char_class(password, 3) {
+        score += 15
+    }
+    if length < 6 {
+        if score > 20 {
+            score = 20
+        }
+    }
+    if score > 100 {
+        score = 100
+    }
+    score
+}
+
+/// class: 0 lowercase, 1 uppercase, 2 digit, 3 other
+fn has_char_class(s: str, class: i64) -> bool {
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if class == 0 && c >= 97u8 && c <= 122u8 {
+            return true
+        }
+        if class == 1 && c >= 65u8 && c <= 90u8 {
+            return true
+        }
+        if class == 2 && c >= 48u8 && c <= 57u8 {
+            return true
+        }
+        if class == 3 && !(c >= 97u8 && c <= 122u8) && !(c >= 65u8 && c <= 90u8)
+            && !(c >= 48u8 && c <= 57u8) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+fn password_module(f: str, args: Vec<Value>) -> Value fails { Err } {
+    if f == "STRENGTH" || f == "SCORE" {
+        return .Int(password_score(as_str(arg1(args, 0)?)?))
+    }
+    if f == "LABEL" {
+        let score = password_score(as_str(arg1(args, 0)?)?)
+        if score < 25 {
+            return .Str("VERY WEAK")
+        }
+        if score < 45 {
+            return .Str("WEAK")
+        }
+        if score < 65 {
+            return .Str("FAIR")
+        }
+        if score < 85 {
+            return .Str("STRONG")
+        }
+        return .Str("VERY STRONG")
+    }
+    if f == "VALID" {
+        let password = as_str(arg1(args, 0)?)?
+        let minimum = as_i64(arg1(args, 1)?)?
+        return .Bool(char_len(password) >= minimum && password_score(password) >= 45)
+    }
+    fail Err.Compile { msg: "module PASSWORD has no function $f" }
+}
+
+// -- PRINT / PDF -----------------------------------------------------------
+
+fn print_module(mut it: Interp, f: str, args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    if f == "TEXT" {
+        let line = args_text(args)
+        return print_add_line(mut it, line)
+    }
+    if f == "PAGEBREAK" {
+        if it.print_pages.len() == 0 {
+            it.print_pages.push([])
+        }
+        it.print_pages.push([])
+        return .Null
+    }
+    if f == "CLEAR" {
+        it.print_pages = []
+        return .Null
+    }
+    if f == "PDFSAVE" {
+        if args.len() == 0 {
+            fail Err.Argument { msg: "PRINT.PDFSAVE: missing path" }
+        }
+        let path = as_str(arg1(args, 0)?)?
+        let title = if args.len() > 1 {
+            as_str(arg1(args, 1)?)?
+        } else {
+            ""
+        }
+        if it.print_pages.len() == 0 {
+            it.print_pages.push([])
+        }
+        let pages = it.print_pages.clone()
+        let count = write_pdf(path, title, pages)?
+        return .Int(count)
+    }
+    if f == "SETUP" || f == "PREVIEW" || f == "DIALOG" {
+        fail Err.Gui { msg: "PRINT.$f needs a GUI, which this port does not have" }
+    }
+    fail Err.Compile { msg: "module PRINT has no function $f" }
+}
+
+fn print_add_line(mut it: Interp, move line: str) -> Value {
+    if it.print_pages.len() == 0 {
+        it.print_pages.push([])
+    }
+    let top = it.print_pages.len() - 1
+    it.print_pages[top].push(line)
+    .Null
+}
+
+fn pdf_escape(s: str) -> str {
+    let bs = std.text.from_scalar(92u32)
+    let lp = std.text.from_scalar(40u32)
+    let rp = std.text.from_scalar(41u32)
+    let out = replace_text(s, bs, "$bs$bs")
+    let out = replace_text(out, lp, "$bs(")
+    let out = replace_text(out, rp, "$bs)")
+    out
+}
+
+/// Write a minimal single-font PDF with one page per buffered page.
+pub fn write_pdf(path: str, title: str, pages: Vec<Vec<str>>) -> i64 needs { std.sys.Fs } fails { Err } {
+    let n = pages.len()
+    let objects = ""
+    // 1: catalog, 2: pages, 3: font, then per page: page obj and content obj
+    let first_page_obj: i64 = 5
+    let kids = ""
+    let i: i64 = 0
+    while i < n.to_i64() {
+        let pagenum = first_page_obj + i * 2
+        kids.push("${pagenum} 0 R ")
+        i += 1
+    }
+    objects.push("1 0 obj\\n<< /Type /Catalog /Pages 2 0 R >>\\nendobj\\n")
+    objects.push("2 0 obj\\n<< /Type /Pages /Kids [ $kids] /Count $n >>\\nendobj\\n")
+    objects.push("3 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\\nendobj\\n")
+    if title.len() > 0 {
+        let t = pdf_escape(title)
+        objects.push("4 0 obj\\n<< /Title ($t) >>\\nendobj\\n")
+    } else {
+        objects.push("4 0 obj\\n<< >>\\nendobj\\n")
+    }
+    let i: i64 = 0
+    while i < n.to_i64() {
+        let pagenum = (first_page_obj + i * 2).to_u64()
+        let contentnum = (first_page_obj + i * 2 + 1).to_u64()
+        let lines = pages[i.to_u64()].clone()
+        let stream = "BT\\n/F1 10 Tf\\n40 750 Td\\n14 TL\\n"
+        let j: u64 = 0
+        let y: i64 = 750
+        while j < lines.len() && y > 40 {
+            let esc = pdf_escape(lines[j].clone())
+            stream.push("($esc) Tj\\nT*\\n")
+            y -= 14
+            j += 1
+        }
+        stream.push("ET\\n")
+        objects.push("$pagenum 0 obj\\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents $contentnum 0 R >>\\nendobj\\n")
+        objects.push("$contentnum 0 obj\\n<< /Length ${stream.len()} >>\\nstream\\n$stream endstream\\nendobj\\n")
+        i += 1
+    }
+    let total = first_page_obj + n.to_i64() * 2
+    objects.push("xref\\n0 $total\\n")
+    objects.push("trailer\\n<< /Size $total /Root 1 0 R /Info 4 0 R >>\\nstartxref\\n9\\n%%EOF\\n")
+    let b: [u8] = objects
+    fs_write(path, vec_of(b))?
+    n.to_i64()
+}
+
+// -- DB module -------------------------------------------------------------
+
+fn db_module(mut it: Interp, prog: view Program, f: str,
+             args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    if f == "OPEN" {
+        let path = as_str(arg1(args, 0)?)?
+        let bl: [u8] = path.clone()
+        let sl: u64 = 0
+        let i3: u64 = bl.len()
+        while i3 > 0 {
+            if bl[i3 - 1] == '/' {
+                sl = i3 - 1
+                break
+            }
+            i3 -= 1
+        }
+        let scratch = if sl == 0 { "." } else { path[..sl].clone() }
+        let db = bsqlite.Database.open_writer(path, scratch) catch {
+            _ => fail Err.Database { msg: "DB.OPEN failed: $path" }
+        }
+        let id = it.dbs.len()
+        it.dbs.push(db)
+        return .DbId(id)
+    }
+    if args.len() == 0 {
+        fail Err.Argument { msg: "DB.$f: missing DB handle" }
+    }
+    let handle = arg1(args, 0)?
+    if handle is .DbId(id) {
+        return db_module_handle(mut it, f, id, args)?
+    }
+    fail Err.Type { msg: "DB.$f: expected a DB handle" }
+}
+
+fn db_module_handle(mut it: Interp, f: str, id: u64, args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    let rest: Vec<Value> = []
+        let i: u64 = 1
+        while i < args.len() {
+            rest.push(args[i].clone())
+            i += 1
+        }
+    if f == "EXEC" {
+        return it.db_method(id, "EXECUTE", rest)?
+    }
+    if f == "EXECMANY" {
+        if rest.len() < 2 {
+            fail Err.Argument { msg: "DB.EXECMANY needs SQL and rows" }
+        }
+        let sql = as_str(arg1(rest, 0)?)?
+        let rows = arg1(rest, 1)?
+        let changes = it.exec_many_rows(id, sql, rows)?
+        let _ = changes
+        return .Null
+    }
+    if f == "LASTID" {
+        return it.db_method(id, "LASTINSERTID", [])?
+    }
+    if f == "BEGIN" || f == "COMMIT" || f == "ROLLBACK" {
+        return it.db_method(id, f, [])?
+    }
+    if f == "MIGRATE" {
+        return db_migrate(mut it, id, rest)?
+    }
+    if f == "CLOSE" {
+        return it.db_method(id, "CLOSE", [])?
+    }
+    if f == "QUERY" {
+        return it.db_method(id, "QUERY", rest)?
+    }
+    fail Err.Compile { msg: "module DB has no function $f" }
+}
+
+fn db_migrate(mut it: Interp, id: u64, args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    if args.len() < 3 {
+        fail Err.Argument { msg: "DB.MIGRATE needs a DB, app and version" }
+    }
+    let app = as_str(arg1(args, 0)?)?
+    let version = as_i64(arg1(args, 1)?)?
+    let statements = if args.len() > 3 {
+        as_str(arg1(args, 3)?)?
+    } else {
+        ""
+    }
+    let rs = db_query_raw(mut it, id, "SELECT name FROM sqlite_master WHERE type='table' AND name='abasic_migrations'")?
+    if rs.len() == 0 {
+        db_exec_raw(mut it, id, "CREATE TABLE abasic_migrations (app TEXT PRIMARY KEY, version INTEGER NOT NULL)")?
+    }
+    let rs2 = db_query_one(mut it, id, "SELECT version FROM abasic_migrations WHERE app = ?1", [bsqlite.OwnedVal.text(app)])?
+    let current: i64 = 0
+    if rs2.len() > 0 {
+        match rs2.cell(0, 0) {
+            .Some(v) => {
+                if v.as_i64() is .Some(n) {
+                    current = n
+                }
+            }
+            .None => ()
+        }
+    }
+    if version <= current {
+        return .Bool(false)
+    }
+    let parts = split_text(statements, ";")
+    let s: u64 = 0
+    while s < parts.len() {
+        let stmt = trim_spaces(repr(parts[s].clone()))
+        if stmt.len() > 0 {
+            db_exec_raw(mut it, id, stmt)?
+        }
+        s += 1
+    }
+    let changes = db_exec_params(mut it, id,
+        "INSERT INTO abasic_migrations (app, version) VALUES (?1, ?2) ON CONFLICT(app) DO UPDATE SET version = excluded.version",
+        [bsqlite.OwnedVal.text(app), bsqlite.OwnedVal.Int(version)])?
+    let _ = changes
+    .Bool(true)
+}
+
+// -- unsupported / GUI-dependent modules -----------------------------------
+
+fn unsupported(module: str) -> Value fails { Err } {
+    fail Err.Gui { msg: "module $module is not supported in this port (no GUI/network subsystem)" }
+}
+
+// -- missing builtins: DATE, TIME, DATETIME, NOW, TODAY, DATEADD, ... ------
+
+pub fn call_date_builtin(mut it: Interp, upper: str,
+                         args: Vec<Value>) -> Value needs { std.sys.Clock } fails { Err } {
+    if upper == "DATE" {
+        if args.len() < 3 {
+            fail Err.Argument { msg: "DATE needs year, month, day" }
+        }
+        return make_date(as_i64(arg1(args, 0)?)?, as_i64(arg1(args, 1)?)?,
+                         as_i64(arg1(args, 2)?)?)?
+    }
+    if upper == "TIME" {
+        if args.len() < 3 {
+            fail Err.Argument { msg: "TIME needs hours, minutes, seconds" }
+        }
+        return make_time(as_i64(arg1(args, 0)?)?, as_i64(arg1(args, 1)?)?,
+                         as_i64(arg1(args, 2)?)?)?
+    }
+    if upper == "DATETIME" {
+        if args.len() < 6 {
+            fail Err.Argument { msg: "DATETIME needs year, month, day, hour, minute, second" }
+        }
+        return make_datetime(as_i64(arg1(args, 0)?)?, as_i64(arg1(args, 1)?)?,
+                             as_i64(arg1(args, 2)?)?, as_i64(arg1(args, 3)?)?,
+                             as_i64(arg1(args, 4)?)?, as_i64(arg1(args, 5)?)?)?
+    }
+    if upper == "NOW" {
+        return now_value()
+    }
+    if upper == "TODAY" {
+        return today_value()
+    }
+    if upper == "DATEADD" {
+        if args.len() < 3 {
+            fail Err.Argument { msg: "DATEADD needs unit, amount, date" }
+        }
+        let unit = ascii_lower(as_str(arg1(args, 0)?)?)
+        let amount = as_i64(arg1(args, 1)?)?
+        return date_add(unit, amount, arg1(args, 2)?)?
+    }
+    if upper == "DATEDIFF" {
+        if args.len() < 3 {
+            fail Err.Argument { msg: "DATEDIFF needs unit, a, b" }
+        }
+        let unit = ascii_lower(as_str(arg1(args, 0)?)?)
+        return date_diff(unit, arg1(args, 1)?, arg1(args, 2)?)?
+    }
+    if upper == "FORMATDATE" {
+        if args.len() < 2 {
+            fail Err.Argument { msg: "FORMATDATE needs a date and a format" }
+        }
+        return .Str(format_dt(arg1(args, 0)?, as_str(arg1(args, 1)?)?)?)
+    }
+    if upper == "FORMATTIME" {
+        if args.len() < 2 {
+            fail Err.Argument { msg: "FORMATTIME needs a time and a format" }
+        }
+        return .Str(format_dt(arg1(args, 0)?, as_str(arg1(args, 1)?)?)?)
+    }
+    if upper == "CONVERT" {
+        return convert_value(mut it, args)?
+    }
+    fail Err.Compile { msg: "unknown function '$upper'" }
+}
+
+/// CONVERT(value, "TYPE"): coerce between string, number, integer, boolean,
+/// bytes, date, time and datetime, parsing the printed formats.
+fn convert_value(mut it: Interp, args: Vec<Value>) -> Value fails { Err } {
+    if args.len() < 2 {
+        fail Err.Argument { msg: "CONVERT needs a value and a type" }
+    }
+    let v = arg1(args, 0)?
+    let t = ascii_upper(as_str(arg1(args, 1)?)?)
+    if t == "STRING" || t == "STR" {
+        return .Str(repr(v))
+    }
+    if t == "NUMBER" || t == "NUM" {
+        if v is .Str(s) {
+            let n = std.num.parse_f64(s) catch { _ =>
+                fail Err.Value { msg: "CONVERT: cannot parse '$s' as NUMBER" }
+            }
+            return .Num(n)
+        }
+        if v is .Int(n) {
+            return .Num(n.to_f64())
+        }
+        if v is .Num(n) {
+            return .Num(n)
+        }
+        fail Err.Type { msg: "CONVERT: cannot convert ${typeof(v)} to NUMBER" }
+    }
+    if t == "INTEGER" || t == "INT" {
+        if v is .Str(s) {
+            let n = std.num.parse_i64(s) catch { _ =>
+                fail Err.Value { msg: "CONVERT: cannot parse '$s' as INTEGER" }
+            }
+            return .Int(n)
+        }
+        if v is .Int(n) {
+            return .Int(n)
+        }
+        if v is .Num(n) {
+            return .Int(n.to_i64())
+        }
+        fail Err.Type { msg: "CONVERT: cannot convert ${typeof(v)} to INTEGER" }
+    }
+    if t == "BOOLEAN" || t == "BOOL" {
+        if v is .Bool(b) {
+            return .Bool(b)
+        }
+        if v is .Str(s) {
+            let up = ascii_upper(s)
+            if up == "TRUE" {
+                return .Bool(true)
+            }
+            if up == "FALSE" {
+                return .Bool(false)
+            }
+        }
+        if v is .Int(n) {
+            return .Bool(n != 0)
+        }
+        fail Err.Type { msg: "CONVERT: cannot convert ${typeof(v)} to BOOLEAN" }
+    }
+    if t == "BYTES" {
+        if v is .Bytes(b) {
+            return .Bytes(b.clone())
+        }
+        let s = repr(v)
+        let b: [u8] = s
+        return .Bytes(vec_of(b))
+    }
+    if t == "DATE" {
+        if v is .Str(s) {
+            return parse_datetime(s, "%Y-%m-%d")?
+        }
+        fail Err.Type { msg: "CONVERT: cannot convert ${typeof(v)} to DATE" }
+    }
+    if t == "TIME" {
+        if v is .Str(s) {
+            return parse_datetime(s, "%H:%M:%S")?
+        }
+        fail Err.Type { msg: "CONVERT: cannot convert ${typeof(v)} to TIME" }
+    }
+    if t == "DATETIME" {
+        if v is .Str(s) {
+            return parse_datetime(s, "%Y-%m-%d %H:%M:%S")?
+        }
+        fail Err.Type { msg: "CONVERT: cannot convert ${typeof(v)} to DATETIME" }
+    }
+    fail Err.Value { msg: "CONVERT: unknown type '$t'" }
+}
+
+// Wire stdlib modules into expression-position calls and member access.
+pub fn call_module_member_std(mut it: Interp, prog: view Program, module: str,
+               func: str, args: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Err } {
+    call_module_fn(mut it, prog, module, func, args)?
+}
+
+/// DB.EXECMANY inner loop, split out so `is` bindings stay simple.
+fn Interp.exec_many_rows(mut it: Interp, id: u64, sql: str, rows: Value) -> i64 needs { std.sys.Fs } fails { Err } {
+    if rows is .ListId(rid) {
+        let items = it.lists[rid].clone()
+        let r: u64 = 0
+        while r < items.len() {
+            let row = items[r].clone()
+            let vals: Vec<Value> = []
+            if row is .ListId(cid) {
+                for v in it.lists[cid].clone() {
+                    vals.push(v.clone())
+                }
+            }
+            let all: Vec<Value> = []
+            all.push(.Str(sql.clone()))
+            let v: u64 = 0
+            while v < vals.len() {
+                all.push(vals[v].clone())
+                v += 1
+            }
+            let params = db_params(all)
+            db_exec_params(mut it, id, sql, params)?
+            r += 1
+        }
+        return 0i64
+    }
+    fail Err.Type { msg: "DB.EXECMANY: rows must be a LIST of LISTs" }
+}

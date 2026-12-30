@@ -15,6 +15,19 @@ pub enum Value {
     Null
     ListId(u64)
     DictId(u64)
+    Bytes(Vec<u8>)
+    /// Days since 1970-01-01 (a DATE).
+    DateV(i64)
+    /// Seconds since midnight (a TIME).
+    TimeV(i64)
+    /// Seconds since the epoch and microseconds (a DATETIME).
+    DateTimeV(i64, i64)
+    /// A CLASS instance: index into the interpreter's object arena.
+    ObjId(u64)
+    /// An open file handle: index into the interpreter's file arena.
+    FileId(u64)
+    /// An open database: index into the interpreter's database arena.
+    DbId(u64)
 }
 
 /// What a value's type is called in ABasic terms.
@@ -27,6 +40,13 @@ pub fn typeof(v: view Value) -> str {
         .Null => "NULL"
         .ListId(_) => "LIST"
         .DictId(_) => "DICT"
+        .Bytes(_) => "BYTES"
+        .DateV(_) => "DATE"
+        .TimeV(_) => "TIME"
+        .DateTimeV(_, _) => "DATETIME"
+        .ObjId(_) => "OBJECT"
+        .FileId(_) => "FILE"
+        .DbId(_) => "DB"
     }
 }
 
@@ -45,7 +65,10 @@ pub fn default_value(vtype: str) -> Value {
         .ListId(0)
     } else if vtype == "DICT" {
         .DictId(0)
+    } else if vtype == "BYTES" {
+        .Bytes([])
     } else {
+        // FILE, DB, DATE, TIME, DATETIME, OBJECT stay NULL until assigned
         .Null
     }
 }
@@ -105,6 +128,9 @@ pub fn as_bool(v: view Value) -> bool fails { Err } {
 /// ABasic numeric equality across INTEGER and NUMBER; bools never equal
 /// numbers; NULL equals NULL only; lists/dicts compare by identity.
 pub fn values_equal(a: view Value, b: view Value) -> bool {
+    if a is .Bytes(x) && b is .Bytes(y) {
+        return bytes_eq(x, y)
+    }
     match a {
         .Null => match b {
             .Null => true
@@ -136,8 +162,34 @@ pub fn values_equal(a: view Value, b: view Value) -> bool {
             .DictId(y) => x == y
             _ => false
         }
+        .Bytes(_) => false
+        .DateV(x) => match b {
+            .DateV(y) => x == y
+            _ => false
+        }
+        .TimeV(x) => match b {
+            .TimeV(y) => x == y
+            _ => false
+        }
+        .DateTimeV(sd, sm) => match b {
+            .DateTimeV(ed, em) => sd == ed && sm == em
+            _ => false
+        }
+        .ObjId(x) => match b {
+            .ObjId(y) => x == y
+            _ => false
+        }
+        .FileId(x) => match b {
+            .FileId(y) => x == y
+            _ => false
+        }
+        .DbId(x) => match b {
+            .DbId(y) => x == y
+            _ => false
+        }
     }
 }
+
 
 /// Rendering used by PRINT (abasic_repr in the Python implementation).
 pub fn repr(v: view Value) -> str {
@@ -149,6 +201,85 @@ pub fn repr(v: view Value) -> str {
         .Null => "NULL"
         .ListId(_) => "[LIST]"
         .DictId(_) => "[DICT]"
+        .Bytes(b) => "<BYTES ${b.len()}>"
+        .DateV(days) => format_date_days(days)
+        .TimeV(secs) => format_time_secs(secs)
+        .DateTimeV(epoch, micros) => format_datetime_epoch(epoch, micros)
+        .ObjId(id) => "<OBJECT ${std.text.show(id)}>"
+        .FileId(id) => "<FILE ${std.text.show(id)}>"
+        .DbId(id) => "<DB ${std.text.show(id)}>"
+    }
+}
+
+/// DATE rendering: YYYY-MM-DD from days since the epoch.
+pub fn format_date_days(days: i64) -> str {
+    let (y, m, d) = civil_from_days(days)
+    let out = padded(y, 4)
+    out.push("-")
+    out.push(pad2(m))
+    out.push("-")
+    out.push(pad2(d))
+    out
+}
+
+/// TIME rendering: HH:MM:SS from seconds since midnight.
+pub fn format_time_secs(secs: i64) -> str {
+    let s = if secs < 0 { 0 } else { secs }
+    let out = pad2(s / 3600)
+    out.push(":")
+    out.push(pad2((s / 60) % 60))
+    out.push(":")
+    out.push(pad2(s % 60))
+    out
+}
+
+/// DATETIME rendering: YYYY-MM-DD HH:MM:SS.
+pub fn format_datetime_epoch(epoch: i64, micros: i64) -> str {
+    let days = floor_div(epoch, 86400)
+    let secs = epoch - days * 86400
+    let out = format_date_days(days)
+    out.push(" ")
+    out.push(format_time_secs(secs))
+    out.push(micros_text(micros))
+    out
+}
+
+fn micros_text(micros: i64) -> str {
+    if micros == 0 {
+        ""
+    } else {
+        let frac = std.text.show(micros)
+        let padded = "000000"
+        padded.push(frac)
+        let out = "."
+        out.push(padded[padded.len() - 6..padded.len()])
+        out
+    }
+}
+
+fn padded(n: i64, width: i64) -> str {
+    let digits = std.text.show(if n < 0 { -n } else { n })
+    let count = digits.len().to_i64()
+    let out = if n < 0 { "-" } else { "" }
+    let i = count
+    while i < width {
+        out.push("0")
+        i += 1
+    }
+    out.push(digits)
+    out
+}
+
+fn pad2(n: i64) -> str {
+    padded(n, 2)
+}
+
+pub fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if (a % b != 0) && ((a < 0) != (b < 0)) {
+        q - 1
+    } else {
+        q
     }
 }
 

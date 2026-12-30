@@ -4,7 +4,7 @@
 ///     blood run . script.bas
 namespace abasic
 
-pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
     let args = std.os.args()
     let path = ""
     for a in args {
@@ -59,11 +59,14 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.I
             0
         }
     }
-    let lines = it.out
+    let lines = it.out.clone()
+    let kind2 = it.err_kind.clone()
+    let msg2 = it.err_msg.clone()
+    Interp.finish(move it)
     for line in lines {
         std.sys.Stdio.write_out("$line\n")?
     }
     if outcome == 0 {
-        std.sys.Stdio.write_out("${it.err_kind}: ${it.err_msg}\n")?
+        std.sys.Stdio.write_out("$kind2: $msg2\n")?
     }
 }

@@ -33,6 +33,20 @@ pub struct Interp {
     err_kind: str
     err_msg: str
     rnd_state: u64
+    objs: Vec<ObjData>
+    files: Vec<FileHandle>
+    dbs: Vec<bsqlite.Database>
+    me: Vec<u64>
+    program_args: Vec<str>
+    env_overlay: Map<str, str>
+    log_path: str
+    log_level: i64
+    config_path: str
+    config: Map<DKey, Value>
+    config_loaded: bool
+    timer_start_ns: u64
+    tasks: Map<str, TaskState>
+    print_pages: Vec<Vec<str>>
 }
 
 pub struct SubDef {
@@ -50,12 +64,52 @@ pub struct Program {
     body: Vec<Stmt>
     subs: Map<str, SubDef>
     funcs: Map<str, FuncDef>
+    classes: Map<str, ClassDef>
+    modules: Map<str, ModuleDef>
+}
+
+pub struct ClassDef {
+    extends: Option<str>
+    fields: Vec<str>
+    field_types: Map<str, str>
+    consts: Vec<(str, Expr)>
+    methods: Map<str, FuncDef>
+}
+
+pub struct ModuleDef {
+    consts: Vec<(str, Expr)>
+    members: Map<str, FuncDef>
+}
+
+pub struct ObjData {
+    cls: str
+    fields: Map<str, Value>
+}
+
+pub struct FileHandle {
+    path: str
+    mode: str
+    closed: bool
+    content: Vec<u8>
+    pos: u64
+}
+
+pub struct TaskState {
+    target: str
+    args: Vec<Value>
+    done: bool
+    result: Value
+    error: str
+    has_error: bool
+    cancelled: bool
 }
 
 /// Collect top-level SUB/FUNCTION declarations into lookup tables.
 pub fn build_program(move body: Vec<Stmt>) -> Program {
     let subs: Map<str, SubDef> = Map.new()
     let funcs: Map<str, FuncDef> = Map.new()
+    let classes: Map<str, ClassDef> = Map.new()
+    let modules: Map<str, ModuleDef> = Map.new()
     let keep_body: Vec<Stmt> = []
     for s in move body {
         match move s {
@@ -65,15 +119,83 @@ pub fn build_program(move body: Vec<Stmt>) -> Program {
             .FuncDecl(name, params, rt, fbody) => {
                 funcs.insert(ascii_upper(name), FuncDef { params, return_type: rt, body: fbody })
             }
+            .ClassDecl(name, extends, cbody) => {
+                classes.insert(ascii_upper(name), build_class(extends, cbody))
+            }
+            .ModuleDecl(name, mbody) => {
+                modules.insert(ascii_upper(name), build_module(mbody))
+            }
             other => keep_body.push(other)
         }
     }
-    Program { body: keep_body, subs, funcs }
+    Program { body: keep_body, subs, funcs, classes, modules }
+}
+
+/// Hoist a CLASS body: fields, CONSTs and methods (init included).
+fn build_class(move extends: Option<str>, move body: Vec<Stmt>) -> ClassDef {
+    let fields: Vec<str> = []
+    let field_types: Map<str, str> = Map.new()
+    let consts: Vec<(str, Expr)> = []
+    let methods: Map<str, FuncDef> = Map.new()
+    for st in move body {
+        match move st {
+            .VarDecl(vtype, names) => {
+                for n in move names {
+                    fields.push(n.clone())
+                    field_types.insert(n.clone(), vtype.clone())
+                }
+            }
+            .ConstDecl(name, value) => consts.push((name, value))
+            .SubDecl(name, params, sbody) => {
+                methods.insert(ascii_upper(name), FuncDef { params, return_type: Option.None, body: sbody })
+            }
+            .FuncDecl(name, params, rt, fbody) => {
+                methods.insert(ascii_upper(name), FuncDef { params, return_type: rt, body: fbody })
+            }
+            _ => ()
+        }
+    }
+    ClassDef { extends, fields, field_types, consts, methods }
+}
+
+/// Hoist a MODULE body: CONSTs and members (subs/functions).
+fn build_module(move body: Vec<Stmt>) -> ModuleDef {
+    let consts: Vec<(str, Expr)> = []
+    let members: Map<str, FuncDef> = Map.new()
+    for st in move body {
+        match move st {
+            .ConstDecl(name, value) => consts.push((name, value))
+            .SubDecl(name, params, sbody) => {
+                members.insert(ascii_upper(name), FuncDef { params, return_type: Option.None, body: sbody })
+            }
+            .FuncDecl(name, params, rt, fbody) => {
+                members.insert(ascii_upper(name), FuncDef { params, return_type: rt, body: fbody })
+            }
+            _ => ()
+        }
+    }
+    ModuleDef { consts, members }
 }
 
 fn Interp.new() -> Interp {
     let g = Scope { vars: Map.new(), types: Map.new(), consts: Set.new() }
-    Interp { scopes: [g], lists: [], dicts: [], out: [], err_kind: "", err_msg: "", rnd_state: 0x2545F4914F6CDD1D }
+    Interp { scopes: [g], lists: [], dicts: [], out: [], err_kind: "", err_msg: "",
+             rnd_state: 0x2545F4914F6CDD1D, objs: [], files: [], dbs: [], me: [],
+             program_args: [], env_overlay: Map.new(), log_path: "", log_level: 20,
+             config_path: "", config: Map.new(), config_loaded: false,
+             timer_start_ns: 0, tasks: Map.new(), print_pages: [] }
+}
+
+/// Consume the interpreter: close every open database. Required because
+/// bsqlite.Database is linear, so an owned Interp must be finished once.
+pub fn Interp.finish(move it: Interp) needs { std.sys.Fs } {
+    match move it {
+        Interp { dbs, .. } => {
+            for db in move dbs {
+                bsqlite.Database.close(move db)
+            }
+        }
+    }
 }
 
 fn Interp.push_scope(mut it: Interp) {
@@ -197,7 +319,43 @@ fn type_check(move v: Value, vtype: str, what: str) -> Value fails { Err } {
         }
         fail Err.Type { msg: "$what: expected DICT, got ${typeof(v)}" }
     }
-    .Null
+    if vtype == "BYTES" {
+        if v is .Bytes(_) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected BYTES, got ${typeof(v)}" }
+    }
+    if vtype == "DATE" {
+        if v is .DateV(_) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected DATE, got ${typeof(v)}" }
+    }
+    if vtype == "TIME" {
+        if v is .TimeV(_) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected TIME, got ${typeof(v)}" }
+    }
+    if vtype == "DATETIME" {
+        if v is .DateTimeV(_, _) {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected DATETIME, got ${typeof(v)}" }
+    }
+    if vtype == "FILE" {
+        if v is .FileId(_) || v is .Null {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected FILE, got ${typeof(v)}" }
+    }
+    if vtype == "DB" {
+        if v is .DbId(_) || v is .Null {
+            return v
+        }
+        fail Err.Type { msg: "$what: expected DB, got ${typeof(v)}" }
+    }
+    v
 }
 
 fn Interp.assign_name(mut it: Interp, name: str, move value: Value) fails { Err } {
@@ -218,11 +376,11 @@ fn Interp.assign_name(mut it: Interp, name: str, move value: Value) fails { Err 
 
 // -- program execution -----------------------------------------------------
 
-pub fn run(mut it: Interp, prog: view Program) -> Flow fails { Err } {
+pub fn run(mut it: Interp, prog: view Program) -> Flow needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     it.exec_block(prog, prog.body)?
 }
 
-fn Interp.exec_block(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow fails { Err } {
+fn Interp.exec_block(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     for st in body {
         let flow = it.exec_stmt(prog, st)?
         match flow {
@@ -233,7 +391,7 @@ fn Interp.exec_block(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -
     .Done
 }
 
-fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow fails { Err } {
+fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     if st is .VarDecl(vtype, names) {
         for n in names {
             it.declare(n, vtype)
@@ -338,9 +496,28 @@ fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow f
     if st is .TryBlock(body, catches, finally_body) {
         return it.exec_try(prog, body, catches, finally_body)?
     }
-    if st is .SubDecl(_, _, _) || st is .FuncDecl(_, _, _) {
-        // registered at build time; running over a declaration does nothing
+    if st is .SubDecl(_, _, _) || st is .FuncDecl(_, _, _)
+        || st is .ClassDecl(_, _, _) || st is .ModuleDecl(_, _) {
+        // hoisted at build time; running over a declaration does nothing
         return .Done
+    }
+    if st is .ImportStmt(dotted) {
+        fail Err.Import { msg: "cannot import module '$dotted': host (Python) imports are not supported by the Blood port" }
+    }
+    if st is .OpenFile(var, path_e, mode_e) {
+        it.exec_openfile(prog, var, path_e, mode_e)?
+        return .Done
+    }
+    if st is .CloseFile(var) {
+        it.exec_closefile(var)?
+        return .Done
+    }
+    if st is .WriteFile(var, value_e) {
+        it.exec_writefile(prog, var, value_e)?
+        return .Done
+    }
+    if st is .GuiStmt(kind, _) {
+        fail Err.Gui { msg: "$kind requires a GUI window; the Blood port has no GUI subsystem" }
     }
     if st is .Command(name, args) {
         return it.exec_command(prog, name, args)?
@@ -353,7 +530,7 @@ fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow f
 }
 
 /// Run a block in a fresh child scope, popping it even on failure.
-fn Interp.run_scoped(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow fails { Err } {
+fn Interp.run_scoped(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     it.push_scope()
     let flow = try { it.exec_block(prog, body)? } catch {
         e => {
@@ -375,7 +552,7 @@ fn Interp.truthy(it: view Interp, v: Value) -> bool fails { Err } {
 
 /// Assignment to a name, list slot or dict key.
 fn Interp.exec_assign(mut it: Interp, prog: view Program, target: view Expr,
-                      value_e: view Expr) fails { Err } {
+           value_e: view Expr) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Err } {
     if target is .Name(name) {
         let v = it.eval(prog, value_e)?
         it.assign_name(name, v)?
@@ -387,6 +564,26 @@ fn Interp.exec_assign(mut it: Interp, prog: view Program, target: view Expr,
         let v = it.eval(prog, value_e)?
         it.store_index(container, iv, v)?
         return
+    }
+    if target is .Member(obj, name) {
+        if obj.view() is .Name(base) {
+            let base2 = base.clone()
+            let upper = ascii_upper(base2)
+            if !it.declared(base2) && prog.modules.contains_str(upper) {
+                fail Err.Compile { msg: "constant '$base.$name' cannot be reassigned" }
+            }
+        }
+        let owner = it.eval(prog, obj.view())?
+        let v = it.eval(prog, value_e)?
+        if owner is .ObjId(id) {
+            let o = it.objs[id].clone()
+            if o.fields.contains_str(name) {
+                it.objs[id].fields.insert(name.clone(), v)
+                return
+            }
+            fail Err.Type { msg: "${o.cls} has no property '$name'" }
+        }
+        fail Err.Compile { msg: "cannot assign to this expression" }
     }
     fail Err.Compile { msg: "invalid assignment target" }
 }
@@ -419,7 +616,7 @@ fn Interp.store_index(mut it: Interp, container: Value, index: Value,
 
 fn Interp.exec_for(mut it: Interp, prog: view Program, var: str, start_e: view Expr,
                    stop_e: view Expr, step_e: view Option<Expr>,
-                   body: view Vec<Stmt>) -> Flow fails { Err } {
+          body: view Vec<Stmt>) -> Flow needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     let owner = it.owner_scope(var)
     if owner < 0 {
         fail Err.Compile { msg: "FOR variable '$var' is not declared" }
@@ -488,7 +685,7 @@ fn numeric_of(v: Value) -> f64 fails { Err } {
 
 fn Interp.exec_try(mut it: Interp, prog: view Program, body: view Vec<Stmt>,
                    catches: view Vec<CatchClause>,
-                   finally_body: view Option<Vec<Stmt>>) -> Flow fails { Err } {
+          finally_body: view Option<Vec<Stmt>>) -> Flow needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     let pending: Option<Err> = Option.None
     let flow = try {
         it.exec_block(prog, body)?
@@ -499,7 +696,22 @@ fn Interp.exec_try(mut it: Interp, prog: view Program, body: view Vec<Stmt>,
             let clause = find_clause(catches, k)
             match clause {
                 .Some(c) => {
-                    it.run_scoped(prog, c.body)?
+                    it.push_scope()
+                    if c.var is .Some(v) {
+                        let top = it.scopes.len() - 1
+                        it.scopes[top].types.insert(v.clone(), "STRING")
+                        it.scopes[top].vars.insert(v.clone(), .Str(it.err_msg.clone()))
+                    }
+                    let f: Flow = try {
+                        it.exec_block(prog, c.body)?
+                    } catch {
+                        e2 => {
+                            it.pop_scope()
+                            fail e2
+                        }
+                    }
+                    it.pop_scope()
+                    f
                 }
                 .None => {
                     pending = .Some(e)
@@ -526,9 +738,10 @@ fn find_clause(catches: view Vec<CatchClause>, kind: str) -> Option<view CatchCl
     .None
 }
 
-/// Statement-level command: user SUB call or an unsupported builtin command.
+/// Statement-level command: user SUB, MODULE member command, or a
+/// stdlib module command (LOG.INFO "...", ZIP.CREATE ...).
 fn Interp.exec_command(mut it: Interp, prog: view Program, name: str,
-                       args: view Vec<Expr>) -> Flow fails { Err } {
+            args: view Vec<Expr>) -> Flow needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     let upper = ascii_upper(name)
     if prog.subs.contains_str(upper) {
         let vals: Vec<Value> = []
@@ -538,12 +751,44 @@ fn Interp.exec_command(mut it: Interp, prog: view Program, name: str,
         it.call_sub(prog, upper, vals)?
         return .Done
     }
+    let dot = find_in_str(upper, ".")
+    if dot > 0 {
+        let mod_name = upper[..dot.to_u64()].clone()
+        let member = upper[(dot + 1).to_u64()..].clone()
+        let vals: Vec<Value> = []
+        for a in args {
+            vals.push(it.eval(prog, a)?)
+        }
+        if prog.modules.contains_str(mod_name) {
+            it.call_module_member(prog, mod_name, member, vals)?
+            return .Done
+        }
+        call_module_command(mut it, prog, mod_name, member, vals)?
+        return .Done
+    }
     fail Err.Compile { msg: "unknown command '$name'" }
+}
+
+/// Byte index of the first '.' in s, or -1.
+pub fn find_in_str(s: str, needle: str) -> i64 {
+    let b: [u8] = s
+    let nb: [u8] = needle
+    if nb.len() == 0 || nb.len() > b.len() {
+        return -1
+    }
+    let i: u64 = 0
+    while i + nb.len() <= b.len() {
+        if bytes_eq(b[i..i + nb.len()], nb) {
+            return i.to_i64()
+        }
+        i += 1
+    }
+    -1
 }
 
 // -- expressions -----------------------------------------------------------
 
-fn Interp.eval(mut it: Interp, prog: view Program, e: view Expr) -> Value fails { Err } {
+fn Interp.eval(mut it: Interp, prog: view Program, e: view Expr) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     if e is .Int(n) {
         return .Int(n)
     }
@@ -608,6 +853,9 @@ fn Interp.eval(mut it: Interp, prog: view Program, e: view Expr) -> Value fails 
     if e is .Member(obj, name) {
         return it.eval_member(prog, obj.view(), name)?
     }
+    if e is .New(cname, args) {
+        return it.instantiate(prog, cname, args)?
+    }
     if e is .Call(callee, args) {
         return it.eval_call(prog, callee, args)?
     }
@@ -637,14 +885,28 @@ fn Interp.eval_name(it: view Interp, prog: view Program, name: str) -> Value fai
     if upper == "E" {
         return .Num(2.718281828459045)
     }
+    if upper == "ME" {
+        if it.me.len() > 0 {
+            let id = it.me[it.me.len() - 1]
+            return .ObjId(id)
+        }
+        fail Err.Compile { msg: "ME is only valid inside a method" }
+    }
+    if upper == "ERR" {
+        // handled at member access; a bare ERR is an error
+        fail Err.Compile { msg: "ERR is only valid as ERR.TYPE or ERR.MESSAGE" }
+    }
     if it.declared(name) {
         return it.get_var(name)?
     }
-    fail Err.Compile { msg: "name '$name' is not defined" }
+    if prog.modules.contains_str(upper) {
+        fail Err.Compile { msg: "module '$name' has no value; use its members directly" }
+    }
+    fail Err.Compile { msg: "variable '$name' is not declared" }
 }
 
 fn Interp.eval_binary(mut it: Interp, prog: view Program, op: str,
-                      left: view Expr, right: view Expr) -> Value fails { Err } {
+           left: view Expr, right: view Expr) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Err } {
     if op == "AND" {
         let l = it.eval(prog, left)?
         if !it.truthy(l)? {
@@ -706,6 +968,16 @@ fn Interp.compare(it: view Interp, op: str, l: Value, r: Value) -> Value fails {
     } else if l is .Num(a) && r is .Int(b) {
         let bf = b.to_f64()
         ordering(a < bf, a == bf)
+    } else if l is .DateV(a) && r is .DateV(b) {
+        ordering(a < b, a == b)
+    } else if l is .DateTimeV(a, am) && r is .DateTimeV(b, bm) {
+        ordering(a < b, a == b && am == bm)
+    } else if l is .TimeV(a) && r is .TimeV(b) {
+        ordering(a < b, a == b)
+    } else if (l is .DateV(_) && r is .DateTimeV(_, _)) || (l is .DateTimeV(_, _) && r is .DateV(_)) {
+        let le = epoch_of(l) catch { _ => 0 }
+        let re = epoch_of(r) catch { _ => 0 }
+        ordering(le < re, le == re)
     } else {
         fail Err.Type { msg: "cannot compare ${typeof(l)} with ${typeof(r)}" }
     }
@@ -847,12 +1119,39 @@ fn Interp.read_index(it: view Interp, target: Value, index: Value) -> Value fail
 }
 
 fn Interp.eval_member(mut it: Interp, prog: view Program, obj: view Expr,
-                      name: str) -> Value fails { Err } {
-    let base = module_base_of(obj)
-    if base != "" {
-        return it.eval_call(prog, "$base.$name", no_args())?
+           name: str) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Err } {
+    if obj is .Name(base) {
+        let upper = ascii_upper(base)
+        if upper == "ERR" {
+            let n = ascii_upper(name)
+            if n == "TYPE" {
+                return .Str(it.err_kind.clone())
+            }
+            if n == "MESSAGE" {
+                return .Str(it.err_msg.clone())
+            }
+            fail Err.Compile { msg: "ERR has no property '$name'" }
+        }
+        if prog.modules.contains_str(upper) {
+            return it.module_const(prog, upper, ascii_upper(name))?
+        }
+        if it.declared(base) {
+            // fall through to normal evaluation (variable member)
+        } else if is_std_module(upper) {
+            return std_module_member(mut it, prog, upper, name)?
+        } else if prog.classes.contains_str(upper) {
+            fail Err.Compile { msg: "class '$base' has no property '$name'; instantiate it with NEW" }
+        }
     }
     let target = it.eval(prog, obj)?
+    if target is .ObjId(id) {
+        let o = it.objs[id].clone()
+        let mv = o.fields.lookup_str(name)
+        if mv is .Some(v) {
+            return v
+        }
+        fail Err.Type { msg: "${o.cls} has no property '$name'" }
+    }
     if target is .Null {
         fail Err.NullReference { msg: "NULL used as an object (property '$name')" }
     }
@@ -875,7 +1174,7 @@ fn module_base_of(obj: view Expr) -> str {
 }
 
 fn Interp.eval_call(mut it: Interp, prog: view Program, callee: str,
-                    args: view Vec<Arg>) -> Value fails { Err } {
+          args: view Vec<Arg>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     let upper = ascii_upper(callee)
     let vals: Vec<Value> = []
     for a in args {
@@ -888,20 +1187,56 @@ fn Interp.eval_call(mut it: Interp, prog: view Program, callee: str,
 }
 
 fn Interp.eval_method(mut it: Interp, prog: view Program, obj: view Expr,
-                      name: str, args: view Vec<Arg>) -> Value fails { Err } {
-    let base = module_base_of(obj)
-    if base != "" {
-        let upper = ascii_upper("$base.$name")
-        let vals: Vec<Value> = []
-        for a in args {
-            vals.push(it.eval(prog, a.value)?)
+           name: str, args: view Vec<Arg>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
+    if obj is .Name(base) {
+        let upper = ascii_upper(base)
+        if upper != "ME" && !it.declared(base) {
+            if prog.modules.contains_str(upper) {
+                let vals: Vec<Value> = []
+                for a in args {
+                    vals.push(it.eval(prog, a.value)?)
+                }
+                return it.call_module_member(prog, upper, ascii_upper(name), vals)?
+            }
+            if is_std_module(upper) {
+                let vals: Vec<Value> = []
+                for a in args {
+                    vals.push(it.eval(prog, a.value)?)
+                }
+                return call_module_fn(mut it, prog, upper, ascii_upper(name), vals)?
+            }
+            if prog.classes.contains_str(upper) {
+                let vals: Vec<Value> = []
+                for a in args {
+                    vals.push(it.eval(prog, a.value)?)
+                }
+                if vals.len() == 0 {
+                    fail Err.Argument { msg: "$base.$name needs the instance as first argument (use ME)" }
+                }
+                let target = vals[0].clone()
+                let rest: Vec<Value> = []
+                let ri: u64 = 1
+                while ri < vals.len() {
+                    rest.push(vals[ri].clone())
+                    ri += 1
+                }
+                return it.call_instance_value(prog, target, ascii_upper(name), rest)?
+            }
         }
-        return call_builtin(mut it, upper, vals)?
     }
     let target = it.eval(prog, obj)?
     let vals: Vec<Value> = []
     for a in args {
         vals.push(it.eval(prog, a.value)?)
+    }
+    if target is .ObjId(id) {
+        return it.call_instance_id(prog, id, ascii_upper(name), vals)?
+    }
+    if target is .FileId(id) {
+        return it.file_method(id, ascii_upper(name), vals)?
+    }
+    if target is .DbId(id) {
+        return it.db_method(id, ascii_upper(name), vals)?
     }
     it.call_method(target, ascii_upper(name), vals)?
 }
@@ -909,7 +1244,7 @@ fn Interp.eval_method(mut it: Interp, prog: view Program, obj: view Expr,
 // -- calls into user code --------------------------------------------------
 
 fn Interp.call_sub(mut it: Interp, prog: view Program, upper: str,
-                   vals: Vec<Value>) fails { Err } {
+          vals: Vec<Value>) needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     let def = match prog.subs.get_view_str(upper) {
         .Some(d) => d
         .None => fail Err.Compile { msg: "unknown sub '$upper'" }
@@ -928,7 +1263,7 @@ fn Interp.call_sub(mut it: Interp, prog: view Program, upper: str,
 }
 
 fn Interp.call_function(mut it: Interp, prog: view Program, upper: str,
-                        vals: Vec<Value>) -> Value fails { Err } {
+            vals: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
     let def = match prog.funcs.get_view_str(upper) {
         .Some(d) => d
         .None => fail Err.Compile { msg: "unknown function '$upper'" }
@@ -953,7 +1288,7 @@ fn Interp.call_function(mut it: Interp, prog: view Program, upper: str,
 
 /// Push a call scope and bind parameters (defaults included).
 fn Interp.bind_params(mut it: Interp, prog: view Program, params: view Vec<Param>,
-                      vals: Vec<Value>, what: str) fails { Err } {
+           vals: Vec<Value>, what: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Err } {
     it.push_scope()
     let top = it.scopes.len() - 1
     if vals.len() > params.len() {
@@ -1295,7 +1630,7 @@ fn dkey_of(v: view Value) -> DKey fails { Err } {
 
 // -- builtin functions -----------------------------------------------------
 
-fn call_builtin(mut it: Interp, upper: str, args: Vec<Value>) -> Value fails { Err } {
+fn call_builtin(mut it: Interp, upper: str, args: Vec<Value>) -> Value needs { std.sys.Clock } fails { Err } {
     if upper == "STRLEN" {
         return .Int(char_len(as_str(arg1(args, 0)?)?))
     }
@@ -1579,7 +1914,7 @@ fn call_builtin(mut it: Interp, upper: str, args: Vec<Value>) -> Value fails { E
     if upper == "ERR.MESSAGE" {
         return .Str(it.err_msg.clone())
     }
-    fail Err.Compile { msg: "unknown function '$upper'" }
+    call_date_builtin(mut it, upper, args)?
 }
 
 /// One random f64 in [0, 1) from a xorshift state (deterministic per run).
@@ -1590,6 +1925,12 @@ fn Interp.next_random(mut it: Interp) -> f64 {
     let shifted3 = shifted2 ^ (shifted2 << 17)
     it.rnd_state = shifted3
     ((shifted3 >> 11) % 1000003).to_f64() / 1000003.0
+}
+
+fn Interp.make_dict(mut it: Interp, move m: Map<DKey, Value>) -> Value {
+    let id = it.dicts.len()
+    it.dicts.push(m)
+    .DictId(id)
 }
 
 fn Interp.make_list(mut it: Interp, move items: Vec<Value>) -> Value {
@@ -1649,7 +1990,7 @@ fn replace_text_join(parts: Vec<str>, delim: str) -> str {
     out
 }
 
-fn bytes_eq(a: [u8], b: [u8]) -> bool {
+pub fn bytes_eq(a: [u8], b: [u8]) -> bool {
     if a.len() != b.len() {
         return false
     }
@@ -1770,4 +2111,502 @@ fn format_text(fmt: str, args: view Vec<Value>) -> str {
         }
     }
     out
+}
+
+// -- classes and instances -------------------------------------------------
+
+/// The class chain of cls, base first (walking EXTENDS).
+fn Interp.class_chain(it: view Interp, prog: view Program, cls: str) -> Vec<str> fails { Err } {
+    let chain: Vec<str> = []
+    let current: Option<str> = .Some(cls.clone())
+    while current is .Some(name) {
+        let upper = ascii_upper(name)
+        if !prog.classes.contains_str(upper) {
+            fail Err.Compile { msg: "unknown class '$name'" }
+        }
+        chain.push(upper.clone())
+        let def: Option<ClassDef> = try {
+            .Some(prog.classes.get_str(upper)?)
+        } catch {
+            std.NotFound => Option.None
+        }
+        match def {
+            .Some(d) => {
+                current = d.extends.clone()
+            }
+            .None => current = Option.None
+        }
+    }
+    let out: Vec<str> = []
+    let i = chain.len()
+    while i > 0 {
+        i -= 1
+        out.push(chain[i].clone())
+    }
+    out
+}
+
+/// NEW ClassName(args): allocate fields down the chain, evaluate CONSTs,
+/// then run init when defined or when arguments were given.
+fn Interp.instantiate(mut it: Interp, prog: view Program, cname: str,
+           args: view Vec<Arg>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Err } {
+    let upper = ascii_upper(cname)
+    if !prog.classes.contains_str(upper) {
+        fail Err.Compile { msg: "unknown class '$cname'" }
+    }
+    let chain = it.class_chain(prog, upper)?
+    let id = it.objs.len()
+    it.objs.push(ObjData { cls: upper.clone(), fields: Map.new() })
+    let vals: Vec<Value> = []
+    for a in args {
+        vals.push(it.eval(prog, a.value)?)
+    }
+    for c in move chain {
+        let def: Option<ClassDef> = try {
+            .Some(prog.classes.get_str(c)?)
+        } catch {
+            std.NotFound => Option.None
+        }
+        if def is .Some(d) {
+            for fname in d.fields {
+                let ftype = d.field_types.get_str(fname) catch {
+                    std.NotFound => "OBJECT"
+                }
+                let fv = fresh_default(mut it, ftype)
+                it.objs[id].fields.insert(fname.clone(), fv)
+            }
+            for c2 in d.consts {
+                let cname2 = c2.0.clone()
+                let cv = it.eval(prog, c2.1)?
+                it.objs[id].fields.insert(cname2, cv)
+            }
+        }
+    }
+    let init = it.find_method(prog, upper, "INIT")
+    if init is .Some(_) || vals.len() > 0 {
+        if init is .None {
+            fail Err.Argument { msg: "$cname has no constructor but ${vals.len()} argument(s) were given" }
+        }
+        it.call_instance_id(prog, id, "INIT", vals)?
+    }
+    .ObjId(id)
+}
+
+/// Method lookup: nearest in the chain (derived classes override).
+fn Interp.find_method(it: view Interp, prog: view Program, cls: str,
+                      name: str) -> Option<FuncDef> {
+    let chain = it.class_chain(prog, cls) catch { _ => {
+        return .None
+    } }
+    let i = chain.len()
+    while i > 0 {
+        i -= 1
+        let c = chain[i]
+        let def: Option<ClassDef> = try {
+            .Some(prog.classes.get_str(c)?)
+        } catch {
+            std.NotFound => Option.None
+        }
+        if def is .Some(d) {
+            let m = try {
+                Option<FuncDef>.Some(d.methods.get_str(name)?)
+            } catch {
+                std.NotFound => Option<FuncDef>.None
+            }
+            if m is .Some(found) {
+                return .Some(found)
+            }
+        }
+    }
+    .None
+}
+
+fn Interp.call_instance_value(mut it: Interp, prog: view Program, target: Value,
+               name: str, vals: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Err } {
+    if target is .ObjId(id) {
+        return it.call_instance_id(prog, id, name, vals)?
+    }
+    fail Err.Type { msg: "first argument must be an instance (use ME)" }
+}
+
+/// Run a method on instance id: push a call scope with ME bound.
+fn Interp.call_instance_id(mut it: Interp, prog: view Program, id: u64,
+              name: str, vals: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
+    let cls = it.objs[id].cls.clone()
+    let def = it.find_method(prog, cls, name)
+    if def is .None {
+        fail Err.Type { msg: "$cls has no method '$name'" }
+    }
+    if def is .Some(d) {
+        it.push_scope()
+        let top = it.scopes.len() - 1
+        it.scopes[top].types.insert("ME", "OBJECT")
+        it.scopes[top].vars.insert("ME", .ObjId(id))
+        it.me.push(id)
+        let outcome: Option<Value> = try {
+            it.bind_params(prog, d.params, vals, "$cls.$name")?
+            let flow = it.exec_block(prog, d.body)?
+            match flow {
+                .Ret(v) => .Some(v)
+                _ => Option.None
+            }
+        } catch {
+            e => {
+                let dropped = it.me.pop() catch { _ => 0u64 }
+                let _ = dropped
+                it.pop_scope()
+                fail e
+            }
+        }
+        let dropped = it.me.pop() catch { _ => 0u64 }
+        let _ = dropped
+        it.pop_scope()
+        match outcome {
+            .Some(v) => {
+                if d.return_type is .Some(rt) {
+                    return type_check(v, rt, "$cls.$name")?
+                }
+                return v
+            }
+            .None => return .Null
+        }
+    }
+    .Null
+}
+
+// -- modules ---------------------------------------------------------------
+
+/// A MODULE CONST's cached value.
+fn Interp.module_const(mut it: Interp, prog: view Program, module: str,
+            name: str) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Err } {
+    let def = prog.modules.get_str(module) catch { _ =>
+        fail Err.Compile { msg: "unknown module '$module'" }
+    }
+    for c in def.consts {
+        if ascii_upper(c.0) == name {
+            return it.eval(prog, c.1)?
+        }
+    }
+    fail Err.Compile { msg: "unknown constant '$module.$name'" }
+}
+
+/// Call a MODULE member (SUB or FUNCTION) with evaluated arguments.
+fn Interp.call_module_member(mut it: Interp, prog: view Program, module: str,
+               name: str, vals: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
+    let def = prog.modules.get_str(module) catch { _ =>
+        fail Err.Compile { msg: "unknown module '$module'" }
+    }
+    let m = def.members.get_str(name) catch {
+        std.NotFound => fail Err.Compile { msg: "unknown function '$module.$name'" }
+    }
+    it.push_scope()
+    let top = it.scopes.len() - 1
+    for c in def.consts {
+        let cv = it.eval(prog, c.1)?
+        it.scopes[top].types.insert(c.0.clone(), "OBJECT")
+        it.scopes[top].vars.insert(c.0.clone(), cv)
+    }
+    it.bind_params(prog, m.params, vals, "$module.$name")?
+    let outcome: Result<Flow, Err> = try {
+        .Ok(it.exec_block(prog, m.body)?)
+    } catch {
+        e => .Err(e)
+    }
+    it.pop_scope()
+    match outcome {
+        .Ok(flow) => {
+            match flow {
+                .Ret(v) => {
+                    if m.return_type is .Some(rt) {
+                        return type_check(v, rt, "$module.$name result")?
+                    }
+                    return v
+                }
+                _ => return .Null
+            }
+        }
+        .Err(e) => fail e
+    }
+}
+
+// -- files -----------------------------------------------------------------
+
+fn Interp.exec_openfile(mut it: Interp, prog: view Program, var: str,
+            path_e: view Expr, mode_e: view Expr) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Err } {
+    let owner = it.owner_scope(var)
+    if owner < 0 {
+        fail Err.Compile { msg: "file variable '$var' is not declared" }
+    }
+    let oi = owner.to_u64()
+    let vtype = it.scopes[oi].types.get_str(var) catch {
+        std.NotFound => "OBJECT"
+    }
+    if vtype != "FILE" {
+        fail Err.Compile { msg: "'$var' must be declared DEFFILE" }
+    }
+    let path = it.eval(prog, path_e)?
+    let mode = it.eval(prog, mode_e)?
+    let p = as_str(path)?
+    let m = ascii_upper(as_str(mode)?)
+    if m != "READ" && m != "WRITE" && m != "APPEND" && m != "READWRITE" {
+        fail Err.Argument { msg: "unknown file mode '$m' (use READ, WRITE, APPEND, READWRITE)" }
+    }
+    let content: Vec<u8> = if m == "WRITE" {
+        fs_write(p, [])?
+        []
+    } else {
+        let raw = std.sys.Fs.read(p) catch {
+            std.sys.IoError { .. } => fail Err.FileNotFound { msg: "file not found: $p" }
+        }
+        raw
+    }
+    let id = it.files.len()
+    it.files.push(FileHandle { path: p, mode: m, closed: false, content, pos: 0 })
+    it.scopes[oi].vars.insert(var.clone(), .FileId(id))
+}
+
+fn Interp.exec_closefile(mut it: Interp, var: str) needs { std.sys.Fs } fails { Err } {
+    let v = it.get_var(var)?
+    if v is .FileId(id) {
+        it.flush_file(id)?
+        it.files[id].closed = true
+    }
+    it.assign_name(var, .Null)?
+}
+
+fn Interp.exec_writefile(mut it: Interp, prog: view Program, var: str,
+             value_e: view Expr) needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { Err } {
+    let v = it.get_var(var)?
+    let data = it.eval(prog, value_e)?
+    if v is .FileId(id) {
+        it.file_write(id, repr(data), false)?
+        return
+    }
+    fail Err.Type { msg: "WRITEFILE needs a FILE variable" }
+}
+
+/// Rewrite the whole file from the in-memory content (WRITE/APPEND modes).
+fn Interp.flush_file(mut it: Interp, id: u64) needs { std.sys.Fs } fails { Err } {
+    let h = it.files[id].clone()
+    if h.closed || h.mode == "READ" {
+        return
+    }
+    fs_write(h.path, h.content)?
+}
+
+fn Interp.file_write(mut it: Interp, id: u64, text: str, _nl: bool) needs { std.sys.Fs } fails { Err } {
+    let h = it.files[id].clone()
+    if h.closed {
+        fail Err.Io { msg: "file is closed" }
+    }
+    if h.mode == "READ" {
+        fail Err.Io { msg: "file not opened for writing (mode READ)" }
+    }
+    let b: [u8] = text
+    let i: u64 = 0
+    while i < b.len() {
+        it.files[id].content.push(b[i])
+        i += 1
+    }
+    it.flush_file(id)?
+}
+
+fn Interp.file_method(mut it: Interp, id: u64, name: str,
+                      args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    let h = it.files[id].clone()
+    if name != "CLOSE" {
+        if h.closed {
+            fail Err.Io { msg: "file is closed" }
+        }
+        if (name == "READ" || name == "READLINE" || name == "EOF" || name == "SIZE")
+            && h.mode != "READ" && h.mode != "READWRITE" {
+            fail Err.Io { msg: "file not opened for reading (mode ${h.mode})" }
+        }
+    }
+    if name == "READ" {
+        let out = vec_of(it.files[id].content[h.pos..])
+        let text = bytes_to_str(out)?
+        it.files[id].pos = it.files[id].content.len()
+        return .Str(text)
+    }
+    if name == "READLINE" {
+        let content = it.files[id].content.clone()
+        let pos = it.files[id].pos
+        if pos >= content.len() {
+            return .Null
+        }
+        let i = pos
+        let nl: u64 = content.len()
+        while i < content.len() {
+            if content[i] == '\n' {
+                nl = i
+                break
+            }
+            i += 1
+        }
+        let line_bytes = content[pos..nl]
+        let end = line_bytes.len()
+        let mut_end = end
+        if mut_end > 0 && line_bytes[mut_end - 1] == '\r' {
+            mut_end -= 1
+        }
+        let text = bytes_to_str(vec_of(line_bytes[..mut_end]))?
+        it.files[id].pos = if nl < content.len() { nl + 1 } else { content.len() }
+        return .Str(text)
+    }
+    if name == "WRITE" {
+        let text = repr(arg1(args, 0)?)
+        it.file_write(id, text, false)?
+        return .Null
+    }
+    if name == "WRITELINE" {
+        let text = repr(arg1(args, 0)?)
+        it.file_write(id, "$text\n", false)?
+        return .Null
+    }
+    if name == "CLOSE" {
+        it.flush_file(id)?
+        it.files[id].closed = true
+        return .Null
+    }
+    if name == "EOF" {
+        return .Bool(it.files[id].pos >= it.files[id].content.len())
+    }
+    if name == "SIZE" {
+        return .Int(it.files[id].content.len().to_i64())
+    }
+    if name == "PATH" {
+        return .Str(it.files[id].path.clone())
+    }
+    fail Err.Type { msg: "FILE has no method '$name'" }
+}
+
+pub fn bytes_to_str(b: Vec<u8>) -> str fails { Err } {
+    std.text.from_utf8_slice(b) catch {
+        std.Malformed { .. } => fail Err.Value { msg: "invalid UTF-8 in bytes" }
+    }
+}
+
+// -- databases (sqlite via bsqlite) ----------------------------------------
+
+fn Interp.db_method(mut it: Interp, id: u64, name: str,
+                    args: Vec<Value>) -> Value needs { std.sys.Fs } fails { Err } {
+    if name == "PATH" {
+        fail Err.Type { msg: "DB has no property PATH" }
+    }
+    if name == "CLOSE" {
+        let db = it.dbs.swap_remove(id) catch {
+            std.NotFound => fail Err.Value { msg: "database is closed" }
+        }
+        bsqlite.Database.close(move db)
+        return .Null
+    }
+    if bsqlite.Database.is_poisoned(it.dbs[id]) {
+        fail Err.Database { msg: "database connection is closed" }
+    }
+    if name == "EXECUTE" {
+        if args.len() == 0 {
+            fail Err.Argument { msg: "DB.EXECUTE: missing SQL" }
+        }
+        let sql = repr(args[0].clone())
+        if args.len() == 1 {
+            let out = db_exec_raw(mut it, id, sql)?
+            return .Int(out.changes)
+        }
+        let params = db_params(args)
+        let changes = db_exec_params(mut it, id, sql, params)?
+        return .Int(changes)
+    }
+    if name == "QUERY" {
+        if args.len() == 0 {
+            fail Err.Argument { msg: "DB.QUERY: missing SQL" }
+        }
+        let sql = repr(args[0].clone())
+        let rs = if args.len() == 1 {
+            db_query_raw(mut it, id, sql)?
+        } else {
+            let params = db_params(args)
+            db_query_params(mut it, id, sql, params)?
+        }
+        let rows = rowset_values(mut it, rs)
+        let lid = it.lists.len()
+        it.lists.push(rows)
+        return .ListId(lid)
+    }
+    if name == "BEGIN" {
+        db_exec_raw(mut it, id, "BEGIN")?
+        return .Null
+    }
+    if name == "COMMIT" {
+        db_exec_raw(mut it, id, "COMMIT")?
+        return .Null
+    }
+    if name == "ROLLBACK" {
+        db_exec_raw(mut it, id, "ROLLBACK")?
+        return .Null
+    }
+    if name == "LASTINSERTID" {
+        return .Int(it.dbs[id].last_insert_rowid())
+    }
+    fail Err.Type { msg: "DB has no method '$name'" }
+}
+
+fn db_params(args: Vec<Value>) -> Vec<bsqlite.OwnedVal> {
+    let out: Vec<bsqlite.OwnedVal> = []
+    let i: u64 = 1
+    while i < args.len() {
+        out.push(value_to_sql(args[i].clone()))
+        i += 1
+    }
+    out
+}
+
+fn value_to_sql(v: Value) -> bsqlite.OwnedVal {
+    match v {
+        .Int(i) => bsqlite.OwnedVal.Int(i)
+        .Num(n) => bsqlite.OwnedVal.Real(n)
+        .Str(s) => bsqlite.OwnedVal.text(s)
+        .Bool(b) => bsqlite.OwnedVal.Int(if b { 1 } else { 0 })
+        .Bytes(b) => bsqlite.OwnedVal.blob(b)
+        .Null => bsqlite.OwnedVal.Null
+        other => bsqlite.OwnedVal.text(repr(other))
+    }
+}
+
+fn rowset_values(mut it: Interp, rs: bsqlite.RowSet) -> Vec<Value> {
+    let out: Vec<Value> = []
+    let r: u64 = 0
+    while r < rs.len() {
+        let cols: Vec<Value> = []
+        let c: u64 = 0
+        while c < 4294967296 {
+            match rs.cell(r, c) {
+                .Some(v) => {
+                    cols.push(sql_to_value(v))
+                    c += 1
+                }
+                .None => break
+            }
+        }
+        out.push(it.make_list(cols))
+        r += 1
+    }
+    out
+}
+
+fn sql_to_value(v: view bsqlite.OwnedVal) -> Value {
+    if v.as_i64() is .Some(i) {
+        return .Int(i)
+    }
+    if v.as_f64() is .Some(f) {
+        return .Num(f)
+    }
+    if v.as_str() is .Some(s) {
+        return .Str(s)
+    }
+    match v {
+        .Blob(b) => .Bytes(b.clone())
+        .Null => .Null
+        _ => .Null
+    }
 }

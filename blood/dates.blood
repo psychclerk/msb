@@ -1,0 +1,438 @@
+/// Date/time handling for ABasic DATE/TIME/DATETIME values.
+///
+/// Values are stored in Value as day counts (DATE), seconds since midnight
+/// (TIME) and (epoch seconds, microseconds) (DATETIME), all UTC. The civil
+/// calendar math is the Hinnant days_from_civil/civil_from_days algorithm.
+namespace abasic
+
+/// Days since 1970-01-01 from a civil date (proleptic Gregorian).
+pub fn days_from_civil(y_in: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y_in - 1 } else { y_in }
+    let era = if y >= 0 { y } else { y - 399 } / 400
+    let yoe = y - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+/// Civil (year, month, day) from days since 1970-01-01.
+pub fn civil_from_days(z_in: i64) -> (i64, i64, i64) {
+    let z = z_in + 719468
+    let era = if z >= 0 { z } else { z - 146096 } / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+pub fn is_leap_year(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+pub fn days_in_month(y: i64, m: i64) -> i64 {
+    if m == 2 {
+        if is_leap_year(y) {
+            29
+        } else {
+            28
+        }
+    } else if m == 4 || m == 6 || m == 9 || m == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+/// DATE(y, m, d) -> Value.DateV; fails ValueException on impossible dates.
+pub fn make_date(y: i64, m: i64, d: i64) -> Value fails { Err } {
+    if m < 1 || m > 12 || d < 1 || d > days_in_month(y, m) || y < 1 || y > 9999 {
+        fail Err.Value { msg: "DATE: invalid date" }
+    }
+    .DateV(days_from_civil(y, m, d))
+}
+
+/// TIME(h, m, s) -> Value.TimeV.
+pub fn make_time(h: i64, m: i64, s: i64) -> Value fails { Err } {
+    if h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59 {
+        fail Err.Value { msg: "TIME: invalid time" }
+    }
+    .TimeV(h * 3600 + m * 60 + s)
+}
+
+/// DATETIME(y, m, d, h, mi, s) -> Value.DateTimeV (micros 0).
+pub fn make_datetime(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> Value fails { Err } {
+    if m < 1 || m > 12 || d < 1 || d > days_in_month(y, m) || y < 1 || y > 9999 {
+        fail Err.Value { msg: "DATETIME: invalid date" }
+    }
+    if h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59 {
+        fail Err.Value { msg: "DATETIME: invalid time" }
+    }
+    let days = days_from_civil(y, m, d)
+    .DateTimeV(days * 86400 + h * 3600 + mi * 60 + s, 0)
+}
+
+/// Split (epoch secs, micros) into (year, month, day, h, m, s, micros).
+pub fn split_epoch(epoch: i64, micros: i64) -> (i64, i64, i64, i64, i64, i64, i64) {
+    let days = floor_div(epoch, 86400)
+    let secs = epoch - days * 86400
+    let (y, mo, d) = civil_from_days(days)
+    (y, mo, d, secs / 3600, (secs / 60) % 60, secs % 60, micros)
+}
+
+/// A DATETIME value for now (UTC); the caller provides the clock.
+pub fn now_value() -> Value needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    let secs = floor_div(ns, 1000000000)
+    let micros = floor_div(ns - secs * 1000000000, 1000)
+    .DateTimeV(secs, micros)
+}
+
+pub fn today_value() -> Value needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    .DateV(floor_div(floor_div(ns, 1000000000), 86400))
+}
+
+/// DATEADD(unit, amount, when) following the Python implementation's units.
+pub fn date_add(unit: str, amount: i64, when: Value) -> Value fails { Err } {
+    if when is .DateV(days) {
+        let base = date_add_unit(days * 86400, unit, amount)?
+        let new_days = floor_div(base, 86400)
+        return .DateV(new_days)
+    }
+    if when is .DateTimeV(epoch, micros) {
+        let base = date_add_unit(epoch, unit, amount)?
+        if unit == "month" || unit == "year" || unit == "months" || unit == "years" {
+            let (y, mo, d, h, mi, s, mc) = split_epoch(base, micros)
+            let _ = mc
+            return .DateTimeV(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s, micros)
+        }
+        return .DateTimeV(base, micros)
+    }
+    fail Err.Type { msg: "DATEADD expects a DATE or DATETIME" }
+}
+
+fn date_add_unit(epoch: i64, unit: str, amount: i64) -> i64 fails { Err } {
+    if unit == "day" || unit == "days" || unit == "d" {
+        return epoch + amount * 86400
+    }
+    if unit == "hour" || unit == "hours" || unit == "h" {
+        return epoch + amount * 3600
+    }
+    if unit == "minute" || unit == "minutes" || unit == "min" {
+        return epoch + amount * 60
+    }
+    if unit == "second" || unit == "seconds" || unit == "s" || unit == "sec" {
+        return epoch + amount
+    }
+    if unit == "month" || unit == "months" || unit == "m" {
+        let days = floor_div(epoch, 86400)
+        let secs = epoch - days * 86400
+        let (y, mo, d, _, _, _, _) = civil_parts(days)
+        let total = mo - 1 + amount
+        let ny = y + floor_div(total, 12)
+        let nmo = total - floor_div(total, 12) * 12 + 1
+        let nd = if d < days_in_month(ny, nmo) { d } else { days_in_month(ny, nmo) }
+        return days_from_civil(ny, nmo, nd) * 86400 + secs
+    }
+    if unit == "year" || unit == "years" || unit == "y" {
+        let days = floor_div(epoch, 86400)
+        let secs = epoch - days * 86400
+        let (y, mo, d, _, _, _, _) = civil_parts(days)
+        let nd = if d < days_in_month(y + amount, mo) { d } else { days_in_month(y + amount, mo) }
+        return days_from_civil(y + amount, mo, nd) * 86400 + secs
+    }
+    fail Err.Value { msg: "DATEADD unit '$unit' not recognized" }
+}
+
+fn civil_parts(days: i64) -> (i64, i64, i64, i64, i64, i64, i64) {
+    split_epoch(days * 86400, 0)
+}
+
+/// DATEDIFF(unit, a, b) -> whole units from b to a.
+pub fn date_diff(unit: str, a: Value, b: Value) -> Value fails { Err } {
+    let ea = epoch_of(a)?
+    let eb = epoch_of(b)?
+    let delta = ea - eb
+    if unit == "day" || unit == "days" || unit == "d" {
+        return .Int(floor_div(delta, 86400))
+    }
+    if unit == "hour" || unit == "hours" || unit == "h" {
+        return .Int(floor_div(delta, 3600))
+    }
+    if unit == "minute" || unit == "minutes" || unit == "min" {
+        return .Int(floor_div(delta, 60))
+    }
+    if unit == "second" || unit == "seconds" || unit == "s" || unit == "sec" {
+        return .Int(delta)
+    }
+    if unit == "week" || unit == "weeks" || unit == "w" {
+        return .Int(floor_div(floor_div(delta, 86400), 7))
+    }
+    fail Err.Value { msg: "DATEDIFF unit '$unit' not recognized" }
+}
+
+fn epoch_of(v: Value) -> i64 fails { Err } {
+    if v is .DateV(days) {
+        return days * 86400
+    }
+    if v is .DateTimeV(epoch, _) {
+        return epoch
+    }
+    fail Err.Type { msg: "DATEDIFF expects DATE or DATETIME values" }
+}
+
+/// strftime subset for FORMATDATE/FORMATTIME: %Y %m %d %H %M %S %y %f %B %b
+/// %A %a %I %p %j %w %Z and %%.
+pub fn format_dt(when: Value, fmt: str) -> str fails { Err } {
+    let y1970: i64 = 1970
+    let one: i64 = 1
+    let zero: i64 = 0
+    let (y, mo, d, h, mi, s, micros) = if when is .TimeV(tsecs) {
+        (y1970, one, one, tsecs / 3600, (tsecs / 60) % 60, tsecs % 60, zero)
+    } else if when is .DateV(_) || when is .DateTimeV(_, _) {
+        let epoch = when_as_epoch(when)
+        split_epoch(epoch, when_micros(when))
+    } else {
+        fail Err.Type { msg: "FORMATDATE expects a DATE, TIME or DATETIME" }
+    }
+    let b: [u8] = fmt
+    let out = ""
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '%' && i + 1 < b.len() {
+            let c = b[i + 1]
+            i += 2
+            if c == 'Y' {
+                out.push(padded(y, 4))
+            } else if c == 'y' {
+                out.push(pad2(y % 100))
+            } else if c == 'm' {
+                out.push(pad2(mo))
+            } else if c == 'd' {
+                out.push(pad2(d))
+            } else if c == 'H' {
+                out.push(pad2(h))
+            } else if c == 'I' {
+                out.push(pad2(if h % 12 == 0 { 12 } else { h % 12 }))
+            } else if c == 'M' {
+                out.push(pad2(mi))
+            } else if c == 'S' {
+                out.push(pad2(s))
+            } else if c == 'f' {
+                out.push(micros_text(micros)[1..])
+            } else if c == 'p' {
+                out.push(if h < 12 { "AM" } else { "PM" })
+            } else if c == 'B' {
+                out.push(month_name(mo))
+            } else if c == 'b' {
+                out.push(month_name(mo)[0..3])
+            } else if c == 'A' {
+                out.push(weekday_name(days_from_civil(y, mo, d)))
+            } else if c == 'a' {
+                out.push(weekday_name(days_from_civil(y, mo, d))[0..3])
+            } else if c == 'j' {
+                out.push(padded(days_from_civil(y, mo, d) - days_from_civil(y, 1, 1) + 1, 3))
+            } else if c == 'w' {
+                out.push(std.text.show((days_from_civil(y, mo, d) + 4) % 7))
+            } else if c == '%' {
+                out.push("%")
+            } else {
+                out.push("%")
+                out.push(fmt[i - 1..i])
+            }
+        } else {
+            let ch = utf8_len_at(b, i)
+            out.push(fmt[i..i + ch])
+            i += ch
+        }
+    }
+    out
+}
+
+fn when_as_epoch(when: Value) -> i64 {
+    match when {
+        .DateTimeV(epoch, _) => epoch
+        .DateV(days) => days * 86400
+        _ => 0
+    }
+}
+
+fn when_micros(when: Value) -> i64 {
+    match when {
+        .DateTimeV(_, micros) => micros
+        _ => 0
+    }
+}
+
+fn month_name(m: i64) -> str {
+    if m == 1 {
+        "January"
+    } else if m == 2 {
+        "February"
+    } else if m == 3 {
+        "March"
+    } else if m == 4 {
+        "April"
+    } else if m == 5 {
+        "May"
+    } else if m == 6 {
+        "June"
+    } else if m == 7 {
+        "July"
+    } else if m == 8 {
+        "August"
+    } else if m == 9 {
+        "September"
+    } else if m == 10 {
+        "October"
+    } else if m == 11 {
+        "November"
+    } else {
+        "December"
+    }
+}
+
+fn weekday_name(days: i64) -> str {
+    let wd = (days % 7 + 11) % 7
+    if wd == 0 {
+        "Sunday"
+    } else if wd == 1 {
+        "Monday"
+    } else if wd == 2 {
+        "Tuesday"
+    } else if wd == 3 {
+        "Wednesday"
+    } else if wd == 4 {
+        "Thursday"
+    } else if wd == 5 {
+        "Friday"
+    } else {
+        "Saturday"
+    }
+}
+
+/// strptime subset for DATE.PARSE: %Y %m %d %H %M %S %y %B %b and literals.
+/// Returns a DATETIME value (time parts default to 0).
+pub fn parse_datetime(text: str, fmt: str) -> Value fails { Err } {
+    let y: i64 = 1970
+    let mo: i64 = 1
+    let d: i64 = 1
+    let h: i64 = 0
+    let mi: i64 = 0
+    let s: i64 = 0
+    let _ = mo
+    let _ = d
+    let t = trim_spaces(text)
+    let fb: [u8] = fmt
+    let tb: [u8] = t
+    let fi: u64 = 0
+    let ti: u64 = 0
+    while fi < fb.len() {
+        if fb[fi] == '%' && fi + 1 < fb.len() {
+            let c = fb[fi + 1]
+            fi += 2
+            if c == '%' {
+                if ti < tb.len() && tb[ti] == '%' {
+                    ti += 1
+                } else {
+                    fail Err.Value { msg: "DATE.PARSE: literal mismatch" }
+                }
+            } else {
+                let field = read_field(tb, ti, c)
+                let (value, consumed, is_name) = field
+                if consumed == 0 {
+                    fail Err.Value { msg: "DATE.PARSE: bad value for field" }
+                }
+                ti += consumed
+                if is_name {
+                    let nmo = month_from_name(t[ti - consumed..ti])
+                    if nmo == 0 {
+                        fail Err.Value { msg: "DATE.PARSE: unknown month name" }
+                    }
+                    mo = nmo
+                } else if c == 'Y' {
+                    y = value
+                } else if c == 'y' {
+                    y = if value < 69 { 2000 + value } else { 1900 + value }
+                } else if c == 'm' {
+                    mo = value
+                } else if c == 'd' {
+                    d = value
+                } else if c == 'H' {
+                    h = value
+                } else if c == 'M' {
+                    mi = value
+                } else if c == 'S' {
+                    s = value
+                }
+            }
+        } else {
+            if ti >= tb.len() || tb[ti] != fb[fi] {
+                fail Err.Value { msg: "DATE.PARSE: literal mismatch" }
+            }
+            ti += 1
+            fi += 1
+        }
+    }
+    make_datetime(y, mo, d, h, mi, s)?
+}
+
+/// Read one %-field starting at ti; returns (value, consumed bytes, is month name).
+fn read_field(tb: [u8], ti: u64, c: u8) -> (i64, u64, bool) {
+    if c == 'B' || c == 'b' {
+        let n: u64 = 0
+        while n < 9 && ti + n < tb.len() {
+            let ch = tb[ti + n]
+            if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') {
+                n += 1
+            } else {
+                break
+            }
+        }
+        if n >= 3 {
+            return (month_from_prefix(tb[ti..ti + n]), n, true)
+        }
+        return (0, n, true)
+    }
+    let max_digits: i64 = if c == 'Y' { 4 } else { 2 }
+    let n: i64 = 0
+    let v: i64 = 0
+    while n < max_digits && ti + n.to_u64() < tb.len() && tb[ti + n.to_u64()] >= '0' && tb[ti + n.to_u64()] <= '9' {
+        v = v * 10 + (tb[ti + n.to_u64()] - '0').to_i64()
+        n += 1
+    }
+    (v, n.to_u64(), false)
+}
+
+fn month_from_prefix(name: [u8]) -> i64 {
+    let m: i64 = 1
+    while m <= 12 {
+        let full = month_name(m)
+        let fb2: [u8] = full
+        let n = if name.len() < 3 { name.len() } else { 3 }
+        if fb2.len() >= n && bytes_eq(fb2[..n], name[..n]) {
+            return m
+        }
+        m += 1
+    }
+    0
+}
+
+fn month_from_name(name: str) -> i64 {
+    let nb: [u8] = name
+    let m: i64 = 1
+    while m <= 12 {
+        let full = month_name(m)
+        let fb2: [u8] = full
+        if fb2.len() >= nb.len() && bytes_eq(fb2[..nb.len()], nb) {
+            return m
+        }
+        m += 1
+    }
+    0
+}

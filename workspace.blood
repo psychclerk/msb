@@ -1,0 +1,5 @@
+/// Blood workspace for the abasic package and its vendored dependencies
+/// (copied from the Blood repo's pkg/ directory; no network needed).
+Workspace {
+    members: ["blood", "blood/vendor/csv", "blood/vendor/regex", "blood/vendor/zip", "blood/vendor/pdf", "blood/vendor/bsqlite", "blood/vendor/verify"]
+}

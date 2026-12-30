@@ -11,7 +11,8 @@ pub enum Tok {
     Ident(str)      // variable, keyword text kept original case
     Int(i64)
     Num(f64)
-    Str(str)        // raw content with escapes resolved
+    Str(str)        // raw content with escapes resolved (may interpolate)
+    RawStr(str)     // heredoc content: verbatim, no interpolation
     Newline
     Semi
     Plus
@@ -28,6 +29,7 @@ pub enum Tok {
     Dot
     LBrace
     RBrace
+    Ellipsis
     Eq
     Neq
     Lt
@@ -70,7 +72,9 @@ pub fn lex(move src: str) -> Vec<Tok> fails { LexFail } {
                 let last = out.pop() catch {
                     std.NotFound => .Semi
                 }
-                if last is .Newline || last is .Semi {
+                if last is .Ellipsis {
+                    // line continuation: join the lines
+                } else if last is .Newline || last is .Semi {
                     out.push(last)
                 } else {
                     out.push(last)
@@ -81,6 +85,9 @@ pub fn lex(move src: str) -> Vec<Tok> fails { LexFail } {
             lx.pos += 1
         } else if c == '\'' {
             lx.skip_line()
+        } else if c == '"' && lx.peek_at(lx.pos + 1) == '"'
+                && lx.peek_at(lx.pos + 2) == '"' {
+            out.push(.RawStr(lx.read_heredoc()?))
         } else if c == '"' {
             out.push(.Str(lx.read_string()?))
         } else if is_digit_b(c) || (c == '.' && is_digit_b(lx.peek_at(lx.pos + 1))) {
@@ -110,6 +117,31 @@ fn Lexer.skip_line(mut lx: Lexer) {
     while lx.pos < lx.src.len() && lx.peek() != '\n' {
         lx.pos += 1
     }
+}
+
+/// A triple-quoted heredoc: verbatim text up to the closing """.
+fn Lexer.read_heredoc(mut lx: Lexer) -> str fails { LexFail } {
+    let start_line = lx.line
+    lx.pos += 3
+    let start = lx.pos
+    while lx.pos + 2 < lx.src.len() {
+        if lx.peek() == '"' && lx.peek_at(lx.pos + 1) == '"' && lx.peek_at(lx.pos + 2) == '"' {
+            let text = lx.src[start..lx.pos].clone()
+            lx.pos += 3
+            return text
+        }
+        if lx.peek() == '\n' {
+            lx.line += 1
+        }
+        lx.pos += 1
+    }
+    // allow a closing """ at the very end of the file
+    if lx.pos + 2 == lx.src.len() && lx.peek() == '"' && lx.peek_at(lx.pos + 1) == '"' && lx.peek_at(lx.pos + 2) == '"' {
+        let text = lx.src[start..lx.pos].clone()
+        lx.pos += 3
+        return text
+    }
+    fail LexFail.Bad { msg: "unterminated triple-quoted string", line: start_line }
 }
 
 /// A quoted string literal with escapes resolved. Interpolation
@@ -218,7 +250,11 @@ fn Lexer.slice_text(lx: view Lexer, start: u64, end: u64) -> str {
 fn Lexer.read_operator(mut lx: Lexer) -> Tok fails { LexFail } {
     let c = lx.peek()
     let two = lx.peek_at(lx.pos + 1)
-    if c == '<' && two == '>' {
+    let three = lx.peek_at(lx.pos + 2)
+    if c == '.' && two == '.' && three == '.' {
+        lx.pos += 3
+        .Ellipsis
+    } else if c == '<' && two == '>' {
         lx.pos += 2
         .Neq
     } else if c == '<' && two == '=' {
