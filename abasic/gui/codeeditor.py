@@ -13,6 +13,11 @@ import re
 
 from ..errors import RuntimeAbasicError
 from ..values import AbasicList
+from ..builtins import BUILTIN_NAMES
+from ..interpreter import (DRAWING_COMMANDS, GUI_CONTROL_COMMANDS,
+                           GUI_DIALOG_MODULES, GUI_FUNCTIONS,
+                           GUI_MENU_COMMANDS, GUI_MODULE_PREFIXES,
+                           GUI_WINDOW_COMMANDS)
 
 LANGUAGES = {"NONE", "BASIC", "ABASIC", "PYTHON", "JSON", "XML", "HTML",
              "CSS", "JAVASCRIPT", "SQL", "C", "CPP", "RUST", "MARKDOWN"}
@@ -32,14 +37,91 @@ THEMES = {
 
 ABASIC_KEYWORDS = {"DEFINT", "DEFNUM", "DEFSTR", "DEFBOOL", "DEFLIST",
                    "DEFDICT", "DEFBYTES", "DEFFILE", "DEFDB", "DEFDATE",
-                   "DEFTIME", "DEFDATETIME", "CONST", "IF", "THEN",
-                   "ELSEIF", "ELSE", "ENDIF", "FOR", "TO", "STEP", "NEXT",
-                   "WHILE", "ENDWHILE", "DO", "UNTIL", "EXIT", "CONTINUE",
-                   "FUNCTION", "ENDFUNCTION", "SUB", "ENDSUB", "SUBID",
-                   "SUBAPP", "ON", "TRY", "CATCH", "FINALLY", "ENDTRY",
-                   "RETURN", "PRINT", "OPENFILE", "CLOSEFILE", "WRITEFILE",
-                   "WIN", "WCONTROL", "AND", "OR", "NOT", "MOD", "TRUE",
-                   "FALSE", "NULL", "AS", "END", "WAIT"}
+                   "DEFTIME", "DEFDATETIME", "DEFOBJ", "CONST", "IMPORT",
+                   "IF", "THEN", "ELSEIF", "ELSE", "ENDIF", "FOR", "TO",
+                   "STEP", "NEXT", "WHILE", "ENDWHILE", "DO", "UNTIL",
+                   "EXIT", "CONTINUE", "FUNCTION", "ENDFUNCTION", "SUB",
+                   "ENDSUB", "SUBID", "SUBAPP", "ON", "TRY", "CATCH",
+                   "FINALLY", "ENDTRY", "RETURN", "PRINT", "OPENFILE",
+                   "CLOSEFILE", "WRITEFILE", "WIN", "WCONTROL", "AND",
+                   "OR", "NOT", "MOD", "TRUE", "FALSE", "NULL", "AS",
+                   "END", "WAIT", "MESSAGEBOX", "CLASS", "ENDCLASS",
+                   "EXTENDS", "MODULE", "ENDMODULE", "ME", "NEW"}
+
+# The ABasic API surface as implemented by this package, mirrored from
+# the live dispatchers (abasic/builtins.py, abasic/stdlib.py,
+# abasic/interpreter.py) so the editor highlights what actually runs.
+
+# Global built-in functions plus the constants PI/E.
+ABASIC_GLOBALS = set(BUILTIN_NAMES) | {"PI", "E"}
+
+# Console statements usable as bare words.
+ABASIC_CONSOLE = {"CLS", "COLOR", "BEEP", "SOUND"}
+
+# Special objects whose members are API.
+ABASIC_SPECIAL = {"EVENT", "ERR", "MOUSE", "APP", "ERR"}
+
+# Module name -> implemented functions and properties.
+ABASIC_MODULES = {
+    "ENV": {"GETVAR", "SETVAR", "OS", "ARCH", "APPDIR", "EXEDIR",
+            "HOME", "TEMP", "USER", "CWD"},
+    "ARGS": {"GET", "COUNT", "SCRIPT"},
+    "KWARGS": {"GET", "COUNT"},
+    "FILE": {"READ", "WRITE", "READBYTES", "WRITEBYTES", "EXISTS",
+             "SIZE", "NAME", "EXTENSION", "COPY", "MOVE", "DELETE",
+             "LINES"},
+    "DIR": {"CREATE", "CURRENT", "DELETE", "EXISTS", "LIST", "CHANGE"},
+    "DATE": {"MAKE", "PARSE", "NOW", "TODAY"},
+    "TIME": {"MAKE", "FORMAT", "NOW"},
+    "TIMER": {"MILLIS", "SECONDS", "RESET", "SLEEP", "SETINTERVAL",
+              "START", "STOP"},
+    "MATH": {"POW", "HYPOT", "ATAN2", "RANDOM", "PI", "E"},
+    "STRING": {"LEN", "LEFT", "RIGHT", "MID", "UPPER", "LOWER", "TRIM",
+               "REPLACE", "SPLIT", "JOIN", "INSTR", "CHAR", "FROMNUMBER",
+               "TONUMBER", "REPEAT", "REVERSE", "FORMAT"},
+    "JSON": {"PARSE", "STRINGIFY", "TOSTRING"},
+    "CSV": {"READ", "READDICT", "WRITE"},
+    "URL": {"PARSE", "ENCODE", "DECODE"},
+    "REGEX": {"MATCH", "FIND", "FINDALL", "REPLACE"},
+    "LOG": {"SETFILE", "SETLEVEL"},
+    "PROCESS": {"OUTPUT", "RUN", "START", "DONE", "READLINE", "RESULT"},
+    "ZIP": {"CREATE", "ADD", "EXTRACT", "LIST"},
+    "CONFIG": {"GET", "SET", "HAS", "USE", "REMOVE", "DELETE"},
+    "PASSWORD": {"STRENGTH", "SCORE", "LABEL", "VALID"},
+    "PRINT": {"TEXT", "PAGEBREAK", "CLEAR", "PDFSAVE", "SETUP", "DIALOG",
+              "PREVIEW"},
+    "DB": {"OPEN", "BEGIN", "COMMIT", "ROLLBACK", "EXEC", "EXECMANY",
+           "LASTID", "MIGRATE", "EXECUTE", "QUERY", "CLOSE",
+           "LASTINSERTID"},
+    "TASK": {"RUN", "AWAIT", "WAIT", "DONE", "RUNNING", "RESULT", "ERROR",
+             "CANCEL", "CANCELLED", "YIELD", "ON", "COUNT"},
+    "JOBS": {"SPAWN", "WAIT", "DONE", "RUNNING", "RESULT", "ERROR",
+             "COUNT"},
+    "CLIPBOARD": {"SETTEXT", "GETTEXT", "CLEAR"},
+    "HTTP": {"REQUEST", "GET", "POST", "PUT", "PATCH", "DELETE",
+             "DOWNLOAD", "STREAM"},
+    "WSOCKET": {"OPEN", "SEND", "RECV", "OPENED", "CLOSE", "ON", "COUNT"},
+    "FILEDIALOG": {"OPEN", "SAVE"},
+    "COLORDIALOG": {"OPEN", "CHOOSE"},
+    "FONTDIALOG": {"OPEN", "CHOOSE"},
+}
+
+# Methods available on value objects (lists, dicts, file handles,
+# databases).
+ABASIC_VALUE_METHODS = {"ADD", "INSERT", "REMOVE", "CLEAR", "INDEX",
+                        "COUNT", "CONTAINS", "KEYS", "VALUES", "READ",
+                        "READLINE", "WRITE", "WRITELINE", "EOF", "SIZE",
+                        "PATH", "EXECUTE", "QUERY", "LASTINSERTID",
+                        "CLOSE"}
+
+# Everything highlightable as a built-in word (module names included).
+ABASIC_MODULE_NAMES = set(ABASIC_MODULES) | set(GUI_MODULE_PREFIXES)
+ABASIC_WORDS = (ABASIC_GLOBALS | ABASIC_CONSOLE | ABASIC_SPECIAL
+                | ABASIC_MODULE_NAMES | set(GUI_DIALOG_MODULES)
+                | GUI_FUNCTIONS | GUI_WINDOW_COMMANDS | GUI_CONTROL_COMMANDS
+                | GUI_MENU_COMMANDS | DRAWING_COMMANDS)
+ABASIC_MEMBERS = ABASIC_VALUE_METHODS.union(
+    *(set(members) for members in ABASIC_MODULES.values()))
 
 KEYWORD_SETS = {
     "ABASIC": ABASIC_KEYWORDS,
@@ -524,12 +606,24 @@ def highlight(manager, control):
                 _style_span(editor, offset + match.start(),
                             match.end() - match.start(),
                             _STYLE_IDS["number"])
-        for match in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", line):
+        for match in re.finditer(r"[A-Za-z_][A-Za-z0-9_$]*", line):
             word = match.group(0)
-            if word in keywords or word.upper() in keywords:
+            upper = word.upper()
+            if upper in keywords or word in keywords:
                 _style_span(editor, offset + match.start(),
                             match.end() - match.start(),
                             _STYLE_IDS["keyword"])
+            elif language == "ABASIC":
+                dotted = match.start() > 0 and line[match.start() - 1] == "."
+                if dotted:
+                    if upper in ABASIC_MEMBERS:
+                        _style_span(editor, offset + match.start(),
+                                    match.end() - match.start(),
+                                    _STYLE_IDS["builtin"])
+                elif upper in ABASIC_WORDS:
+                    _style_span(editor, offset + match.start(),
+                                match.end() - match.start(),
+                                _STYLE_IDS["builtin"])
         offset += len(line) + 1
 
 
