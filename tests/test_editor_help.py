@@ -130,8 +130,10 @@ def test_editor_and_editor1_help_sections_do_not_drift():
 
 def test_help_window_has_a_visible_search_bar():
     source = open(EDITOR_PATH, "r", encoding="utf-8").read()
-    assert 'WCONTROL wEditbox 62 6 220 22 "helpSearchBox" "helpSearchBar"' \
+    assert 'WCONTROL wEditbox 180 6 200 22 "helpSearchBox" "helpSearchBar"' \
         in source
     assert 'SETTEXT "helpSearchGo", "Search"' in source
+    assert 'SETTEXT "helpBack", "Back"' in source
+    assert 'SETTEXT "helpHome", "Home"' in source
     source1 = open(EDITOR1_PATH, "r", encoding="utf-8").read()
     assert "helpSearchBox" in source1

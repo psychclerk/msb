@@ -1042,6 +1042,9 @@ ENDIF
 
 DEFDICT helpPages
 DEFBOOL helpBuilt, helpWinBuilt
+DEFLIST helpHistory
+DEFINT helpPos
+helpPos = -1
 
 FUNCTION helpHead(title AS STRING) AS STRING
     RETURN REPLACE$("""<!DOCTYPE html><html><head><meta charset="utf-8"><title>%TITLE%</title><style>
@@ -1646,17 +1649,36 @@ SUB showHelp(topic AS STRING)
         SETWINRESIZABLE "helpWin", TRUE
         WCONTROL wPanel 0 0 0 34 "helpSearchBar" "helpWin"
         SETDOCK "helpSearchBar", "TOP"
-        WCONTROL wStatic 8 9 52 20 "helpSearchLabel" "helpSearchBar"
+        WCONTROL wButton 8 6 55 22 "helpBack" "helpSearchBar"
+        SETTEXT "helpBack", "Back"
+        WCONTROL wButton 68 6 55 22 "helpHome" "helpSearchBar"
+        SETTEXT "helpHome", "Home"
+        WCONTROL wStatic 132 9 46 20 "helpSearchLabel" "helpSearchBar"
         SETTEXT "helpSearchLabel", "Search:"
-        WCONTROL wEditbox 62 6 220 22 "helpSearchBox" "helpSearchBar"
-        WCONTROL wButton 290 6 70 22 "helpSearchGo" "helpSearchBar"
+        WCONTROL wEditbox 180 6 200 22 "helpSearchBox" "helpSearchBar"
+        WCONTROL wButton 386 6 70 22 "helpSearchGo" "helpSearchBar"
         SETTEXT "helpSearchGo", "Search"
-        WCONTROL wStatic 370 9 380 20 "helpSearchHint" "helpSearchBar"
+        WCONTROL wStatic 464 9 320 20 "helpSearchHint" "helpSearchBar"
         SETTEXT "helpSearchHint", "Type a keyword, then click Search"
         WCONTROL wBrowser 0 0 0 0 "helpBrowser" "helpWin"
         SETDOCK "helpBrowser", "FILL"
         BROWSER.ONNAVIGATE "helpBrowser", "helpNav"
     ENDIF
+    ' navigation: drop anything ahead of the current entry, then push
+    DEFINT keep, last
+    keep = helpPos + 1
+    last = helpHistory.COUNT() - 1
+    WHILE last >= keep
+        helpHistory.REMOVE(last)
+        last = last - 1
+    ENDWHILE
+    helpHistory.ADD(topic)
+    helpPos = keep
+    helpRender(topic)
+ENDSUB
+
+' Render a page without touching the navigation history.
+SUB helpRender(topic AS STRING)
     IF helpPages.CONTAINS(topic) = FALSE THEN
         topic = "index"
     ENDIF
@@ -1664,8 +1686,6 @@ SUB showHelp(topic AS STRING)
     SHOWWIN "helpWin"
 ENDSUB
 
-' Search from the box at the top of the help window; empty box falls
-' back to asking for a term.
 SUBID "helpSearchGo" ON CLICK
     DEFSTR term
     term = TRIM$(GETTEXT("helpSearchBox"))
