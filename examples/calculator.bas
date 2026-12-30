@@ -3,9 +3,21 @@
 '
 ' GUI-first layout: the window, the controls and every event handler
 ' are declared at the top; the subs and functions they call come after
-' WAIT. The window is laid out in logical pixels on a 96-dpi grid; the
-' backend scales everything for the display, so this looks right at
-' 100%, 125%, 150% and 200% scaling.
+' WAIT. Calculator state is DEF'd up front: WAIT blocks, so handlers
+' need the declarations to exist before it runs. The window is laid
+' out in logical pixels on a 96-dpi grid; the backend scales
+' everything for the display, so this looks right at 100%, 125%,
+' 150% and 200% scaling.
+
+' ---------------------------------------------------------------- state
+DEFSTR firstNumber
+DEFSTR pendingOp
+DEFSTR currentInput
+DEFSTR lastResult
+firstNumber = ""
+pendingOp = ""
+currentInput = ""
+lastResult = ""
 
 ' ---------------------------------------------------------------- interface
 WIN "mainWindow" 300 400 "ABasic Calculator"
@@ -119,15 +131,6 @@ ENDSUB
 WAIT
 
 ' ---------------------------------------------------------------- logic
-DEFSTR firstNumber
-DEFSTR pendingOp
-DEFSTR currentInput
-DEFSTR lastResult
-firstNumber = ""
-pendingOp = ""
-currentInput = ""
-lastResult = ""
-
 FUNCTION toNumber(text AS STRING) AS NUMBER
     RETURN CONVERT(text, "NUMBER")
 ENDFUNCTION
