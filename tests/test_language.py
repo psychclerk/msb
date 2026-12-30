@@ -565,3 +565,74 @@ idx = 7
 PRINT ISNULL(idx)
 """)
     assert out == "TRUE\nTRUE\nFALSE\n"
+
+
+# ---------------------------------------------------------------- console
+
+def test_cls_clears_screen():
+    _, out = run("""
+PRINT "before"
+CLS
+PRINT "after"
+""")
+    assert "\x1b[2J\x1b[H" in out
+    assert out.endswith("after\n")
+    assert out.index("before") < out.index("\x1b[2J")
+
+
+def test_cls_takes_no_arguments():
+    with pytest.raises(RuntimeAbasicError) as exc_info:
+        run("CLS 1\n")
+    assert exc_info.value.kind == "ArgumentException"
+
+
+def test_color_sets_foreground():
+    _, out = run("""
+COLOR
+COLOR 14
+PRINT "yellow"
+""")
+    assert "\x1b[93m" in out
+    assert out.endswith("yellow\n")
+
+
+def test_color_qbasic_palette_mapping():
+    _, out = run("COLOR\nCOLOR 1\nPRINT \"blue\"\nCOLOR 4\nPRINT \"red\"\n")
+    assert "\x1b[34m" in out      # QBasic 1 (blue) -> ANSI 34
+    assert "\x1b[31m" in out      # QBasic 4 (red) -> ANSI 31
+
+
+def test_color_foreground_and_background():
+    _, out = run("COLOR\nCOLOR 15, 1\nPRINT \"status\"\n")
+    assert "\x1b[97;44m" in out
+
+
+def test_color_256_palette():
+    _, out = run("COLOR\nCOLOR 200\nPRINT \"x\"\nCOLOR 16, 100\nPRINT \"y\"\n")
+    assert "\x1b[38;5;200m" in out
+    assert "\x1b[38;5;16;48;5;100m" in out
+
+
+def test_color_keeps_background_between_statements():
+    _, out = run("COLOR\nCOLOR 15, 1\nCOLOR 15\nPRINT \"x\"\n")
+    assert "\x1b[97;44m" in out
+
+
+def test_color_reset():
+    _, out = run("COLOR\nCOLOR 3\nCOLOR\nPRINT \"plain\"\n")
+    assert out.endswith("\x1b[0mplain\n")
+
+
+def test_color_range_checked():
+    _, _ = run("COLOR\n")
+    with pytest.raises(RuntimeAbasicError) as exc_info:
+        run("COLOR 256\n")
+    assert exc_info.value.kind == "ArgumentException"
+    with pytest.raises(RuntimeAbasicError) as exc_info:
+        run("COLOR \"red\"\n")
+    assert exc_info.value.kind == "TypeException"
+
+
+def test_color_case_insensitive_keyword():
+    _, out = run("COLOR\ncolor 10\nprint \"ok\"\n")
+    assert "\x1b[92m" in out

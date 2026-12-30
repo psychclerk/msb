@@ -165,6 +165,45 @@ FROM users
 WHERE active = 1"""
 ```
 
+### Console screen: CLS and COLOR
+
+Console programs can clear the screen and set text colors.
+
+**CLS** clears the screen and moves the cursor home. It takes no
+arguments and works on the terminal only (GUI windows are untouched):
+
+```basic
+PRINT "this will disappear"
+CLS
+PRINT "fresh screen"
+```
+
+**COLOR** sets the console colors used by later output:
+`COLOR foreground[, background]`. Colors follow the classic BASIC
+palette for 0-15; values 16-255 pick from the 256-color terminal
+palette. Omitting an argument keeps the current color, and `COLOR`
+with no arguments restores the terminal defaults:
+
+```basic
+COLOR 14                 ' yellow text
+PRINT "warning in yellow"
+COLOR 15, 1              ' white on blue
+PRINT "status bar"
+COLOR                    ' back to the terminal default
+PRINT "plain again"
+```
+
+| Value | Color | Value | Color |
+|-------|-------|-------|-------|
+| 0     | black | 8     | dark gray |
+| 1     | blue  | 9     | light blue |
+| 2     | green | 10    | light green |
+| 3     | cyan  | 11    | light cyan |
+| 4     | red   | 12    | light red |
+| 5     | magenta | 13  | light magenta |
+| 6     | brown | 14    | yellow |
+| 7     | light gray | 15 | white |
+
 ### IMPORT
 
 **IMPORT** brings any Python module into the program. The imported name

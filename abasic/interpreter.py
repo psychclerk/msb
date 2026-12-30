@@ -652,6 +652,29 @@ class Interpreter:
         args = [self.eval(arg, scope) for arg in stmt.args]
         line = stmt.line
 
+        if name == "CLS":
+            if args:
+                raise RuntimeAbasicError(
+                    "ArgumentException", "CLS takes no arguments", line)
+            from . import console
+            console.clear(self.out)
+            return
+        if name == "COLOR":
+            from . import console
+            if len(args) > 2:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    "COLOR takes at most 2 arguments (foreground, background)",
+                    line)
+            fg = _color_arg(args[0], "foreground", line) \
+                if len(args) >= 1 else None
+            bg = _color_arg(args[1], "background", line) \
+                if len(args) >= 2 else None
+            if fg is None and bg is None:
+                console.reset(self.out)
+            else:
+                console.color(self.out, fg, bg)
+            return
         if name == "MESSAGEBOX":
             self.ensure_gui(line).messagebox(args, line)
             return
@@ -1597,6 +1620,27 @@ class Interpreter:
         if module == "FONTDIALOG" and func in ("OPEN", "CHOOSE"):
             return gui.fontdialog(values, line)
         raise CompileError(f"unknown dialog {module}.{func}", line)
+
+
+def _color_arg(value, what: str, line) -> int | None:
+    """Validate one COLOR argument: an integer palette index 0-255.
+
+    None (an omitted slot like ``COLOR , 4``) keeps the current color.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        else:
+            raise RuntimeAbasicError(
+                "TypeException",
+                f"COLOR {what} must be an INTEGER (0-255)", line)
+    if not 0 <= value <= 255:
+        raise RuntimeAbasicError(
+            "ArgumentException",
+            f"COLOR {what} must be between 0 and 255, got {value}", line)
+    return value
 
 
 def _fmod_positive(left, right):

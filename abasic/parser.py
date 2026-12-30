@@ -641,6 +641,13 @@ class Parser:
             if args:
                 return ast.CommandStmt(name=target.name.upper(), args=args,
                                        line=line)
+            # Console statements usable as bare words (but `color = ...`
+            # assignments above still work, and a variable named `color`
+            # reads fine in expressions).
+            if target.name.upper() == "CLS":
+                return ast.CommandStmt(name="CLS", args=[], line=line)
+            if target.name.upper() == "COLOR":
+                return ast.CommandStmt(name="COLOR", args=[], line=line)
             return ast.ExprStmt(expr=target, line=line)
 
         raise self.error(f"unexpected {self._describe(tok)}")

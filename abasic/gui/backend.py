@@ -2689,8 +2689,10 @@ class GuiManager:
         self.ensure_root(line)
         data = wx.TextDataObject(str(text))
         if not self._clipboard_open(line):
-            raise RuntimeAbasicError("GuiException",
-                                     "cannot open the clipboard", line)
+            raise RuntimeAbasicError(
+                "GuiException",
+                "cannot open the clipboard - another program may be "
+                "holding it open", line)
         try:
             if not wx.TheClipboard.SetData(data):
                 raise RuntimeAbasicError("GuiException",
@@ -2714,14 +2716,24 @@ class GuiManager:
             except Exception:
                 pass
 
-    def _clipboard_open(self, line, attempts=8):
+    def _clipboard_open(self, line, attempts=20):
+        """Open the clipboard, retrying with backoff.
+
+        On Windows the clipboard is a shared resource: clipboard managers,
+        remote-desktop sessions or a slow reader in another program can
+        hold it for hundreds of milliseconds, so a fixed short retry
+        window fails in real sessions. Escalating 10 ms -> 100 ms waits
+        give roughly 1.5 s before giving up.
+        """
         import wx
         import time as _time
+        delay = 0.01
         for attempt in range(attempts):
             if wx.TheClipboard.Open():
                 return True
             if attempt < attempts - 1:
-                _time.sleep(0.01)
+                _time.sleep(delay)
+                delay = min(delay * 2, 0.1)
         return False
 
     def clipboard_gettext(self, line=None):
