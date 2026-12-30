@@ -1,0 +1,234 @@
+/// Civil calendar helpers for the ABasic DATE/TIME/DATETIME values.
+///
+/// A DATE is days since the civil epoch (1970-01-01 = day 0); a TIME is
+/// seconds since midnight; a DATETIME is (epoch seconds, microseconds).
+/// Validation and formatting follow Python's datetime semantics; all
+/// conversions are UTC (documented deviation from local-time Python).
+namespace abasic
+
+/// (year, month, day) integers for days since the epoch.
+pub fn civil_from_days(n: i64) -> (i32, i64, i64) {
+    let d = std.time.civil_from_days(n)
+    (d.year, d.month.to_i64(), d.day.to_i64())
+}
+
+/// Days since the epoch for a validated civil date.
+pub fn days_of(y: i64, m: i64, d: i64) -> i64 fails { Err } {
+    if m < 1 || m > 12 {
+        fail Err.Value { msg: "DATE: month must be in 1..12" }
+    }
+    if d < 1 || d > 31 {
+        fail Err.Value { msg: "DATE: day is out of range for month" }
+    }
+    let mu8 = m.to_u8()
+    let _ = mu8
+    let dim: i64 = if m >= 1 && m <= 12 { std.time.days_in_month(y.to_i32(), std.time.Month(mu8)).to_i64() } else { 31 }
+    if d < 1 || d > dim {
+        fail Err.Value { msg: "DATE: day is out of range for month" }
+    }
+    let dt = std.time.Date { year: y.to_i32(), month: std.time.Month(m.to_u8()), day: std.time.Day(d.to_u8()) }
+    std.time.days_from_civil(dt)
+}
+
+/// Seconds since midnight for a validated time of day.
+pub fn secs_of(h: i64, m: i64, s: i64) -> i64 fails { Err } {
+    if h < 0 || h > 23 {
+        fail Err.Value { msg: "TIME: hour must be in 0..23" }
+    }
+    if m < 0 || m > 59 {
+        fail Err.Value { msg: "TIME: minute must be in 0..59" }
+    }
+    if s < 0 || s > 59 {
+        fail Err.Value { msg: "TIME: second must be in 0..59" }
+    }
+    h * 3600 + m * 60 + s
+}
+
+fn civil_dt(days: i64, secs: i64, nano: i64) -> std.time.DateTime {
+    let d = std.time.civil_from_days(days)
+    let h = ((secs / 3600) % 24).to_u8()
+    let mi = ((secs % 3600) / 60).to_u8()
+    let s = (secs % 60).to_u8()
+    std.time.DateTime {
+        date: std.time.Date { year: d.year, month: d.month, day: d.day }
+        time: std.time.TimeOfDay { hour: std.time.Hour(h), minute: std.time.Minute(mi), second: std.time.Second(s), nano: std.time.Nano(nano.to_u32()) }
+    }
+}
+
+/// FORMATDATE / FORMATTIME: strftime-style rendering of any date value.
+pub fn format_when(v: view Value, fmt: str) -> str fails { Err } {
+    let dt = match v {
+        .DateV(days) => civil_dt(days, 0, 0)
+        .TimeV(secs) => civil_dt(0, secs, 0)
+        .DateTimeV(epoch, micros) => {
+            let days = euclid_div(epoch, 86400)
+            let s = euclid_mod(epoch, 86400)
+            civil_dt(days, s, micros * 1000)
+        }
+        _ => fail Err.Type { msg: "FORMATDATE expects a DATE, TIME or DATETIME" }
+    }
+    let out = ""
+    std.time.push_civil(mut out, dt, fmt)
+    out
+}
+
+struct ScanState {
+    tp: u64
+    y: i64
+    mo: i64
+    d: i64
+    h: i64
+    mi: i64
+    s: i64
+}
+
+/// strptime-lite: parse `text` according to `fmt`.
+/// Returns (days, secs, micros) on success.
+pub fn parse_when(text: str, fmt: str) -> (i64, i64, i64) fails { Err } {
+    let st = ScanState { tp: 0, y: 1900, mo: 1, d: 1, h: 0, mi: 0, s: 0 }
+    let done = scan_fmt(text, fmt, mut st)?
+    let days = days_of(done.y, done.mo, done.d)?
+    let secs = secs_of(done.h, done.mi, done.s)?
+    (days, secs, 0)
+}
+
+fn scan_fmt(text: str, fmt: str, mut st: ScanState) -> ScanState fails { Err } {
+    let tb: [u8] = text
+    let fb: [u8] = fmt
+    let sc = scan_iter(tb, fb, 0, 0, mut st)?
+    sc
+}
+
+fn scan_iter(tb: [u8], fb: [u8], tstart: u64, fstart: u64,
+             mut st: ScanState) -> ScanState fails { Err } {
+    let t: u64 = tstart
+    let _ = t
+    let f: u64 = fstart
+    let _ = f
+    while f < fb.len() {
+        let c = fb[f]
+        if c == 37u8 {
+            if f + 1 >= fb.len() {
+                fail Err.Value { msg: "cannot parse datetime: trailing %" }
+            }
+            let code = fb[f + 1]
+            f += 2
+            if code == 37u8 {
+                if t < tb.len() && tb[t] == 37u8 {
+                    t += 1
+                }
+                continue
+            }
+            if code == 'Y' {
+                let (v, nt) = scan_int(tb, t, 4)
+                st.y = v
+                t = nt
+            } else if code == 'y' {
+                let (v, nt) = scan_int(tb, t, 2)
+                st.y = if v < 69 { 2000 + v } else { 1900 + v }
+                t = nt
+            } else if code == 'm' {
+                let (v, nt) = scan_int(tb, t, 2)
+                st.mo = v
+                t = nt
+            } else if code == 'd' {
+                let (v, nt) = scan_int(tb, t, 2)
+                st.d = v
+                t = nt
+            } else if code == 'H' {
+                let (v, nt) = scan_int(tb, t, 2)
+                st.h = v
+                t = nt
+            } else if code == 'M' {
+                let (v, nt) = scan_int(tb, t, 2)
+                st.mi = v
+                t = nt
+            } else if code == 'S' {
+                let (v, nt) = scan_int(tb, t, 2)
+                st.s = v
+                t = nt
+            } else if code == 'b' || code == 'B' {
+                let (v, nt) = scan_month_name(tb, t, code == 'B')
+                st.mo = v
+                t = nt
+            } else {
+                fail Err.Value { msg: "unsupported datetime format directive" }
+            }
+            continue
+        }
+        if c == ' ' || c == 9u8 {
+            while t < tb.len() && (tb[t] == ' ' || tb[t] == 9u8) {
+                t += 1
+            }
+            f += 1
+            continue
+        }
+        if t >= tb.len() || tb[t] != c {
+            fail Err.Value { msg: "time data does not match format" }
+        }
+        t += 1
+        f += 1
+    }
+    st.tp = t
+    st
+}
+
+fn scan_int(b: [u8], at: u64, max: u64) -> (i64, u64) {
+    let acc = IntAcc { v: 0, n: 0 }
+    let done = scan_int_loop(b, at, max, mut acc)
+    (done.v, done.n)
+}
+
+struct IntAcc {
+    v: i64
+    n: u64
+}
+
+fn scan_int_loop(b: [u8], at: u64, max: u64, mut acc: IntAcc) -> IntAcc {
+    let n: u64 = 0
+    while n < max && at + n < b.len() && b[at + n] >= '0' && b[at + n] <= '9' {
+        acc.v = acc.v * 10 + (b[at + n] - 48u8).to_i64()
+        n += 1
+    }
+    acc.n = n
+    acc
+}
+
+fn scan_month_name(b: [u8], at: u64, long: bool) -> (i64, u64) {
+    let names: Vec<str> = if long {
+        std.slice.to_vec(["January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December"])
+    } else {
+        std.slice.to_vec(["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
+    }
+    let mi: u64 = 0
+    while mi < names.len() {
+        let nb: [u8] = names[mi]
+        let end = at + nb.len()
+        if end <= b.len() && (b[at..end] == nb) {
+            return (mi.to_i64() + 1, end)
+        }
+        mi += 1
+    }
+    (0, at)
+}
+
+fn euclid_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    let r = a % b
+    if r < 0 {
+        if b > 0 { q - 1 } else { q + 1 }
+    } else {
+        q
+    }
+}
+
+fn euclid_mod(a: i64, b: i64) -> i64 {
+    let r = a % b
+    if r < 0 {
+        r + (if b < 0 { 0 - b } else { b })
+    } else {
+        r
+    }
+}
