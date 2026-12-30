@@ -15,18 +15,20 @@ from abasic import CompileError, Interpreter
 
 EDITOR_PATH = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "examples", "editor.bas")
+EDITOR1_PATH = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "examples", "editor1.bas")
 
 
-def build_help_harness(tmp_path, body):
-    source = open(EDITOR_PATH, "r", encoding="utf-8").read()
+def build_help_harness(tmp_path, body, path=EDITOR_PATH):
+    source = open(path, "r", encoding="utf-8").read()
     start = source.index("DEFDICT helpPages")
     end = source.index("SUB showHelp")
     harness = source[start:end] + body
-    path = tmp_path / "helptest.bas"
-    path.write_text(harness, encoding="utf-8")
+    test_path = tmp_path / "helptest.bas"
+    test_path.write_text(harness, encoding="utf-8")
     program = parse(harness)
-    interp = Interpreter(program, script_path=str(path),
-                         program_args=[str(path)])
+    interp = Interpreter(program, script_path=str(test_path),
+                         program_args=[str(test_path)])
     import io
     out = io.StringIO()
     interp.out = out
@@ -102,3 +104,34 @@ ELSE
 ENDIF
 """)
     assert "PASS" in out
+
+
+def test_editor1_ships_the_same_help_system(tmp_path):
+    out = build_help_harness(tmp_path, """
+DEFSTR res
+res = buildSearchResults("READDICT")
+IF INSTR(res, "help://jsoncsv") >= 0 THEN
+    PRINT "PASS"
+ELSE
+    PRINT "FAIL: " + res
+ENDIF
+""", path=EDITOR1_PATH)
+    assert "PASS" in out
+
+
+def test_editor_and_editor1_help_sections_do_not_drift():
+    def section(path):
+        source = open(path, "r", encoding="utf-8").read()
+        start = source.index("DEFDICT helpPages")
+        end = source.index("SUB showHelp")
+        return source[start:end]
+    assert section(EDITOR_PATH) == section(EDITOR1_PATH)
+
+
+def test_help_window_has_a_visible_search_bar():
+    source = open(EDITOR_PATH, "r", encoding="utf-8").read()
+    assert 'WCONTROL wEditbox 62 6 220 22 "helpSearchBox" "helpSearchBar"' \
+        in source
+    assert 'SETTEXT "helpSearchGo", "Search"' in source
+    source1 = open(EDITOR1_PATH, "r", encoding="utf-8").read()
+    assert "helpSearchBox" in source1

@@ -1048,9 +1048,9 @@ SUB buildHelp()
 
 <h1>ABasic Help</h1>
 <p>Welcome to ABasic - a typed BASIC with a built-in wxPython GUI toolkit.
-Click a category, then a keyword, or use <b>Help &gt; Search Help...</b> to
-find one by name. Press <b>F1</b> anywhere in the editor to
-reopen this help.</p>
+Click a category, then a keyword, or type a word in the <b>Search</b> box
+at the top of this window to find one by name. Press <b>F1</b> anywhere
+in the editor to reopen this help.</p>
 <table>
 <tr><th>Category</th><th>Contents</th></tr>
 <tr><td><a href='help://types'>Types and variables</a></td><td>DEFINT, DEFSTR, DEFBOOL, DEFNUM, DEFLIST, DEFDICT, DEFDATE, DEFTIME, DEFDATETIME, DEFBYTES, DEFFILE, DEFDB, DEFOBJ, CONST</td></tr>
@@ -1546,22 +1546,6 @@ ENDFUNCTION
 
 ' Search all help pages for a keyword: section headings first (a match
 ' jumps straight to the page holding the section), then whole-page text.
-SUB searchHelp()
-    DEFSTR term
-    term = INPUTBOX("Search the help for:", "ABasic Help Search", "")
-    IF ISNULL(term) THEN
-        RETURN
-    ENDIF
-    term = TRIM$(term)
-    IF term = "" THEN
-        RETURN
-    ENDIF
-    helpPages["search"] = buildSearchResults(term)
-    showHelp("search")
-ENDSUB
-
-' Search all help pages for a keyword: section headings first (a match
-' jumps straight to the page holding the section), then whole-page text.
 FUNCTION buildSearchResults(term AS STRING) AS STRING
     DEFSTR headingHits, textHits, results, key, html, lowHtml
     DEFSTR lowTerm, heading, title, entry
@@ -1627,16 +1611,21 @@ FUNCTION buildSearchResults(term AS STRING) AS STRING
     RETURN results + "<p class='home'><a href='help://index'>Back to contents</a></p>"
 ENDFUNCTION
 
-SUBID "mHelpSearch" ON CLICK
-    searchHelp()
-ENDSUB
-
 SUB showHelp(topic AS STRING)
     buildHelp()
     IF helpWinBuilt = FALSE THEN
         helpWinBuilt = TRUE
         WIN "helpWin" 800 600 "ABasic Help"
         SETWINRESIZABLE "helpWin", TRUE
+        WCONTROL wPanel 0 0 0 34 "helpSearchBar" "helpWin"
+        SETDOCK "helpSearchBar", "TOP"
+        WCONTROL wStatic 8 9 52 20 "helpSearchLabel" "helpSearchBar"
+        SETTEXT "helpSearchLabel", "Search:"
+        WCONTROL wEditbox 62 6 220 22 "helpSearchBox" "helpSearchBar"
+        WCONTROL wButton 290 6 70 22 "helpSearchGo" "helpSearchBar"
+        SETTEXT "helpSearchGo", "Search"
+        WCONTROL wStatic 370 9 380 20 "helpSearchHint" "helpSearchBar"
+        SETTEXT "helpSearchHint", "Type a keyword, then click Search"
         WCONTROL wBrowser 0 0 0 0 "helpBrowser" "helpWin"
         SETDOCK "helpBrowser", "FILL"
         BROWSER.ONNAVIGATE "helpBrowser", "helpNav"
@@ -1648,8 +1637,32 @@ SUB showHelp(topic AS STRING)
     SHOWWIN "helpWin"
 ENDSUB
 
+' Search from the box at the top of the help window; empty box falls
+' back to asking for a term.
+SUBID "helpSearchGo" ON CLICK
+    DEFSTR term
+    term = TRIM$(GETTEXT("helpSearchBox"))
+    IF term = "" THEN
+        term = INPUTBOX("Search the help for:", "ABasic Help Search", "")
+        IF ISNULL(term) THEN
+            RETURN
+        ENDIF
+        term = TRIM$(term)
+        IF term = "" THEN
+            RETURN
+        ENDIF
+    ENDIF
+    helpPages["search"] = buildSearchResults(term)
+    showHelp("search")
+ENDSUB
+
 SUBID "mHelp" ON CLICK
     showHelp("index")
+ENDSUB
+
+SUBID "mHelpSearch" ON CLICK
+    showHelp("index")
+    FOCUS.SET "helpSearchBox"
 ENDSUB
 
 SUBID "helpBrowser" ON NAVIGATE
