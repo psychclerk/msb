@@ -264,12 +264,13 @@ class Runtime:
 
     # ------------------------------------------------------------ functions
     def func(self, name, args, line=0):
-        if name in GUI_FUNCTIONS:
+        upper = name.upper()
+        if upper in GUI_FUNCTIONS:
             wrapped = [ast.Arg(name=None, value=_lit(v)) for v in args]
-            return self.interp.call_function(name, wrapped, line,
+            return self.interp.call_function(upper, wrapped, line,
                                              self.interp.global_scope)
         try:
-            return call_builtin(name, args, line)
+            return call_builtin(upper, args, line)
         except RuntimeAbasicError as exc:
             if exc.kind == "CompileError":
                 raise CompileError(exc.message, line) from None
@@ -281,22 +282,26 @@ class Runtime:
                 "GuiException", f"unknown APP.{name}", line)
         if isinstance(obj, _DialogPseudo):
             return self.interp.dialog_function(
-                obj.name, name, [ast.Arg(name=None, value=_lit(v))
-                                 for v in args],
+                obj.name, name.upper(),
+                [ast.Arg(name=None, value=_lit(v)) for v in args],
                 self.interp.global_scope, line)
         if isinstance(obj, _CodePseudo):
             gui = self.interp.ensure_gui(line)
             return _code_function(gui, name, args, line)
         if isinstance(obj, _GuiPseudo):
             gui = self.interp.ensure_gui(line)
-            result = gui.module_function(obj.name, name, args, line)
+            result = gui.module_function(obj.name, name.upper(), args, line)
             if result is _NOT_HANDLED:
                 raise CompileError(
                     f"unknown function '{obj.name}.{name}'", line)
             return result
         if hasattr(obj, "call") and not isinstance(obj, (str, bytes)):
+            from .values import AbasicInstance, PyObjectValue
+            call_name = name \
+                if isinstance(obj, (AbasicInstance, PyObjectValue, JObject)) \
+                else name.upper()
             try:
-                return obj.call(name, args, line)
+                return obj.call(call_name, args, line)
             except RuntimeAbasicError as exc:
                 if exc.kind == "CompileError":
                     raise CompileError(exc.message, line) from None
@@ -315,7 +320,7 @@ class Runtime:
             raise RuntimeAbasicError(
                 "NullReferenceException",
                 f"NULL used as an object (member '{name}')", line)
-        if isinstance(obj, AbasicList) and name == "COUNT":
+        if isinstance(obj, AbasicList) and name.upper() == "COUNT":
             return obj.count
         if isinstance(obj, AbasicDict) and name == "COUNT":
             return obj.count

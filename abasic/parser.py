@@ -648,6 +648,8 @@ class Parser:
                 return ast.CommandStmt(name="CLS", args=[], line=line)
             if target.name.upper() == "COLOR":
                 return ast.CommandStmt(name="COLOR", args=[], line=line)
+            if target.name.upper() == "BEEP":
+                return ast.CommandStmt(name="BEEP", args=[], line=line)
             return ast.ExprStmt(expr=target, line=line)
 
         raise self.error(f"unexpected {self._describe(tok)}")

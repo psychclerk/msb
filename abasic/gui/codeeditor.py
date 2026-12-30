@@ -158,7 +158,7 @@ def build(manager, name, container, x, y, w, h):
     control = _ControlShim(name, editor)
     control.extra = {"theme": "LIGHT", "language": "NONE",
                      "linenumbers": True, "modified": False,
-                     "autoindent": True, "autopair": True,
+                     "autoindent": True, "autopair": False,
                      "bracketmatch": True, "tabwidth": 4,
                      "whitespace": False, "fold": True, "suppress": 0,
                      "caretstyle": "BLOCK", "last_sel": (0, 0)}

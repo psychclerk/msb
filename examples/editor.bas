@@ -10,7 +10,7 @@
 '   - left "Code Navigation" panel listing SUBID (with its event),
 '     SUB and FUNCTION entries
 '   - status bar: file location, line/column, line count
-'   - menus, F5 to run, debounced outline scanning
+'   - menus, F5 or Alt+R to run, debounced outline scanning
 
 WIN "mainWindow" 1240 700 "ABasic:untitled.bas"
 SETWINRESIZABLE "mainWindow", TRUE
@@ -39,7 +39,7 @@ ADDMENUITEM "mainMenu", "Edit", "Paste", "mPaste"
 ADDMENUITEM "mainMenu", "Edit", "Find / Replace...", "mFind"
 ADDMENUITEM "mainMenu", "Edit", "Select All", "mSelAll"
 ADDMENU "mainMenu", "Execute"
-ADDMENUITEM "mainMenu", "Execute", "Run (F5)", "mRun"
+ADDMENUITEM "mainMenu", "Execute", "Run (F5, Alt+R)", "mRun"
 ADDMENU "mainMenu", "Options"
 ADDMENUCHECK "mainMenu", "Options", "Dark theme", "mOptDark"
 ADDMENUCHECK "mainMenu", "Options", "Light theme", "mOptLight"
@@ -106,7 +106,7 @@ TOOLBAR.ADDBUTTON "tbMain", "btnGui", "GUI", ENV.APPDIR + "/icons/gui.png", "Lis
 TOOLBAR.ADDBUTTON "tbMain", "btnVars", "VARS", ENV.APPDIR + "/icons/vars.png", "List variables"
 TOOLBAR.ADDBUTTON "tbMain", "btnCloseTab", "Close", ENV.APPDIR + "/icons/close.png", "Close the current tab"
 TOOLBAR.ADDSEPARATOR "tbMain"
-TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run", ENV.APPDIR + "/icons/run.png", "Run (F5)"
+TOOLBAR.ADDBUTTON "tbMain", "btnRun", "Run", ENV.APPDIR + "/icons/run.png", "Run (F5, Alt+R)"
 
 ' ---------------------------------------------------------------- code navigation
 WCONTROL wStaticbox 8 44 210 600 "boxOutline" "mainWindow"
@@ -294,6 +294,11 @@ ENDSUB
 
 HOTKEY "F5", "hkRun"
 SUBID "hkRun" ON HOTKEY
+    doRun()
+ENDSUB
+
+HOTKEY "ALT+R", "hkRunAlt"
+SUBID "hkRunAlt" ON HOTKEY
     doRun()
 ENDSUB
 

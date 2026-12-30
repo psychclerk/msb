@@ -189,18 +189,27 @@ def main(argv: list[str] | None = None) -> int:
         interpreter.run()
     except AbasicError as exc:
         report.print_report(exc, source, path)
+        _error_beep()
         return 1
     except RecursionError as exc:
         report.print_report(exc, source, path)
+        _error_beep()
         return 1
     except Exception as exc:
         # A Python-level error (from the implementation or an OS call):
         # report it on the CLI the same way instead of a raw traceback.
         report.print_report(exc, source, path)
+        _error_beep()
         return 1
     finally:
         os.chdir(prev_cwd)
     return 0
+
+
+def _error_beep() -> None:
+    """Short terminal beep so a failing run is audible."""
+    from . import console
+    console.error_beep()
 
 
 if __name__ == "__main__":

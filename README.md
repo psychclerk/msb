@@ -204,6 +204,30 @@ PRINT "plain again"
 | 6     | brown | 14    | yellow |
 | 7     | light gray | 15 | white |
 
+### Sound: BEEP and SOUND
+
+**BEEP** plays a short beep (the terminal bell), like QBasic:
+
+```basic
+IF x < 0 THEN
+    BEEP
+    PRINT "negative!"
+ENDIF
+```
+
+**SOUND frequency, duration** plays a tone, as in QBasic. The
+frequency is in Hz (37-32767) and the duration in clock ticks
+(18.2 ticks per second, so 18.2 ≈ one second). On Windows the tone is
+played through the sound card; other terminals fall back to the bell:
+
+```basic
+SOUND 440, 18.2         ' one second concert A
+SOUND 880, 9.1          ' half second octave up
+```
+
+When a program ends with an error, the CLI plays a short beep along
+with the error report.
+
 ### IMPORT
 
 **IMPORT** brings any Python module into the program. The imported name

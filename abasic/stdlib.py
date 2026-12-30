@@ -139,7 +139,8 @@ class FileModule(Module):
         if func == "WRITE" and len(args) == 2:
             path = self._arg(args, 0, "FILE.WRITE", line, str)
             try:
-                with open(path, "w", encoding="utf-8") as handle:
+                with open(path, "w", encoding="utf-8",
+                          newline="") as handle:
                     handle.write(str(args[1]))
                 return None
             except OSError as exc:
@@ -864,7 +865,8 @@ class LogModule(Module):
             # open/append/close per line: a permanently held handle
             # would keep the file locked on Windows (WinError 32)
             try:
-                with open(LogModule._path, "a", encoding="utf-8") as fh:
+                with open(LogModule._path, "a", encoding="utf-8",
+                          newline="") as fh:
                     fh.write(text + "\n")
             except OSError as exc:
                 raise RuntimeAbasicError(
@@ -1046,7 +1048,7 @@ class ConfigModule(Module):
         parent = _os.path.dirname(self._path)
         if parent and not _os.path.isdir(parent):
             _os.makedirs(parent, exist_ok=True)
-        with open(self._path, "w", encoding="utf-8") as fh:
+        with open(self._path, "w", encoding="utf-8", newline="") as fh:
             _json.dump(_abasic_to_json(data), fh, indent=2, ensure_ascii=False)
 
     def call(self, func, args, line=None):

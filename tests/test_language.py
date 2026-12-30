@@ -636,3 +636,84 @@ def test_color_range_checked():
 def test_color_case_insensitive_keyword():
     _, out = run("COLOR\ncolor 10\nprint \"ok\"\n")
     assert "\x1b[92m" in out
+
+
+def test_beep_statement():
+    _, out = run("BEEP\nPRINT \"x\"\n")
+    assert "\a" in out
+    assert out.endswith("x\n")
+
+
+def test_beep_takes_no_arguments():
+    with pytest.raises(RuntimeAbasicError) as exc_info:
+        run("BEEP 1\n")
+    assert exc_info.value.kind == "ArgumentException"
+
+
+def test_sound_emits_bell():
+    _, out = run("SOUND 440, 18.2\n")
+    assert "\a" in out
+
+
+def test_sound_validates_arguments():
+    with pytest.raises(RuntimeAbasicError) as exc_info:
+        run("SOUND 440\n")
+    assert exc_info.value.kind == "ArgumentException"
+    with pytest.raises(RuntimeAbasicError) as exc_info:
+        run("SOUND 10, 18\n")
+    assert exc_info.value.kind == "ArgumentException"
+    with pytest.raises(RuntimeAbasicError) as exc_info:
+        run("SOUND \"a\", 18\n")
+    assert exc_info.value.kind == "TypeException"
+
+
+# ------------------------------------------------ case-insensitive builtins
+
+def test_builtin_functions_lowercase():
+    _, out = run("""
+DEFSTR s
+s = "hello"
+PRINT strlen(s)
+PRINT StrLen(s)
+PRINT string.repeat("ab", 3)
+PRINT String.Repeat("ab", 2)
+""")
+    assert out == "5\n5\nababab\nabab\n"
+
+
+def test_builtin_functions_mixed_case_collections():
+    _, out = run("""
+DEFLIST xs
+xs.add("a")
+xs.Add("b")
+PRINT xs.count
+PRINT xs.Count()
+DEFDICT d
+d.add("k", 5)
+PRINT d.contains("k")
+PRINT d.count
+""")
+    assert out == "2\n2\nTRUE\n1\n"
+
+
+def test_builtin_constants_lowercase():
+    _, out = run("PRINT math.pi > 3\nPRINT Pi > 3\n")
+    assert out == "TRUE\nTRUE\n"
+
+
+def test_user_names_stay_case_sensitive():
+    with pytest.raises(CompileError):
+        run("""
+FUNCTION greet() AS STRING
+    RETURN "hi"
+ENDFUNCTION
+DEFSTR s
+s = Greet()
+""")
+
+
+def test_semantic_check_accepts_lowercase_builtins():
+    from abasic.compiler import semantic_check
+    from abasic.parser import parse
+    program = parse("DEFSTR s\ns = \"hi\"\nPRINT strlen(s)\n")
+    assert semantic_check(program) == []

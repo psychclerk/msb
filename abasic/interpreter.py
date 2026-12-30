@@ -23,8 +23,8 @@ from .lexer import tokenize
 from .parser import Parser
 from .stdlib import ArgsModule, create_modules
 from .values import (AbasicDatabase, AbasicDict, AbasicFile, AbasicInstance,
-                     AbasicList, AbasicObject, abasic_repr, default_value,
-                     type_check, typeof)
+                     AbasicList, AbasicObject, PyObjectValue, abasic_repr,
+                     default_value, type_check, typeof)
 
 GUI_MENU_COMMANDS = {
     "CREATEMENU", "ADDMENU", "ADDMENUITEM", "ADDMENUCHECK",
@@ -659,6 +659,37 @@ class Interpreter:
             from . import console
             console.clear(self.out)
             return
+        if name == "BEEP":
+            if args:
+                raise RuntimeAbasicError(
+                    "ArgumentException", "BEEP takes no arguments", line)
+            from . import console
+            console.beep(self.out)
+            return
+        if name == "SOUND":
+            from . import console
+            if len(args) != 2:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    "SOUND needs a frequency and a duration: "
+                    "SOUND 440, 18", line)
+            freq = _sound_number(args[0], "frequency", line)
+            ticks = _sound_number(args[1], "duration", line)
+            if freq < 37 or freq > 32767:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    f"SOUND frequency must be 37-32767 Hz, got {freq}",
+                    line)
+            if ticks < 0:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    "SOUND duration must not be negative", line)
+            try:
+                console.sound(self.out, int(freq), ticks)
+            except ValueError as exc:
+                raise RuntimeAbasicError(
+                    "ArgumentException", str(exc), line) from None
+            return
         if name == "COLOR":
             from . import console
             if len(args) > 2:
@@ -1086,15 +1117,19 @@ class Interpreter:
             return self.call_user(decl, args, scope, line, "function")
         if name in self.subs:
             return self.call_user(self.subs[name], args, scope, line, "sub")
-        if name == "AWAIT":
+        # Built-ins are matched case-insensitively, so `strlen` and
+        # `STRLEN` are the same function; user names stay case-sensitive
+        # and win first.
+        upper = name.upper()
+        if upper == "AWAIT":
             task_module = self.modules.get("TASK")
             values = [self.eval_arg(a, scope) for a in args]
             return task_module.call("AWAIT", values, line)
-        if name in GUI_FUNCTIONS:
-            return self.gui_function(name, args, line, scope)
+        if upper in GUI_FUNCTIONS:
+            return self.gui_function(upper, args, line, scope)
         try:
-            return call_builtin(name, [self.eval_arg(a, scope)
-                                       for a in args], line)
+            return call_builtin(upper, [self.eval_arg(a, scope)
+                                        for a in args], line)
         except RuntimeAbasicError as exc:
             if exc.kind == "CompileError":
                 raise CompileError(exc.message, line) from None
@@ -1111,18 +1146,19 @@ class Interpreter:
 
     def gui_function(self, name, args, line, scope=None):
         gui = self.ensure_gui(line)
+        upper = name.upper()
         values = [self.eval_arg(a, scope) for a in args]
-        if name == "CONFIRM":
+        if upper == "CONFIRM":
             return gui.confirm(values, line)
-        if name == "ASK":
+        if upper == "ASK":
             return gui.ask(values, line)
-        if name == "INPUTBOX":
+        if upper == "INPUTBOX":
             return gui.inputbox(values, line)
-        if name == "KEYDOWN":
+        if upper == "KEYDOWN":
             return gui.keyboard_down(values[0] if values else "")
-        if name == "TASKDIALOG":
+        if upper == "TASKDIALOG":
             return gui.taskdialog(values, line)
-        result = gui.control_function(name, values, line)
+        result = gui.control_function(upper, values, line)
         if result is not _NOT_HANDLED:
             return result
         raise CompileError(f"unknown function '{name}'", line)
@@ -1442,20 +1478,24 @@ class Interpreter:
                 return self.module_const(node.obj.name, node.name, node.line)
             module = self.modules.get(upper)
             if module is not None and scope.declared(node.obj.name) is None:
-                return module.member(node.name, node.line)
+                return module.member(node.name.upper(), node.line)
             if upper == "APP" and scope.declared(node.obj.name) is None:
-                return self.app_member(node.name, node.line)
+                return self.app_member(node.name.upper(), node.line)
         obj = self.eval(node.obj, scope)
         if obj is None:
             raise RuntimeAbasicError(
                 "NullReferenceException",
                 f"NULL used as an object (member '{node.name}')", node.line)
-        if isinstance(obj, AbasicList) and node.name == "COUNT":
-            return obj.count
-        if isinstance(obj, AbasicDict) and node.name == "COUNT":
+        upper = node.name.upper()
+        if isinstance(obj, (AbasicList, AbasicDict)) and upper == "COUNT":
             return obj.count
         if isinstance(obj, AbasicObject):
-            return obj.member(node.name, node.line)
+            # Collection/file/db members are built-ins (case-insensitive);
+            # class instances and IMPORTed Python objects keep
+            # case-sensitive user names.
+            if isinstance(obj, (AbasicInstance, PyObjectValue)):
+                return obj.member(node.name, node.line)
+            return obj.member(upper, node.line)
         raise RuntimeAbasicError(
             "TypeException",
             f"{typeof(obj)} has no property '{node.name}'", node.line)
@@ -1501,28 +1541,29 @@ class Interpreter:
                 if upper in self.modules:
                     module = self.modules[upper]
                     try:
-                        return module.call(node.name, [self.eval_arg(a, scope)
-                                                      for a in node.args],
-                                           node.line)
+                        return module.call(
+                            node.name.upper(),
+                            [self.eval_arg(a, scope) for a in node.args],
+                            node.line)
                     except RuntimeAbasicError as exc:
                         if exc.kind == "CompileError":
                             raise CompileError(exc.message, node.line) from None
                         raise
                 if upper in GUI_DIALOG_MODULES:
-                    return self.dialog_function(upper, node.name, node.args,
-                                                scope, node.line)
+                    return self.dialog_function(upper, node.name.upper(),
+                                                node.args, scope, node.line)
                 if upper == "CODE":
                     gui = self.ensure_gui(node.line)
                     from .gui import codeeditor
                     result = codeeditor.function(
-                        gui, node.name,
+                        gui, node.name.upper(),
                         [self.eval_arg(a, scope) for a in node.args],
                         node.line)
                     return result
                 if upper in GUI_MODULE_PREFIXES:
                     gui = self.ensure_gui(node.line)
                     result = gui.module_function(
-                        upper, node.name,
+                        upper, node.name.upper(),
                         [self.eval_arg(a, scope) for a in node.args],
                         node.line)
                     if result is not _NOT_HANDLED:
@@ -1536,8 +1577,14 @@ class Interpreter:
                 "NullReferenceException",
                 f"NULL used as an object (method '{node.name}')", node.line)
         if isinstance(obj, (AbasicList, AbasicDict, AbasicObject)):
+            # Class instances and IMPORTed Python objects keep
+            # case-sensitive user names; the collection/file/db
+            # methods are built-ins and match case-insensitively.
+            call_name = node.name \
+                if isinstance(obj, (AbasicInstance, PyObjectValue)) \
+                else node.name.upper()
             try:
-                return obj.call(node.name, args, node.line)
+                return obj.call(call_name, args, node.line)
             except RuntimeAbasicError as exc:
                 if exc.kind == "CompileError":
                     raise CompileError(exc.message, node.line) from None
@@ -1620,6 +1667,15 @@ class Interpreter:
         if module == "FONTDIALOG" and func in ("OPEN", "CHOOSE"):
             return gui.fontdialog(values, line)
         raise CompileError(f"unknown dialog {module}.{func}", line)
+
+
+def _sound_number(value, what: str, line) -> float:
+    """Validate one SOUND argument: a positive number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RuntimeAbasicError(
+            "TypeException",
+            f"SOUND {what} must be a NUMBER", line)
+    return float(value)
 
 
 def _color_arg(value, what: str, line) -> int | None:

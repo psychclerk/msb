@@ -95,3 +95,43 @@ def clear(out) -> None:
     _enable_vt(out)
     print("\x1b[2J\x1b[H", end="", file=out)
     color(out, _fg, _bg)
+
+
+def beep(out) -> None:
+    """Short beep, as in QBasic's BEEP: the terminal bell."""
+    print("\a", end="", file=out)
+
+
+def error_beep() -> None:
+    """Short bell on stderr when the CLI reports an error."""
+    try:
+        sys.stderr.write("\a")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+# QBasic's SOUND duration unit: the PC speaker tick, 18.2 per second.
+_TICKS_PER_SECOND = 18.2
+
+
+def sound(out, frequency: int, duration_ticks) -> None:
+    """Play a tone, as in QBasic's SOUND freq, duration.
+
+    ``duration_ticks`` uses QBasic's clock-tick unit (18.2 per second).
+    Windows plays a real tone through winsound; other platforms fall
+    back to the terminal bell.
+    """
+    if frequency < 37 or frequency > 32767:
+        raise ValueError("SOUND frequency must be 37-32767 Hz")
+    ms = int(round(duration_ticks / _TICKS_PER_SECOND * 1000))
+    if ms <= 0:
+        return
+    if sys.platform == "win32":
+        try:
+            import winsound
+            winsound.Beep(frequency, ms)
+        except Exception:
+            print("\a", end="", file=out)
+    else:
+        print("\a", end="", file=out)

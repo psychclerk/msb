@@ -460,7 +460,8 @@ class SemanticChecker:
         elif expr.callee in self.subs:
             self._check_arity(self.subs[expr.callee], expr,
                               allow_keywords=True)
-        elif expr.callee in GUI_FUNCTIONS or expr.callee in BUILTIN_NAMES:
+        elif expr.callee.upper() in GUI_FUNCTIONS \
+                or expr.callee.upper() in BUILTIN_NAMES:
             pass
         else:
             raise CompileError(f"unknown function '{expr.callee}'",
