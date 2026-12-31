@@ -10,7 +10,7 @@ Windows x64 build of the ABasic interpreter, compiled from the Blood port
 Statically linked — no Python, wxPython or other runtime needed.
 
 ```
-sha256 3297f465512691008fb45ab85461fcf35a657d0672938aed0058e038e8f5c679
+sha256 2b0afbda2867c6b032b142dae047908ce1465618d2b3e4866f28d755d704e715
 ```
 
 Run: `abasic.exe script.bas` (add `--show` for GUI scripts that end with

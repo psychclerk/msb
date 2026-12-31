@@ -262,10 +262,11 @@ fn Interp.pop_scope(mut it: Interp) {
 }
 
 /// Write output (PRINT); streamed to stdout immediately so long-running
-/// scripts show progress instead of staying silent until exit.
+/// scripts show progress instead of staying silent until exit, while the
+/// in-memory buffer keeps captured output for the test harness.
 fn Interp.emit(mut it: Interp, move text: str)
         needs { std.sys.Stdio } {
-    let _ = it
+    it.out.push(text.clone())
     std.sys.Stdio.write_out("${text}\n") catch { _ => () }
 }
 
