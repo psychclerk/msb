@@ -2318,11 +2318,11 @@ fn gui_place_in_container(mut it: Interp, parent: str, kind: u32,
     let ofs = it.gui.layout_ofs.get_str(parent) catch { std.NotFound => 4 }
     if pk == 18 {
         let h2 = if h > 0 { h } else { gui_natural_h(kind) }
-        it.gui.layout_ofs.insert(parent, ofs + h2 + sp)
+        it.gui.layout_ofs.insert(parent.clone(), ofs + h2 + sp)
         (4, ofs, if w > 0 { w } else { cw.to_i64() - 8 }, h2)
     } else {
         let w2 = if w > 0 { w } else { gui_natural_w(kind) }
-        it.gui.layout_ofs.insert(parent, ofs + w2 + sp)
+        it.gui.layout_ofs.insert(parent.clone(), ofs + w2 + sp)
         (ofs, 4, w2, if h > 0 { h } else { ch.to_i64() - 8 })
     }
 }
