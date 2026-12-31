@@ -76,7 +76,13 @@ progress/panel/datepicker/calendar/tab/listview/tree/password, plus vbox/
 hbox (stacked layout with SPACING), spinner, toggle, masked, timepicker,
 richedit, hyperlink, code editor, statusbar, toolbar and canvas (GDI ops,
 FILLCOLOR/RECT/LINE/CIRCLE/ELLIPSE/PSET, PNG SAVEBITMAP written to the
-path resolved like other FS paths). Menus (CREATEMENU through
+path resolved like other FS paths). The backend is DPI aware
+(per-monitor-v2 declared at startup, with shcore/SetProcessDPIAware
+fallbacks): scripts work in logical 96-dpi pixels — windows, controls,
+fonts, canvas ops, column widths, statusbar panels and MOUSE.* are
+scaled by the monitor DPI; WM_DPICHANGED re-scales the default font and
+the window when moved between monitors. Set BLOOD_DPI=<n> to force a
+scale factor (96-480) for testing. Menus (CREATEMENU through
 REMOVEMENUITEM, MENU.ENABLE/DISABLE, SHORTCUT), TOOLBAR, STATUS, TOAST,
 PROGRESS, MOUSE.X/Y, FOCUS.SET/NEXT/PREV and per-control events
 (CLICK/CHANGE/SELECT via bwin_next_event) are implemented. Build for

@@ -130,6 +130,11 @@ static BwMeta *meta_of(HWND h, int create) {
     return m;
 }
 
+static UINT g_dpi;
+static HFONT g_hfont_ui;
+static void bw_make_fonts(UINT dpi);
+static BOOL CALLBACK bw_refont_child(HWND child, LPARAM lp);
+
 static LRESULT CALLBACK bw_wndproc(HWND hwnd, UINT msg, WPARAM wp,
                                    LPARAM lp) {
     switch (msg) {
@@ -224,6 +229,21 @@ static LRESULT CALLBACK bw_wndproc(HWND hwnd, UINT msg, WPARAM wp,
             }
         }
         break;
+    }
+    case WM_DPICHANGED: {
+        UINT ndpi = HIWORD(wp);
+        if (ndpi) {
+            g_dpi = ndpi;
+            bw_make_fonts(ndpi);
+        }
+        RECT *sug = (RECT *)lp;
+        if (sug && sug->right > sug->left && sug->bottom > sug->top)
+            SetWindowPos(hwnd, NULL, sug->left, sug->top,
+                         sug->right - sug->left, sug->bottom - sug->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        EnumChildWindows(hwnd, bw_refont_child, (LPARAM)g_hfont_ui);
+        SendMessageW(hwnd, WM_SETFONT, (WPARAM)g_hfont_ui, MAKELPARAM(TRUE, 0));
+        return 0;
     }
     case WM_CLOSE:
         /* queue the close; Blood decides whether to destroy */
@@ -339,8 +359,84 @@ static uint32_t ctl_style(uint32_t kind) {
     }
 }
 
+/* --- DPI awareness --------------------------------------------------------- */
+
+static UINT  g_dpi = 96;      /* system DPI at init; updated on WM_DPICHANGED */
+static HFONT g_hfont_ui;      /* default control font, scaled */
+
+/* logical (96-dpi) -> device pixels, rounded */
+static int32_t bs(int32_t v) {
+    return (int32_t)(((int64_t)v * g_dpi + 48) / 96);
+}
+/* device pixels -> logical */
+static int32_t bs_back(int32_t v) {
+    return (int32_t)(((int64_t)v * 96 + (int64_t)g_dpi / 2) / g_dpi);
+}
+
+static UINT bw_monitor_dpi(HWND hwnd) {
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    typedef UINT (WINAPI *GetDpiForWindowFn)(HWND);
+    if (u32) {
+        GetDpiForWindowFn fn =
+            (GetDpiForWindowFn)(void *)GetProcAddress(u32, "GetDpiForWindow");
+        if (fn) {
+            UINT d = fn(hwnd);
+            if (d) return d;
+        }
+    }
+    HDC dc = GetDC(hwnd ? hwnd : NULL);
+    UINT d = (UINT)GetDeviceCaps(dc, LOGPIXELSY);
+    ReleaseDC(hwnd ? hwnd : NULL, dc);
+    return d ? d : 96;
+}
+
+static void bw_make_dpi_aware(void) {
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32) {
+        typedef void *DpiCtx;
+        typedef int (WINAPI *SetCtxFn)(DpiCtx);
+        SetCtxFn fn = (SetCtxFn)(void *)GetProcAddress(u32,
+                        "SetProcessDpiAwarenessContext");
+        if (fn && fn((DpiCtx)(intptr_t)-4)) return;  /* PER_MONITOR_AWARE_V2 */
+    }
+    HMODULE sh = LoadLibraryW(L"shcore.dll");
+    if (sh) {
+        typedef int (WINAPI *SetAwareFn)(int);
+        SetAwareFn fn = (SetAwareFn)(void *)GetProcAddress(sh,
+                          "SetProcessDpiAwareness");
+        if (fn && fn(2) == 0) return;                /* per-monitor */
+    }
+    HMODULE u2 = LoadLibraryW(L"user32.dll");
+    if (u2) {
+        typedef int (WINAPI *SetDpiFn)(void);
+        SetDpiFn fn = (SetDpiFn)(void *)GetProcAddress(u2, "SetProcessDPIAware");
+        if (fn) fn();
+    }
+}
+
+static void bw_make_fonts(UINT dpi) {
+    if (g_hfont_ui) DeleteObject(g_hfont_ui);
+    g_hfont_ui = CreateFontW(-MulDiv(9, (int)dpi, 72), 0, 0, 0, FW_NORMAL,
+                             FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                             L"Segoe UI");
+}
+
+static BOOL CALLBACK bw_refont_child(HWND child, LPARAM lp) {
+    SendMessageW(child, WM_SETFONT, (WPARAM)(HFONT)lp, MAKELPARAM(TRUE, 0));
+    return TRUE;
+}
+
 int bwin_init(void) {
     if (g_inited) return 1;
+    bw_make_dpi_aware();
+    g_dpi = bw_monitor_dpi(NULL);
+    {
+        const char *env = getenv("BLOOD_DPI");
+        if (env && atoi(env) >= 96 && atoi(env) <= 480) g_dpi = (UINT)atoi(env);
+    }
+    bw_make_fonts(g_dpi);
     INITCOMMONCONTROLSEX icc;
     icc.dwSize = sizeof(icc);
     icc.dwICC = ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_DATE_CLASSES
@@ -382,7 +478,7 @@ uint64_t bwin_create_window(const char *title, uint64_t tn, int32_t x,
     if (!resizable) style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU
                           | WS_MINIMIZEBOX;
     HWND hwnd = CreateWindowExW(0, L"ABasicWindow", wt, style,
-                                x, y, w, h, NULL, NULL,
+                                bs(x), bs(y), bs(w), bs(h), NULL, NULL,
                                 GetModuleHandleW(NULL), NULL);
     HeapFree(GetProcessHeap(), 0, wt);
     if (!hwnd) return 0;
@@ -402,11 +498,13 @@ uint64_t bwin_create_control(uint64_t parent, uint32_t kind,
     DWORD ex = WS_EX_CLIENTEDGE;
     if (kind == 1 || kind == 11 || kind == 2) ex = 0;
     if (kind == 14) ex = WS_EX_CLIENTEDGE;
-    HWND hwnd = CreateWindowExW(ex, cls, wn, style, x, y, w, h,
+    HWND hwnd = CreateWindowExW(ex, cls, wn, style, bs(x), bs(y), bs(w), bs(h),
                                 bw_hwnd(parent), NULL,
                                 GetModuleHandleW(NULL), NULL);
     HeapFree(GetProcessHeap(), 0, wn);
     if (!hwnd) return 0;
+    if (g_hfont_ui)
+        SendMessageW(hwnd, WM_SETFONT, (WPARAM)g_hfont_ui, MAKELPARAM(TRUE, 0));
     if (kind == 15) {   /* listview: report rows */
         ListView_SetExtendedListViewStyle(hwnd, LVS_EX_FULLROWSELECT);
     }
@@ -484,7 +582,7 @@ int32_t bwin_move(uint64_t h, int32_t x, int32_t y, int32_t w, int32_t hh) {
 }
 
 int32_t bwin_move_win(uint64_t h, int32_t x, int32_t y, int32_t w, int32_t hh) {
-    MoveWindow((HWND)h, x, y, w, hh, TRUE);
+    MoveWindow((HWND)h, bs(x), bs(y), bs(w), bs(hh), TRUE);
     return 1;
 }
 
@@ -516,8 +614,8 @@ void blood_restore_abnormal_exit_async(void) {}
 int32_t bwin_client_size(uint64_t h, int32_t *w, int32_t *hh) {
     RECT r;
     if (!GetClientRect(bw_hwnd(h), &r)) return 0;
-    *w = r.right - r.left;
-    *hh = r.bottom - r.top;
+    *w = bs_back(r.right - r.left);
+    *hh = bs_back(r.bottom - r.top);
     return 1;
 }
 
@@ -677,7 +775,8 @@ int32_t bwin_set_font(uint64_t h, const char *fam, uint64_t fn,
                       int32_t size) {
     wchar_t *w = utf8_to_wide(fam, fn);
     if (!w) return 0;
-    HFONT f = CreateFontW(size > 0 ? -size : -14, 0, 0, 0, FW_NORMAL,
+    int px = size > 0 ? -MulDiv(size, (int)g_dpi, 72) : -MulDiv(9, (int)g_dpi, 72);
+    HFONT f = CreateFontW(px, 0, 0, 0, FW_NORMAL,
                           FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                           CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, w);
@@ -1021,19 +1120,19 @@ int32_t bwin_keydown(int32_t vk) {
 }
 
 int64_t bwin_cursor_x(void) {
-    POINT p; GetCursorPos(&p); return p.x;
+    POINT p; GetCursorPos(&p); return bs_back(p.x);
 }
 
 int64_t bwin_cursor_y(void) {
-    POINT p; GetCursorPos(&p); return p.y;
+    POINT p; GetCursorPos(&p); return bs_back(p.y);
 }
 
 int32_t bwin_screen_w(void) {
-    return GetSystemMetrics(SM_CXSCREEN);
+    return bs_back(GetSystemMetrics(SM_CXSCREEN));
 }
 
 int32_t bwin_screen_h(void) {
-    return GetSystemMetrics(SM_CYSCREEN);
+    return bs_back(GetSystemMetrics(SM_CYSCREEN));
 }
 
 
@@ -1041,6 +1140,7 @@ int32_t bwin_screen_h(void) {
 
 int32_t bwin_win_min_size(uint64_t h, int32_t w, int32_t hh) {
     HWND hwnd = bw_hwnd(h);
+    w = bs(w); hh = bs(hh);
     for (uint32_t i = 0; i < g_minsize_n; i++)
         if (g_minsize[i].hwnd == hwnd) { g_minsize[i].w = w; g_minsize[i].h = hh; return 1; }
     if (g_minsize_n >= MAX_MINSIZE) return 0;
@@ -1055,7 +1155,7 @@ int32_t bwin_win_pos(uint64_t h, int32_t x, int32_t y) {
     HWND hwnd = bw_hwnd(h);
     RECT r;
     GetWindowRect(hwnd, &r);
-    SetWindowPos(hwnd, NULL, x, y, r.right - r.left, r.bottom - r.top,
+    SetWindowPos(hwnd, NULL, bs(x), bs(y), r.right - r.left, r.bottom - r.top,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     return 1;
 }
@@ -1155,7 +1255,7 @@ int32_t bwin_sb_add_panel(uint64_t h, int32_t width) {
     if (!e || e->n >= 15) return 0;
     RECT r;
     GetClientRect(GetParent(hwnd), &r);
-    e->parts[e->n] = width;
+    e->parts[e->n] = bs(width);
     e->n++;
     int32_t total = r.right - r.left;
     int32_t used = 0;
@@ -1310,11 +1410,11 @@ int32_t bwin_lv_sel_rows(uint64_t h, int32_t *out, int32_t cap) {
 
 int32_t bwin_lv_set_col_width(uint64_t h, int32_t col, int32_t w) {
     return SendMessageW(bw_hwnd(h), LVM_SETCOLUMNWIDTH, (WPARAM)col,
-                        MAKELPARAM(w, 0)) ? 1 : 0;
+                        MAKELPARAM(bs(w), 0)) ? 1 : 0;
 }
 
 int32_t bwin_lv_get_col_width(uint64_t h, int32_t col) {
-    return (int32_t)SendMessageW(bw_hwnd(h), LVM_GETCOLUMNWIDTH, (WPARAM)col, 0);
+    return bs_back((int32_t)SendMessageW(bw_hwnd(h), LVM_GETCOLUMNWIDTH, (WPARAM)col, 0));
 }
 
 int32_t bwin_lv_ex(uint64_t h, uint32_t flag, int32_t on) {
@@ -1715,6 +1815,7 @@ int32_t bwin_canvas_op(uint64_t h, uint32_t op, int32_t a, int32_t b,
     BwCanvas *c = canvas_of(bw_hwnd(h), 1);
     if (!c || !c->mem) return 0;
     canvas_resize(c);
+    a = bs(a); b = bs(b); cc = bs(cc); d = bs(d);
     HDC dc = c->mem;
     HPEN pen = CreatePen(PS_SOLID, 1, c->fill);
     HGDIOBJ old = SelectObject(dc, pen);
@@ -1874,7 +1975,7 @@ int32_t bwin_focus_cycle(uint64_t h, int32_t dir) {
 }
 
 int32_t bwin_set_cursor_pos(int32_t x, int32_t y) {
-    return SetCursorPos(x, y) ? 1 : 0;
+    return SetCursorPos(bs(x), bs(y)) ? 1 : 0;
 }
 
 int32_t bwin_set_cursor_shape(uint64_t h, const char *name, uint64_t n) {
