@@ -1,4 +1,5 @@
-"""Console (CLI) screen helpers for the CLS and COLOR statements.
+"""Console (CLI) screen helpers for the CLS, COLOR, LOCATE and INKEY
+statements, plus BEEP and SOUND.
 
 Both statements work on the terminal, never on GUI windows. Colors use
 ANSI SGR sequences; Windows 10+ consoles understand them once virtual
@@ -95,6 +96,97 @@ def clear(out) -> None:
     _enable_vt(out)
     print("\x1b[2J\x1b[H", end="", file=out)
     color(out, _fg, _bg)
+
+
+def locate(out, row: int, col: int | None = None, cursor=None) -> None:
+    """Move the console cursor to a 1-based position, as in QBasic's LOCATE.
+
+    ``LOCATE row[, col[, cursor]]``: omitted slots keep the current
+    position. ``cursor`` follows QBasic — 0 hides the text cursor, 1
+    shows it, and an omitted slot keeps the current visibility.
+    """
+    _enable_vt(out)
+    seq = f"\x1b[{int(row)}"
+    if col is not None:
+        seq += f";{int(col)}"
+    print(seq + "H", end="", file=out)
+    if cursor is not None:
+        show = bool(cursor)
+        print("\x1b[?25h" if show else "\x1b[?25l", end="", file=out)
+
+
+_saved_termios = None
+
+
+def _raw_stdin_enable() -> None:
+    """Switch a POSIX tty to cbreak mode so INKEY sees keys without Enter."""
+    global _saved_termios
+    if sys.platform == "win32" or _saved_termios is not None:
+        return
+    try:
+        if not sys.stdin.isatty():
+            return
+        import atexit
+        import termios
+        _saved_termios = termios.tcgetattr(0)
+        raw = termios.tcgetattr(0)
+        raw[3] &= ~(termios.ECHO | termios.ICANON)
+        raw[6][termios.VMIN] = 0
+        raw[6][termios.VTIME] = 0
+        termios.tcsetattr(0, termios.TCSANOW, raw)
+        atexit.register(_raw_stdin_disable)
+    except Exception:
+        _saved_termios = None
+
+
+def _raw_stdin_disable() -> None:
+    global _saved_termios
+    if _saved_termios is not None:
+        try:
+            import termios
+            termios.tcsetattr(0, termios.TCSANOW, _saved_termios)
+        except Exception:
+            pass
+        _saved_termios = None
+
+
+def inkey(stream=None) -> str:
+    """One pending keystroke, as in QBasic's INKEY$; "" when none pending.
+
+    Never blocks or echoes. On a Windows console it reads the keyboard
+    buffer directly (extended keys arrive as QBasic's two-character
+    codes); on other platforms the terminal is put in cbreak mode on
+    the first call and restored at exit. An explicitly given stream
+    (tests, redirected input) is read without blocking when possible.
+    """
+    if stream is None or stream is sys.stdin:
+        if sys.platform == "win32":
+            try:
+                import msvcrt
+                if not sys.stdin.isatty():
+                    return ""
+                if not msvcrt.kbhit():
+                    return ""
+                ch = msvcrt.getwch()
+                if ch in ("\x00", "\u00e0"):
+                    ch += msvcrt.getwch()
+                return ch
+            except Exception:
+                return ""
+        _raw_stdin_enable()
+        try:
+            import select
+            ready, _, _ = select.select([sys.stdin], [], [], 0)
+            if not ready:
+                return ""
+            data = os.read(sys.stdin.fileno(), 32)
+            return data.decode("utf-8", "replace") if data else ""
+        except Exception:
+            return ""
+    try:
+        return stream.read(1) or ""
+    except Exception:
+        return ""
 
 
 def beep(out) -> None:

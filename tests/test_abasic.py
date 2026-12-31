@@ -1724,3 +1724,58 @@ WIN "w" 200 200 "T"
 ''', tmp_path, monkeypatch)
     assert "w" in interp.gui.windows
     interp._app_command("EXIT", [], None)
+
+
+# ------------------------------------------------------------- LOCATE/INKEY
+
+def test_locate_positions_cursor():
+    interp, text = run("LOCATE 3, 5\nPRINT \"x\"")
+    assert text == "\x1b[3;5Hx\n"
+
+
+def test_locate_row_only_and_cursor_visibility():
+    interp, text = run("LOCATE 7\nPRINT \"y\"\nLOCATE 1, 1, 0\nLOCATE 2, 2, 1")
+    assert "\x1b[7H" in text
+    assert "\x1b[?25l" in text and "\x1b[?25h" in text
+
+
+def test_locate_fractional_position_truncated():
+    interp, text = run("LOCATE 3.0, 5.0\nPRINT \"z\"")
+    assert text == "\x1b[3;5Hz\n"
+
+
+def test_locate_errors():
+    assert run_error("LOCATE")[0] == "ArgumentException"
+    assert run_error("LOCATE 0")[0] == "ArgumentException"
+    assert run_error("LOCATE 1, 0")[0] == "ArgumentException"
+    assert run_error("LOCATE 1, 2, 3, 4")[0] == "ArgumentException"
+    assert run_error('LOCATE "a", 1')[0] == "TypeException"
+
+
+def test_inkey_reads_pending_keystroke():
+    out = io.StringIO()
+    run_source('IF INKEY = "a" THEN\nPRINT "got a"\nENDIF',
+               script_path="t.bas", out=out,
+               stdin=io.StringIO("ab\n"))
+    assert out.getvalue() == "got a\n"
+
+
+def test_inkey_dollar_form_and_call_parens():
+    out = io.StringIO()
+    run_source('DEFSTR k\nk = INKEY$\nIF k <> "" THEN\nPRINT "k="\nENDIF\n'
+               'IF INKEY() = "" THEN\nPRINT "none"\nENDIF',
+               script_path="t.bas", out=out,
+               stdin=io.StringIO("ab\n"))
+    assert out.getvalue() == "k=\n"
+
+
+def test_inkey_empty_when_no_key():
+    out = io.StringIO()
+    run_source('DEFSTR k\nk = INKEY\nPRINT "[" + k + "]"',
+               script_path="t.bas", out=out,
+               stdin=io.StringIO())
+    assert out.getvalue() == "[]\n"
+
+
+def test_inkey_takes_no_arguments():
+    assert run_error('PRINT INKEY(1)')[0] == "ArgumentException"

@@ -654,6 +654,8 @@ class Parser:
                 return ast.CommandStmt(name="COLOR", args=[], line=line)
             if target.name.upper() == "BEEP":
                 return ast.CommandStmt(name="BEEP", args=[], line=line)
+            if target.name.upper() == "LOCATE":
+                return ast.CommandStmt(name="LOCATE", args=[], line=line)
             return ast.ExprStmt(expr=target, line=line)
 
         raise self.error(f"unexpected {self._describe(tok)}")
@@ -832,6 +834,12 @@ class Parser:
         if tok.is_keyword("NULL"):
             self.next()
             return ast.NullLit(line=tok.line)
+        if tok.is_keyword("INKEY", "INKEY$"):
+            self.next()
+            if self.peek().type == "(":
+                self.next()
+                self.expect(")", "')'")
+            return ast.CallExpr(callee="INKEY", args=[], line=tok.line)
         if tok.is_keyword("ME"):
             self.next()
             return ast.NameExpr(name="ME", line=tok.line)
@@ -847,6 +855,11 @@ class Parser:
             return self.parse_list_literal()
         if tok.type == "{":
             return self.parse_dict_literal()
+        if tok.type == "IDENT" and tok.value.upper() in ("INKEY", "INKEY$"):
+            self.next()
+            if self.peek().type == "(":
+                return ast.NameExpr(name="INKEY", line=tok.line)
+            return ast.CallExpr(callee="INKEY", args=[], line=tok.line)
         if tok.type == "IDENT":
             self.next()
             return ast.NameExpr(name=tok.value, line=tok.line)

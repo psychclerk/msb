@@ -265,7 +265,7 @@ class Runtime:
     # ------------------------------------------------------------ functions
     def func(self, name, args, line=0):
         upper = name.upper()
-        if upper in GUI_FUNCTIONS:
+        if upper in GUI_FUNCTIONS or upper == "INKEY":
             wrapped = [ast.Arg(name=None, value=_lit(v)) for v in args]
             return self.interp.call_function(upper, wrapped, line,
                                              self.interp.global_scope)

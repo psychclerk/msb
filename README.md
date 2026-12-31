@@ -204,6 +204,42 @@ PRINT "plain again"
 | 6     | brown | 14    | yellow |
 | 7     | light gray | 15 | white |
 
+### Console cursor and keys: LOCATE and INKEY
+
+**LOCATE** moves the console cursor to a 1-based position, as in QBasic:
+`LOCATE row[, col[, cursor]]`. An omitted slot keeps the current
+position, and the optional third argument hides (0) or shows (1) the
+text cursor:
+
+```basic
+CLS
+LOCATE 5, 10, 0            ' row 5, column 10, cursor hidden
+PRINT "positioned"
+LOCATE 20, 1               ' bottom area, cursor visibility unchanged
+PRINT "press a key..."
+LOCATE 20, 18, 1
+```
+
+**INKEY** (also written `INKEY$`, as in QBasic) reads one pending
+keystroke from the console keyboard without waiting or echoing — the
+empty string when no key was pressed. Arrow and function keys arrive
+as extended codes: two characters on Windows, escape sequences
+elsewhere. It never blocks, so it powers game loops:
+
+```basic
+DEFSTR k
+PRINT "press Q to quit"
+WHILE TRUE
+    k = INKEY
+    IF k = "q" OR k = "Q" THEN
+        END
+    ENDIF
+    IF k <> "" THEN
+        PRINT "you pressed " + k
+    ENDIF
+ENDWHILE
+```
+
 ### Sound: BEEP and SOUND
 
 **BEEP** plays a short beep (the terminal bell), like QBasic:

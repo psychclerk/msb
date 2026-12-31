@@ -801,6 +801,23 @@ class Interpreter:
             else:
                 console.color(self.out, fg, bg)
             return
+        if name == "LOCATE":
+            from . import console
+            if len(args) > 3:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    "LOCATE takes at most 3 arguments (row, column, cursor)",
+                    line)
+            row = _locate_arg(args[0], "row", line) if len(args) >= 1 else None
+            col = _locate_arg(args[1], "column", line) \
+                if len(args) >= 2 else None
+            if row is None:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    "LOCATE needs a row: LOCATE 10, 1", line)
+            cursor = args[2] if len(args) >= 3 else None
+            console.locate(self.out, row, col, cursor)
+            return
         if name == "MESSAGEBOX":
             self.ensure_gui(line).messagebox(args, line)
             return
@@ -1220,6 +1237,12 @@ class Interpreter:
             task_module = self.modules.get("TASK")
             values = [self.eval_arg(a, scope) for a in args]
             return task_module.call("AWAIT", values, line)
+        if upper == "INKEY" or upper == "INKEY$":
+            if args:
+                raise RuntimeAbasicError(
+                    "ArgumentException", "INKEY takes no arguments", line)
+            from . import console
+            return console.inkey(self.stdin)
         if upper in GUI_FUNCTIONS:
             return self.gui_function(upper, args, line, scope)
         try:
@@ -1791,6 +1814,24 @@ def _color_arg(value, what: str, line) -> int | None:
         raise RuntimeAbasicError(
             "ArgumentException",
             f"COLOR {what} must be between 0 and 255, got {value}", line)
+    return value
+
+
+def _locate_arg(value, what: str, line) -> int | None:
+    """Validate one LOCATE argument: a 1-based screen position."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        else:
+            raise RuntimeAbasicError(
+                "TypeException",
+                f"LOCATE {what} must be an INTEGER", line)
+    if value < 1:
+        raise RuntimeAbasicError(
+            "ArgumentException",
+            f"LOCATE {what} must be at least 1, got {value}", line)
     return value
 
 

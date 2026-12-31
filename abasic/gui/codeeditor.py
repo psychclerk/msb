@@ -56,7 +56,7 @@ ABASIC_KEYWORDS = {"DEFINT", "DEFNUM", "DEFSTR", "DEFBOOL", "DEFLIST",
 ABASIC_GLOBALS = set(BUILTIN_NAMES) | {"PI", "E"}
 
 # Console statements usable as bare words.
-ABASIC_CONSOLE = {"CLS", "COLOR", "BEEP", "SOUND"}
+ABASIC_CONSOLE = {"CLS", "COLOR", "BEEP", "SOUND", "LOCATE"}
 
 # Special objects whose members are API.
 ABASIC_SPECIAL = {"EVENT", "ERR", "MOUSE", "APP", "ERR"}
