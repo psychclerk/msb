@@ -112,6 +112,20 @@ pub service Bwin default Bwin.Shim {
     fn set_cursor_pos(x: i32, y: i32) -> i32;
     fn set_cursor_shape(h: u64, name: [u8]) -> i32;
     fn screen_h() -> i32;
+    fn tab_page(h: u64, idx: i32) -> u64;
+    fn tab_delete(h: u64, idx: i32) -> i32;
+    fn edit_cmd(h: u64, msg: u32, wp: u32) -> i32;
+    fn edit_getmodify(h: u64) -> i32;
+    fn edit_sel(h: u64) -> i64;
+    fn edit_find_at(h: u64, text: [u8], at: i32, caseflag: i32) -> i64;
+    fn edit_replace(h: u64, start: i32, end: i32, text: [u8]) -> i32;
+    fn edit_linecol(h: u64) -> i64;
+    fn edit_linecount(h: u64) -> i32;
+    fn edit_line(h: u64, idx: i32, mut out: [u8]) -> i64;
+    fn image_load(h: u64, path: [u8]) -> i32;
+    fn color_pick(h: u64, cur: u32) -> i64;
+    fn file_pick(h: u64, mut out: [u8]) -> i32;
+    fn win_drop(h: u64, on: i32) -> i32;
 }
 
 /// The Win32 shim bindings themselves; on non-Windows the shim's stubs return 0.
@@ -222,6 +236,20 @@ priv shareable extern service BwinNative {
     fn set_cursor_pos(x: i32, y: i32) -> i32 = "bwin_set_cursor_pos";
     fn set_cursor_shape(h: u64, name: [u8]) -> i32 = "bwin_set_cursor_shape";
     fn screen_h() -> i32 = "bwin_screen_h";
+    fn tab_page(h: u64, idx: i32) -> u64 = "bwin_tab_page";
+    fn tab_delete(h: u64, idx: i32) -> i32 = "bwin_tab_delete";
+    fn edit_cmd(h: u64, msg: u32, wp: u32) -> i32 = "bwin_edit_cmd";
+    fn edit_getmodify(h: u64) -> i32 = "bwin_edit_getmodify";
+    fn edit_sel(h: u64) -> i64 = "bwin_edit_sel";
+    fn edit_find_at(h: u64, text: [u8], at: i32, caseflag: i32) -> i64 = "bwin_edit_find_at";
+    fn edit_replace(h: u64, start: i32, end: i32, text: [u8]) -> i32 = "bwin_edit_replace";
+    fn edit_linecol(h: u64) -> i64 = "bwin_edit_linecol";
+    fn edit_linecount(h: u64) -> i32 = "bwin_edit_linecount";
+    fn edit_line(h: u64, idx: i32, mut out: [u8]) -> i64 = "bwin_edit_line";
+    fn image_load(h: u64, path: [u8]) -> i32 = "bwin_image_load";
+    fn color_pick(h: u64, cur: u32) -> i64 = "bwin_color_pick";
+    fn file_pick(h: u64, mut out: [u8]) -> i32 = "bwin_file_pick";
+    fn win_drop(h: u64, on: i32) -> i32 = "bwin_win_drop";
 }
 
 /// The default layer: on Windows, calls the shim; elsewhere every op
@@ -532,6 +560,48 @@ pub layer Bwin.Shim: Bwin needs { BwinNative } {
     }
     fn toast(text: [u8], title: [u8], ms: i32) -> i32 {
         shim_toast(text, title, ms)
+    }
+    fn tab_page(h: u64, idx: i32) -> u64 {
+        shim_tab_page(h, idx)
+    }
+    fn tab_delete(h: u64, idx: i32) -> i32 {
+        shim_tab_delete(h, idx)
+    }
+    fn edit_cmd(h: u64, msg: u32, wp: u32) -> i32 {
+        shim_edit_cmd(h, msg, wp)
+    }
+    fn edit_getmodify(h: u64) -> i32 {
+        shim_edit_getmodify(h)
+    }
+    fn edit_sel(h: u64) -> i64 {
+        shim_edit_sel(h)
+    }
+    fn edit_find_at(h: u64, text: [u8], at: i32, caseflag: i32) -> i64 {
+        shim_edit_find_at(h, text, at, caseflag)
+    }
+    fn edit_replace(h: u64, start: i32, end: i32, text: [u8]) -> i32 {
+        shim_edit_replace(h, start, end, text)
+    }
+    fn edit_linecol(h: u64) -> i64 {
+        shim_edit_linecol(h)
+    }
+    fn edit_linecount(h: u64) -> i32 {
+        shim_edit_linecount(h)
+    }
+    fn edit_line(h: u64, idx: i32, mut out: [u8]) -> i64 {
+        shim_edit_line(h, idx, mut out)
+    }
+    fn image_load(h: u64, path: [u8]) -> i32 {
+        shim_image_load(h, path)
+    }
+    fn color_pick(h: u64, cur: u32) -> i64 {
+        shim_color_pick(h, cur)
+    }
+    fn file_pick(h: u64, mut out: [u8]) -> i32 {
+        shim_file_pick(h, mut out)
+    }
+    fn win_drop(h: u64, on: i32) -> i32 {
+        shim_win_drop(h, on)
     }
     fn focus_cycle(h: u64, dir: i32) -> i32 {
         shim_focus_cycle(h, dir)
@@ -968,4 +1038,62 @@ priv fn shim_list_insert(h: u64, idx: i32, text: [u8]) -> i32 needs { BwinNative
 priv fn shim_progress_bar_of(win: u64) -> u64 needs { BwinNative } {
     if !(std.os.target() is .Windows) { return 0u64 }
     provide { BwinNative } { BwinNative.progress_bar_of(win) }
+}
+priv fn shim_tab_page(h: u64, idx: i32) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.tab_page(h, idx) }
+}
+priv fn shim_image_load(h: u64, path: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.image_load(h, path) }
+}
+priv fn shim_color_pick(h: u64, cur: u32) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return -1 }
+    provide { BwinNative } { BwinNative.color_pick(h, cur) }
+}
+priv fn shim_file_pick(h: u64, mut out: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.file_pick(h, mut out) }
+}
+priv fn shim_win_drop(h: u64, on: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.win_drop(h, on) }
+}
+priv fn shim_tab_delete(h: u64, idx: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tab_delete(h, idx) }
+}
+
+priv fn shim_edit_cmd(h: u64, msg: u32, wp: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.edit_cmd(h, msg, wp) }
+}
+priv fn shim_edit_getmodify(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.edit_getmodify(h) }
+}
+priv fn shim_edit_sel(h: u64) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0i64 }
+    provide { BwinNative } { BwinNative.edit_sel(h) }
+}
+priv fn shim_edit_find_at(h: u64, text: [u8], at: i32, caseflag: i32) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return -1 }
+    provide { BwinNative } { BwinNative.edit_find_at(h, text, at, caseflag) }
+}
+priv fn shim_edit_replace(h: u64, start: i32, end: i32, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.edit_replace(h, start, end, text) }
+}
+
+priv fn shim_edit_linecol(h: u64) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0i64 }
+    provide { BwinNative } { BwinNative.edit_linecol(h) }
+}
+priv fn shim_edit_linecount(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.edit_linecount(h) }
+}
+priv fn shim_edit_line(h: u64, idx: i32, mut out: [u8]) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return -1 }
+    provide { BwinNative } { BwinNative.edit_line(h, idx, mut out) }
 }

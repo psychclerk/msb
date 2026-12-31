@@ -31,6 +31,7 @@ __asm__(".text\n.globl __chkstk\n__chkstk:\n  jmp ___chkstk_ms\n");
 #endif
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
 #include <commdlg.h>
 
 #include <stdint.h>
@@ -48,6 +49,7 @@ __asm__(".text\n.globl __chkstk\n__chkstk:\n  jmp ___chkstk_ms\n");
 #define EV_CLOSE     6
 #define EV_SELECT    7
 #define EV_DBLCLICK  8
+#define EV_DROP      9
 
 #define MAX_TEXT 1024
 #define MAX_MINSIZE 32
@@ -190,6 +192,17 @@ static LRESULT CALLBACK bw_wndproc(HWND hwnd, UINT msg, WPARAM wp,
     case WM_TIMER:
         queue_event(EV_TICK, (uint32_t)wp, 0, "");
         return 0;
+    case WM_DROPFILES: {
+        HDROP d = (HDROP)wp;
+        wchar_t fpath[MAX_PATH];
+        if (DragQueryFileW(d, 0, fpath, MAX_PATH)) {
+            char utf[MAX_TEXT];
+            wide_to_utf8(fpath, utf, MAX_TEXT);
+            queue_event(EV_DROP, (uint32_t)(uintptr_t)hwnd, 0, utf);
+        }
+        DragFinish(d);
+        return 0;
+    }
     case WM_HOTKEY:
         queue_event(EV_HOTKEY, (uint32_t)wp, 0, "");
         return 0;
@@ -247,6 +260,11 @@ static const wchar_t *ctl_class(uint32_t kind) {
     case 6:  return L"BUTTON";                    /* wRadiobutton */
     case 7:  return L"LISTBOX";                   /* wListbox */
     case 8:  return L"COMBOBOX";                  /* wCombobox */
+    case 30: return L"STATIC";                    /* wTab page panel */
+    case 31: return L"EDIT";                      /* wMarkdown (text engine) */
+    case 32: return L"BUTTON";                    /* wColorPicker */
+    case 33: return L"BUTTON";                    /* wFilePicker */
+    case 34: return L"STATIC";                    /* wImage */
     case 9:  return TRACKBAR_CLASSW;              /* wSlider */
     case 10: return PROGRESS_CLASSW;              /* wProgressbar */
     case 11: return L"BUTTON";                    /* wPanel (groupbox) */
@@ -311,6 +329,12 @@ static uint32_t ctl_style(uint32_t kind) {
                   | ES_AUTOHSCROLL;
     case 27: return WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP;
     case 29: return WS_CHILD | WS_VISIBLE | WS_BORDER;
+    case 30: return WS_CHILD;
+    case 31: return WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL
+                  | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY;
+    case 32:
+    case 33: return WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON;
+    case 34: return WS_CHILD | WS_VISIBLE | SS_BITMAP;
     default: return WS_CHILD | WS_VISIBLE;
     }
 }
@@ -1872,6 +1896,226 @@ int32_t bwin_set_cursor_shape(uint64_t h, const char *name, uint64_t n) {
     return 1;
 }
 
+/* --- code editor primitives ---------------------------------------------- */
+
+/* Generic edit-control command (WM_CUT/WM_COPY/WM_PASTE/WM_CLEAR/EM_UNDO/
+   EM_SETMODIFY/EM_SETREADONLY): `msg` is the message, `wp` its wParam. */
+int32_t bwin_edit_cmd(uint64_t h, uint32_t msg, uint32_t wp) {
+    SendMessageW(bw_hwnd(h), (UINT)msg, (WPARAM)wp, 0);
+    return 1;
+}
+
+int32_t bwin_edit_getmodify(uint64_t h) {
+    return (int32_t)SendMessageW(bw_hwnd(h), EM_GETMODIFY, 0, 0);
+}
+
+/* Selection as (start << 32) | end. */
+int64_t bwin_edit_sel(uint64_t h) {
+    LONG start = 0;
+    LONG end = 0;
+    SendMessageW(bw_hwnd(h), EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
+    return ((int64_t)start << 32) | (int64_t)(uint32_t)end;
+}
+
+/* Case-insensitive (or -sensitive) search from `at`; returns the char
+   offset or -1. Does not change the selection. */
+int64_t bwin_edit_find_at(uint64_t h, const char *t, uint64_t n,
+                          int32_t at, int32_t caseflag) {
+    wchar_t *w = utf8_to_wide(t, n);
+    if (!w) return -1;
+    HWND hwnd = bw_hwnd(h);
+    int wl = GetWindowTextLengthW(hwnd);
+    wchar_t *buf = (wchar_t *)HeapAlloc(GetProcessHeap(), 0,
+                    (size_t)(wl + 1) * sizeof(wchar_t));
+    if (!buf) { HeapFree(GetProcessHeap(), 0, w); return -1; }
+    GetWindowTextW(hwnd, buf, wl + 1);
+    if (at < 0) at = 0;
+    if (at > wl) at = wl;
+    size_t wl2 = wcslen(w);
+    int64_t found = -1;
+    for (int i = at; (int64_t)i + (int64_t)wl2 <= wl; i++) {
+        int eq = 1;
+        for (size_t j = 0; j < wl2; j++) {
+            wchar_t a = buf[i + (int)j];
+            wchar_t b = w[j];
+            if (caseflag ? (a != b) : (towlower(a) != towlower(b))) {
+                eq = 0;
+                break;
+            }
+        }
+        if (eq) { found = i; break; }
+    }
+    HeapFree(GetProcessHeap(), 0, buf);
+    HeapFree(GetProcessHeap(), 0, w);
+    return found;
+}
+
+/* Replace [start, end) with t (end < 0 means "to the end of t"); uses
+   EM_SETSEL + EM_REPLACESEL so undo history stays consistent. */
+int32_t bwin_edit_replace(uint64_t h, int32_t start, int32_t end,
+                          const char *t, uint64_t n) {
+    wchar_t *w = utf8_to_wide(t, n);
+    if (!w) return 0;
+    HWND hwnd = bw_hwnd(h);
+    if (end < start) end = start + (int32_t)wcslen(w);
+    SendMessageW(hwnd, EM_SETSEL, (WPARAM)start, (LPARAM)end);
+    SendMessageW(hwnd, EM_REPLACESEL, TRUE, (LPARAM)w);
+    HeapFree(GetProcessHeap(), 0, w);
+    return 1;
+}
+
+/* Current position as (line << 32) | column, both 0-based. */
+int64_t bwin_edit_linecol(uint64_t h) {
+    HWND hwnd = bw_hwnd(h);
+    LONG start = 0;
+    LONG end = 0;
+    SendMessageW(hwnd, EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
+    int line = (int)SendMessageW(hwnd, EM_LINEFROMCHAR, (WPARAM)start, 0);
+    int linestart = (int)SendMessageW(hwnd, EM_LINEINDEX, (WPARAM)line, 0);
+    return ((int64_t)line << 32) | (int64_t)(uint32_t)(start - linestart);
+}
+
+int32_t bwin_edit_linecount(uint64_t h) {
+    return (int32_t)SendMessageW(bw_hwnd(h), EM_GETLINECOUNT, 0, 0);
+}
+
+/* Line text (no newline), utf-8; returns the length or -1 out of range. */
+int64_t bwin_edit_line(uint64_t h, int32_t idx, char *out, uint64_t cap) {
+    HWND hwnd = bw_hwnd(h);
+    int linestart = (int)SendMessageW(hwnd, EM_LINEINDEX, (WPARAM)idx, 0);
+    if (linestart < 0) return -1;
+    int linelen = (int)SendMessageW(hwnd, EM_LINELENGTH, (WPARAM)linestart, 0);
+    if (linelen < 0) return -1;
+    wchar_t *buf = (wchar_t *)HeapAlloc(GetProcessHeap(), 0,
+                    (size_t)(linelen + 2) * sizeof(wchar_t));
+    if (!buf) return -1;
+    buf[0] = (wchar_t)linelen;
+    int got = (int)SendMessageW(hwnd, EM_GETLINE, (WPARAM)idx, (LPARAM)buf);
+    if (got < 0) got = 0;
+    buf[got] = 0;
+    int n = wide_to_utf8(buf, out, cap);
+    HeapFree(GetProcessHeap(), 0, buf);
+    return n;
+}
+
+/* --- tab pages, image, pickers, drag&drop -------------------------------- */
+
+typedef struct GpBitmap_ GpBitmap;
+typedef struct GpImage_ GpImage;
+typedef uint32_t ARGB;
+typedef struct {
+    uint32_t GdiplusVersion;
+    void    *DebugEventCallback;
+    int      SuppressBackgroundThread;
+    int      SuppressExternalCodecs;
+} BwGdiplusStartupInput;
+__declspec(dllimport) int WINAPI GdiplusStartup(ULONG_PTR *token,
+                                                const BwGdiplusStartupInput *in,
+                                                void *out);
+__declspec(dllimport) void WINAPI GdiplusShutdown(ULONG_PTR token);
+__declspec(dllimport) int WINAPI GdipCreateBitmapFromFile(const wchar_t *fn,
+                                                          GpBitmap **bmp);
+__declspec(dllimport) int WINAPI GdipCreateHBITMAPFromBitmap(GpBitmap *bmp,
+                                                             HBITMAP *out,
+                                                             ARGB bg);
+__declspec(dllimport) void WINAPI GdipDisposeImage(GpImage *img);
+
+static ULONG_PTR g_gdip_token;
+static int g_gdip_ready;
+
+static int bw_gdiplus_init(void) {
+    if (g_gdip_ready) return 1;
+    BwGdiplusStartupInput in;
+    memset(&in, 0, sizeof(in));
+    in.GdiplusVersion = 1;
+    if (GdiplusStartup(&g_gdip_token, &in, NULL) != 0) return 0;
+    g_gdip_ready = 1;
+    return 1;
+}
+
+int32_t bwin_tab_delete(uint64_t h, int32_t idx) {
+    return SendMessageW(bw_hwnd(h), TCM_DELETEITEM, (WPARAM)idx, 0) ? 1 : 0;
+}
+
+/* Create the page panel for tab page idx, positioned over the tab's
+   display area (TCM_ADJUSTRECT gives it in client coordinates). */
+uint64_t bwin_tab_page(uint64_t h, int32_t idx) {
+    HWND tab = bw_hwnd(h);
+    RECT disp;
+    GetClientRect(tab, &disp);
+    RECT r = { 0, 0, 0, 0 };
+    SendMessageW(tab, TCM_ADJUSTRECT, FALSE, (LPARAM)&r);
+    OffsetRect(&r, disp.left, disp.top);
+    IntersectRect(&disp, &disp, &r);
+    int w = disp.right - disp.left;
+    int hh = disp.bottom - disp.top;
+    if (w < 0) w = 0;
+    if (hh < 0) hh = 0;
+    HWND page = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_CLIPSIBLINGS,
+                                disp.left, disp.top, w, hh, tab, NULL,
+                                GetModuleHandleW(NULL), NULL);
+    if (!page) return 0;
+    (void)idx;
+    return (uint64_t)(uintptr_t)page;
+}
+
+/* Load an image file (PNG/JPEG/BMP via GDI+) and show it in a static. */
+int32_t bwin_image_load(uint64_t h, const char *path, uint64_t pn) {
+    if (!bw_gdiplus_init()) return 0;
+    wchar_t *w = utf8_to_wide(path, pn);
+    if (!w) return 0;
+    GpBitmap *bmp = NULL;
+    int ok = 0;
+    if (GdipCreateBitmapFromFile(w, &bmp) == 0 && bmp) {
+        HBITMAP hb = NULL;
+        if (GdipCreateHBITMAPFromBitmap(bmp, &hb, 0x00FFFFFF) == 0 && hb) {
+            SendMessageW(bw_hwnd(h), STM_SETIMAGE, IMAGE_BITMAP,
+                         (LPARAM)hb);
+            ok = 1;
+        }
+        GdipDisposeImage((GpImage *)bmp);
+    }
+    HeapFree(GetProcessHeap(), 0, w);
+    return ok;
+}
+
+/* Colour picker dialog; returns the chosen COLORREF or -1 on cancel. */
+int64_t bwin_color_pick(uint64_t parent, uint32_t cur) {
+    static COLORREF cust[16];
+    CHOOSECOLORW cc;
+    memset(&cc, 0, sizeof(cc));
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = bw_hwnd(parent);
+    cc.lpCustColors = cust;
+    cc.rgbResult = cur;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) return -1;
+    return (int64_t)cc.rgbResult;
+}
+
+/* Open-file dialog; writes the chosen path and returns 1, or 0 on cancel. */
+int32_t bwin_file_pick(uint64_t parent, char *out, uint64_t cap) {
+    wchar_t fpath[MAX_PATH];
+    OPENFILENAMEW ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    fpath[0] = 0;
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = bw_hwnd(parent);
+    ofn.lpstrFilter = L"All files (*.*)\0*.*\0\0";
+    ofn.lpstrFile = fpath;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST;
+    if (!GetOpenFileNameW(&ofn)) return 0;
+    int n = wide_to_utf8(fpath, out, cap);
+    return n >= 0 ? 1 : 0;
+}
+
+/* Enable/disable file drag & drop for a window (WM_DROPFILES -> EV_DROP). */
+int32_t bwin_win_drop(uint64_t h, int32_t on) {
+    DragAcceptFiles(bw_hwnd(h), on ? TRUE : FALSE);
+    return 1;
+}
+
 
 #else  /* !_WIN32 - non-Windows builds get failing stubs */
 
@@ -2036,6 +2280,20 @@ int32_t bwin_toast(const char *text, uint64_t tn, const char *title, uint64_t it
 int32_t bwin_focus_cycle(uint64_t h, int32_t dir) { (void)h; (void)dir; return 0; }
 int32_t bwin_set_cursor_pos(int32_t x, int32_t y) { (void)x; (void)y; return 0; }
 int32_t bwin_set_cursor_shape(uint64_t h, const char *name, uint64_t n) { (void)h; (void)name; (void)n; return 0; }
+uint64_t bwin_tab_page(uint64_t h, int32_t idx) { (void)h; (void)idx; return 0; }
+int32_t bwin_tab_delete(uint64_t h, int32_t idx) { (void)h; (void)idx; return 0; }
+int32_t bwin_image_load(uint64_t h, const char *path, uint64_t pn) { (void)h; (void)path; (void)pn; return 0; }
+int64_t bwin_color_pick(uint64_t parent, uint32_t cur) { (void)parent; (void)cur; return -1; }
+int32_t bwin_file_pick(uint64_t parent, char *out, uint64_t cap) { (void)parent; (void)out; (void)cap; return 0; }
+int32_t bwin_win_drop(uint64_t h, int32_t on) { (void)h; (void)on; return 0; }
+int32_t bwin_edit_cmd(uint64_t h, uint32_t msg, uint32_t wp) { (void)h; (void)msg; (void)wp; return 0; }
+int32_t bwin_edit_getmodify(uint64_t h) { (void)h; return 0; }
+int64_t bwin_edit_sel(uint64_t h) { (void)h; return 0; }
+int64_t bwin_edit_find_at(uint64_t h, const char *t, uint64_t n, int32_t at, int32_t cf) { (void)h; (void)t; (void)n; (void)at; (void)cf; return -1; }
+int32_t bwin_edit_replace(uint64_t h, int32_t st, int32_t en, const char *t, uint64_t n) { (void)h; (void)st; (void)en; (void)t; (void)n; return 0; }
+int64_t bwin_edit_linecol(uint64_t h) { (void)h; return 0; }
+int32_t bwin_edit_linecount(uint64_t h) { (void)h; return 0; }
+int64_t bwin_edit_line(uint64_t h, int32_t idx, char *out, uint64_t cap) { (void)h; (void)idx; (void)out; (void)cap; return -1; }
 
 
 #endif

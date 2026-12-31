@@ -860,6 +860,7 @@ fn Interp.exec_command(mut it: Interp, prog: view Program, name: str,
         || upper == "INSERTMENUITEM" || upper == "REMOVEMENUITEM"
         || upper == "SETMENULABEL" || upper == "SETMENUCHECKED"
         || upper == "SETWINMINSIZE" || upper == "SETWINICON"
+        || upper == "SETWINDROP"
         || upper == "SETTOOLTIP" || upper == "SETCONTEXTMENU"
         || upper == "SETDOCK" || upper == "SETANCHOR"
         || upper == "FILLCOLOR" || upper == "LOADIMAGE" || upper == "SHOWIMAGE"
