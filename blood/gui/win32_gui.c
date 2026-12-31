@@ -1088,9 +1088,12 @@ int64_t bwin_clip_get(char *out, uint64_t cap) {
 
 /* --- event queue --- */
 
+int32_t bwin_pump(void);
+
 int64_t bwin_next_event(uint32_t *kind, uint32_t *a, uint32_t *b,
                         char *text, uint64_t cap) {
-    if (g_qcount == 0) return 0;
+    bwin_pump();
+    if (g_qcount == 0) return -1;
     BwEvent *ev = &g_queue[g_qhead];
     *kind = ev->kind;
     *a = ev->a;
@@ -2363,7 +2366,7 @@ int64_t bwin_clip_get(char *out, uint64_t cap) {
 }
 int64_t bwin_next_event(uint32_t *k, uint32_t *a, uint32_t *b,
                         char *text, uint64_t cap) {
-    (void)k; (void)a; (void)b; if (cap) text[0] = 0; return 0;
+    (void)k; (void)a; (void)b; if (cap) text[0] = 0; return -1;
 }
 int32_t bwin_pending_close(uint64_t h) { (void)h; return 0; }
 void bwin_request_quit(void) {}

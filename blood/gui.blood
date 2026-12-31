@@ -335,7 +335,7 @@ pub fn gui_wait(mut it: Interp, prog: view Program)       needs { std.sys.Clock,
         let a: u32 = 0
         let b: u32 = 0
         let got = Bwin.next_event(mut kind, mut a, mut b, mut text)
-        if got == 0 {
+        if got < 0 {
             Bwin.wait_input(10)
             continue
         }
