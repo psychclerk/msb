@@ -525,7 +525,15 @@ uint64_t bwin_create_control(uint64_t parent, uint32_t kind,
 }
 
 int32_t bwin_set_text(uint64_t h, const char *t, uint64_t n) {
-    wchar_t *w = utf8_to_wide(t, n);
+    char *x = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)(n * 2 + 1));
+    if (!x) return 0;
+    uint64_t j = 0;
+    for (uint64_t i = 0; i < n; i++) {
+        if (t[i] == '\n' && (i == 0 || t[i-1] != '\r')) x[j++] = '\r';
+        x[j++] = t[i];
+    }
+    wchar_t *w = utf8_to_wide(x, j);
+    HeapFree(GetProcessHeap(), 0, x);
     if (!w) return 0;
     int ok = SetWindowTextW(bw_hwnd(h), w);
     HeapFree(GetProcessHeap(), 0, w);
@@ -539,6 +547,15 @@ int64_t bwin_get_text(uint64_t h, char *out, uint64_t cap) {
                     (size_t)(wl + 1) * sizeof(wchar_t));
     if (!w) { if (cap) out[0] = 0; return 0; }
     GetWindowTextW(bw_hwnd(h), w, wl + 1);
+    int j = 0;
+    for (int i = 0; w[i]; i++) {
+        if (w[i] == L'\r') {
+            if (w[i+1] == L'\n') continue;
+            w[i] = L'\n';
+        }
+        w[j++] = w[i];
+    }
+    w[j] = 0;
     int n = wide_to_utf8(w, out, cap);
     HeapFree(GetProcessHeap(), 0, w);
     return n;

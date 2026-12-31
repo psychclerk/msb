@@ -261,9 +261,12 @@ fn Interp.pop_scope(mut it: Interp) {
     }
 }
 
-/// Write output (PRINT); the caller flushes it to stdout.
-fn Interp.emit(mut it: Interp, move text: str) {
-    it.out.push(text)
+/// Write output (PRINT); streamed to stdout immediately so long-running
+/// scripts show progress instead of staying silent until exit.
+fn Interp.emit(mut it: Interp, move text: str)
+        needs { std.sys.Stdio } {
+    let _ = it
+    std.sys.Stdio.write_out("${text}\n") catch { _ => () }
 }
 
 /// Byte index of the first needle occurrence, -1 when missing.
