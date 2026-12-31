@@ -125,6 +125,9 @@ pub struct GuiState {
     progress_bar: Map<str, u64>
     // layout containers
     layout_dir: Map<str, str>
+    // running stacked offset per container (vbox y / hbox x), so mixed
+    // natural heights stack without overlaps
+    layout_ofs: Map<str, i64>
     // window name -> file drop handler (SETWINDROP)
     drop_of: Map<str, str>
 }
@@ -136,7 +139,7 @@ pub fn GuiState.new() -> GuiState {
         timer_of: Map.new(), ctrl_ids: Map.new(), next_id: 1,
         last_parent: "", props: Map.new(), kids: Map.new(),
         tree_items: Map.new(), progress: Map.new(), drop_of: Map.new(),
-        progress_bar: Map.new(), layout_dir: Map.new()
+        progress_bar: Map.new(), layout_dir: Map.new(), layout_ofs: Map.new()
     }
 }
 
@@ -2308,20 +2311,19 @@ fn gui_place_in_container(mut it: Interp, parent: str, kind: u32,
     let cw: i32 = 0
     let ch: i32 = 0
     let _ = Bwin.client_size(phwnd, mut cw, mut ch)
-    let n = it.gui.kids.get_str(parent) catch { std.NotFound => std.buf.new<str>() }
-    let count = n.len().to_i64()
     let spv = gui_prop_int(mut it, parent, "SPACING", 4)?
     let sp = if spv > 0 { spv } else { 4 }
+    // resume at the offset left by the previous sibling so mixed natural
+    // heights stack without overlaps or gaps
+    let ofs = it.gui.layout_ofs.get_str(parent) catch { std.NotFound => 4 }
     if pk == 18 {
-        let y2 = 4 + count * (gui_natural_h(kind) + sp)
-        let w2 = if w > 0 { w } else { cw.to_i64() - 8 }
         let h2 = if h > 0 { h } else { gui_natural_h(kind) }
-        (4, y2, w2, h2)
+        it.gui.layout_ofs.insert(parent, ofs + h2 + sp)
+        (4, ofs, if w > 0 { w } else { cw.to_i64() - 8 }, h2)
     } else {
-        let x2 = 4 + count * (gui_natural_w(kind) + sp)
-        let h2 = if h > 0 { h } else { ch.to_i64() - 8 }
         let w2 = if w > 0 { w } else { gui_natural_w(kind) }
-        (x2, 4, w2, h2)
+        it.gui.layout_ofs.insert(parent, ofs + w2 + sp)
+        (ofs, 4, w2, if h > 0 { h } else { ch.to_i64() - 8 })
     }
 }
 
