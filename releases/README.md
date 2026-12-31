@@ -11,9 +11,8 @@ at commit 6e23e45). Statically linked — no Python, wxPython or other
 runtime needed.
 
 ```
-sha256 7c02c404c17b541eedd936afbbfe2a9a13f4c1ef3e3c215786c980823f190484
+sha256 d070d8ec7db8090350ef48da99e3a151edae380f6f2f9541d2f811db22f937b3
 ```
 
 Run: `abasic.exe script.bas` (add `--show` for GUI scripts that end with
-`WAIT`). The full GUI suite (`examples/test.bas`) passes 412/412 on this
-build.
+`WAIT`). The full GUI suite (`examples/test.bas`) passes 412/412 on this build.
