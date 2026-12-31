@@ -1,7 +1,7 @@
 /// Interpreter tests: parse+run ABasic snippets and check PRINT output.
 namespace abasic
 
-fn run_text(move src: str) -> Vec<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err, ParseFail, LexFail } {
+fn run_text(move src: str) -> Vec<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err, ParseFail, LexFail } {
     let parsed = parse_with_lines(src)?
     let prog = build_program(move parsed.0, parsed.1)
     let it = Interp.new()
@@ -23,7 +23,7 @@ pub struct RunErr {
     err_msg: str
 }
 
-fn run_text_err(move src: str) -> RunErr needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { ParseFail, LexFail } {
+fn run_text_err(move src: str) -> RunErr needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { ParseFail, LexFail } {
     let parsed = parse_with_lines(src)?
     let prog = build_program(move parsed.0, parsed.1)
     let it = Interp.new()
@@ -41,7 +41,7 @@ fn run_text_err(move src: str) -> RunErr needs { std.sys.Clock, std.sys.Env, std
 }
 
 test "arithmetic and precedence" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("DEFINT x\nx = 2 + 3 * 4\nPRINT x")?
         assert out[0] == "14"
         let out = run_text("PRINT (2 + 3) * 4")?
@@ -54,7 +54,7 @@ test "arithmetic and precedence" {
 }
 
 test "division makes a number" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT 7 / 2")?
         assert out[0] == "3.5"
         let out = run_text("PRINT 10 MOD 3")?
@@ -63,7 +63,7 @@ test "division makes a number" {
 }
 
 test "number formatting" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT 2.5")?
         assert out[0] == "2.5"
         let out = run_text("PRINT 4.0 * 2.0")?
@@ -72,14 +72,14 @@ test "number formatting" {
 }
 
 test "string concat" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT \"ab\" + \"cd\"")?
         assert out[0] == "abcd"
     }
 }
 
 test "DEFSTR and assignment types" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("DEFSTR s\ns = \"hi\"\nPRINT s")?
         assert out[0] == "hi"
         let it = run_text_err("DEFINT x\nx = 1.5")?
@@ -88,7 +88,7 @@ test "DEFSTR and assignment types" {
 }
 
 test "IF single line and blocks" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("DEFINT x\nx = 5\nIF x > 3 THEN PRINT \"big\" ELSE PRINT \"small\"")?
         assert out[0] == "big"
         let src = "DEFINT x\nx = 2\nIF x > 3 THEN\n    PRINT \"big\"\nELSEIF x = 2 THEN\n    PRINT \"two\"\nELSE\n    PRINT \"other\"\nENDIF"
@@ -98,7 +98,7 @@ test "IF single line and blocks" {
 }
 
 test "FOR with step and EXIT" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFINT total\nDEFINT i\ntotal = 0\nFOR i = 1 TO 5\n    total = total + i\nNEXT\nPRINT total"
         let out = run_text(src)?
         assert out[0] == "15"
@@ -114,7 +114,7 @@ test "FOR with step and EXIT" {
 }
 
 test "CONTINUE skips" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFINT i\nFOR i = 1 TO 4\n    IF i = 2 THEN\n        CONTINUE FOR\n    ENDIF\n    PRINT i\nNEXT"
         let out = run_text(src)?
         assert out[0] == "1"
@@ -124,7 +124,7 @@ test "CONTINUE skips" {
 }
 
 test "WHILE and DO/UNTIL" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFINT n\nn = 0\nWHILE n < 3\n    n = n + 1\nENDWHILE\nPRINT n"
         let out = run_text(src)?
         assert out[0] == "3"
@@ -135,7 +135,7 @@ test "WHILE and DO/UNTIL" {
 }
 
 test "SUB runs and writes global" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFINT g\ng = 0\nSUB bump()\n    g = g + 1\nENDSUB\nbump()\nbump()\nPRINT g"
         let out = run_text(src)?
         assert out[0] == "2"
@@ -143,7 +143,7 @@ test "SUB runs and writes global" {
 }
 
 test "FUNCTION with defaults, keywords and recursion" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "FUNCTION add(a AS INTEGER, b AS INTEGER = 10) AS INTEGER\n    RETURN a + b\nENDFUNCTION\nPRINT add(1)\nPRINT add(1, 2)\nPRINT add(b = 5, a = 1)"
         let out = run_text(src)?
         assert out[0] == "11"
@@ -156,7 +156,7 @@ test "FUNCTION with defaults, keywords and recursion" {
 }
 
 test "TRY CATCH and ERR" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFSTR msg\nmsg = \"\"\nTRY\n    PRINT 1 / 0\nCATCH DivisionByZeroException AS e\n    msg = ERR.TYPE\nENDTRY\nPRINT msg"
         let out = run_text(src)?
         assert out[0] == "DivisionByZeroException"
@@ -168,7 +168,7 @@ test "TRY CATCH and ERR" {
 }
 
 test "CATCH ALL" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "TRY\n    PRINT 1 / 0\nCATCH ALL AS e\n    PRINT \"caught\"\nENDTRY"
         let out = run_text(src)?
         assert out[0] == "caught"
@@ -176,7 +176,7 @@ test "CATCH ALL" {
 }
 
 test "lists" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFLIST xs\nxs = [1, 2, 3]\nPRINT COUNT(xs)\nxs.ADD(4)\nPRINT COUNT(xs)\nPRINT xs[0]\nPRINT xs.INDEX(2)\nxs.INSERT(1, 9)\nPRINT xs[1]\nxs.REMOVE(0)\nPRINT xs[0]"
         let out = run_text(src)?
         assert out[0] == "3"
@@ -189,7 +189,7 @@ test "lists" {
 }
 
 test "lists are by reference" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFLIST a\na = [1]\nDEFLIST b\nb = a\na.ADD(2)\nPRINT COUNT(b)"
         let out = run_text(src)?
         assert out[0] == "2"
@@ -197,7 +197,7 @@ test "lists are by reference" {
 }
 
 test "dicts" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFDICT d\nd = {\"a\": 1}\nd[\"b\"] = 2\nPRINT d.COUNT()\nPRINT d[\"a\"]\nPRINT d.CONTAINS(\"b\")\nPRINT d.CONTAINS(\"z\")\nd.REMOVE(\"a\")\nPRINT d.COUNT()\nPRINT d.KEYS().COUNT()"
         let out = run_text(src)?
         assert out[0] == "2"
@@ -210,7 +210,7 @@ test "dicts" {
 }
 
 test "string builtins" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT LEFT$(\"hello\", 2)")?
         assert out[0] == "he"
         let out = run_text("PRINT RIGHT$(\"hello\", 3)")?
@@ -237,7 +237,7 @@ test "string builtins" {
 }
 
 test "SPLIT$ and JOIN$" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFLIST parts\nparts = SPLIT$(\"a,b,c\", \",\")\nPRINT COUNT(parts)\nPRINT parts[2]\nPRINT JOIN$(parts, \"-\")"
         let out = run_text(src)?
         assert out[0] == "3"
@@ -247,7 +247,7 @@ test "SPLIT$ and JOIN$" {
 }
 
 test "STR$ and VAL" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT STR$(42) + \"!\"")?
         assert out[0] == "42!"
         let out = run_text("PRINT STR$(TRUE)")?
@@ -262,7 +262,7 @@ test "STR$ and VAL" {
 }
 
 test "TYPEOF and IS* predicates" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT TYPEOF(1) + \" \" + TYPEOF(1.5) + \" \" + TYPEOF(\"s\")")?
         assert out[0] == "INTEGER NUMBER STRING"
         let out = run_text("PRINT ISNUMBER(1)")?
@@ -281,7 +281,7 @@ test "TYPEOF and IS* predicates" {
 }
 
 test "math builtins and constants" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT ABS(-4)")?
         assert out[0] == "4"
         let out = run_text("PRINT SGN(-9)")?
@@ -304,7 +304,7 @@ test "math builtins and constants" {
 }
 
 test "STRING module functions" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT STRING.REPEAT(\"ab\", 3)")?
         assert out[0] == "ababab"
         let out = run_text("PRINT STRING.REVERSE(\"abc\")")?
@@ -321,7 +321,7 @@ test "STRING module functions" {
 }
 
 test "string interpolation" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "DEFSTR who\nwho = \"world\"\nPRINT \"hello $$who and $${1 + 2}\""
         let out = run_text(src)?
         assert out[0] == "hello world and 3"
@@ -331,7 +331,7 @@ test "string interpolation" {
 }
 
 test "CONST declarations" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let src = "CONST MAX = 10\nDEFINT x\nx = MAX\nPRINT x"
         let out = run_text(src)?
         assert out[0] == "10"
@@ -341,7 +341,7 @@ test "CONST declarations" {
 }
 
 test "NULL handling" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("PRINT NULL")?
         assert out[0] == "NULL"
         let it = run_text_err("DEFINT x\nx = NULL\nPRINT x + 1")?
@@ -350,7 +350,7 @@ test "NULL handling" {
 }
 
 test "DIVISION by zero fails" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let it = run_text_err("PRINT 5 / 0")?
         assert it.err_kind == "DivisionByZeroException"
         let it = run_text_err("PRINT 5 MOD 0")?
@@ -359,7 +359,7 @@ test "DIVISION by zero fails" {
 }
 
 test "index errors" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let it = run_text_err("DEFLIST xs\nxs = [1]\nPRINT xs[5]")?
         assert it.err_kind == "IndexException"
         let it = run_text_err("DEFDICT d\nPRINT d[\"nope\"]")?
@@ -368,7 +368,7 @@ test "index errors" {
 }
 
 test "lexer rejects bad input" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let ok = try {
             run_text("PRINT 1 $$ 2")?
             false
@@ -383,8 +383,45 @@ test "lexer rejects bad input" {
 
 
 test "recursion keeps scopes separate" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
         let out = run_text("FUNCTION fib(n AS INTEGER) AS INTEGER\n    IF n < 2 THEN\n        RETURN n\n    ENDIF\n    RETURN fib(n - 1) + fib(n - 2)\nENDFUNCTION\nPRINT fib(10)")?
         assert out[0] == "55"
+    }
+}
+
+test "gui control kind table" {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
+        assert gui_ctrl_kind("wButton") == 2
+        assert gui_ctrl_kind("wstatic") == 1
+        assert gui_ctrl_kind("WEDITAREA") == 4
+        assert gui_ctrl_kind("wListbox") == 7
+        assert gui_ctrl_kind("wCombobox") == 8
+        assert gui_ctrl_kind("wSlider") == 9
+        assert gui_ctrl_kind("wTabcontrol") == 14
+        assert gui_ctrl_kind("wNope") == 0
+        assert gui_ctrl_kind("wPassword") == 17
+    }
+}
+
+test "gui module prefixes" {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
+        assert is_gui_module("TIMER")
+        assert is_gui_module("menu")
+        assert is_gui_module("Listview")
+        assert is_gui_module("FILEDIALOG")
+        assert is_gui_module("STRING") == false
+        assert is_gui_module("JSON") == false
+        assert is_gui_module("DB") == false
+    }
+}
+
+test "hotkey parsing" {
+    provide { std.sys.Host, BwinNative, Bwin.Shim } {
+        assert hotkey_parse("F1")? == 112u64
+        assert hotkey_parse("CTRL+N")? == ((2u64 << 16) | 78u64)
+        assert hotkey_parse("Ctrl+Alt+Del")? == ((3u64 << 16) | 46u64)
+        assert hotkey_parse("SHIFT+TAB")? == ((4u64 << 16) | 9u64)
+        assert hotkey_parse("ENTER")? == 13u64
+        assert hotkey_parse("a")? == 65u64
     }
 }

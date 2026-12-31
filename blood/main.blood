@@ -100,7 +100,7 @@ fn report_and_exit(move code: str, move title: str, move filename: str,
     std.sys.Process.exit(1)
 }
 
-pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { std.sys.IoError } {
     let argv = std.os.args()
     let path = ""
     let rest: Vec<str> = []
@@ -164,7 +164,9 @@ pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, s
         it.program_args.push(a.clone())
     }
     it.config_path = "${script_dir}/abasic_config.json"
-    let outcome: Flow = run(mut it, prog) catch {
+    let outcome: Flow = provide { BwinNative } {
+        run(mut it, prog)?
+    } catch {
         e => {
             it.set_err(e)
             it.fatal = true

@@ -58,14 +58,32 @@ PASSWORD, PROCESS.OUTPUT, ENV (SETVAR is an interpreter overlay; CWD is
 
 ## Not ported
 
-GUI (WIN/WCONTROL/controls/dialogs raise E3000 GuiException with the
-wxPython message, matching headless Python), HTTP/WSOCKET/CLIPBOARD
-(real network is unavailable: HTTP raises HttpException on REQUEST/STREAM
-and ValueException for an unknown STREAM handler; WSOCKET.OPEN always
-fails with ConnectionException while SEND/RECV/CLOSE/ON on unknown
-sockets raise ValueException, mirroring the Python error paths), print
-dialogs/preview, IMPORT of other .bas files, local-timezone dates (all
-dates are UTC).
+HTTP/WSOCKET/CLIPBOARD (real network is unavailable: HTTP raises
+HttpException on REQUEST/STREAM and ValueException for an unknown STREAM
+handler; WSOCKET.OPEN always fails with ConnectionException while
+SEND/RECV/CLOSE/ON on unknown sockets raise ValueException, mirroring the
+Python error paths), print dialogs/preview, IMPORT of other .bas files,
+local-timezone dates (all dates are UTC).
+
+## Native GUI (Windows)
+
+The GUI is ported natively — no wxPython/Python involvement: WIN/WCONTROL
+and every statement/function are served by the Bwin FFI backed by
+`gui/win32_gui.c` (Win32, `gui/win32.blood` shim, `gui.blood` interpreter
+layer; `package.blood` lists the ffi symbols). All 29 control kinds work:
+window, static/button/edit/textarea/checkbox/radio/listbox/combobox/slider/
+progress/panel/datepicker/calendar/tab/listview/tree/password, plus vbox/
+hbox (stacked layout with SPACING), spinner, toggle, masked, timepicker,
+richedit, hyperlink, code editor, statusbar, toolbar and canvas (GDI ops,
+FILLCOLOR/RECT/LINE/CIRCLE/ELLIPSE/PSET, PNG SAVEBITMAP written to the
+path resolved like other FS paths). Menus (CREATEMENU through
+REMOVEMENUITEM, MENU.ENABLE/DISABLE, SHORTCUT), TOOLBAR, STATUS, TOAST,
+PROGRESS, MOUSE.X/Y, FOCUS.SET/NEXT/PREV and per-control events
+(CLICK/CHANGE/SELECT via bwin_next_event) are implemented. Build for
+Windows with `blood build --release --target x86_64-pc-windows-msvc -o
+abasic.exe blood`. On non-Windows the Bwin stubs raise a clear
+GuiException ("requires Windows"); run scripts headless elsewhere with
+the Python interpreter if needed.
 
 ## ABasic semantics worth remembering
 
@@ -82,5 +100,6 @@ dates are UTC).
 - A handled TRY/CATCH error sets ERR.KIND/ERR.MESSAGE/ERR.LINE (last error
   stays visible after ENDTRY); it does not abort the program.
 - Concordance gate: `blood run . -- /path/to/abasic/examples/test.bas`
-  reproduces the Python headless run byte-for-byte (318 PASS lines on
-  stdout, then E3000 GuiException on stderr, exit 1).
+  runs the full GUI suite natively on Windows (412 checks; on non-Windows
+  the GUI sections fail with a GuiException telling you Windows is
+  required).

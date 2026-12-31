@@ -1,0 +1,971 @@
+namespace abasic
+
+/// The native GUI service for the Blood port of ABasic: windows, controls,
+/// menus, timers, hotkeys, dialogs, clipboard and the event queue, all over
+/// the Win32 shim (gui/win32_gui.c). The default layer [[Bwin.Shim]] binds
+/// the shim on Windows and fails gracefully (`init` returns 0) elsewhere, so
+/// GUI statements raise the clear GuiException path off-Windows.
+pub service Bwin default Bwin.Shim {
+    fn init() -> i32;
+    fn create_window(title: [u8], x: i32, y: i32, w: i32, h: i32, resizable: i32) -> u64;
+    fn create_control(parent: u64, kind: u32, name: [u8], x: i32, y: i32, w: i32, h: i32) -> u64;
+    fn set_text(h: u64, text: [u8]) -> i32;
+    fn get_text(h: u64, mut out: [u8]) -> i64;
+    fn append_text(h: u64, text: [u8]) -> i32;
+    fn clear_text(h: u64) -> i32;
+    fn show_window(h: u64, cmd: i32) -> i32;
+    fn enable(h: u64, on: i32) -> i32;
+    fn is_enabled(h: u64) -> i32;
+    fn is_visible(h: u64) -> i32;
+    fn move_win(h: u64, x: i32, y: i32, w: i32, h2: i32) -> i32;
+    fn client_size(h: u64, mut w: i32, mut h2: i32) -> i32;
+    fn set_focus(h: u64) -> i32;
+    fn destroy(h: u64) -> i32;
+    fn set_checked(h: u64, on: i32) -> i32;
+    fn is_checked(h: u64) -> i32;
+    fn set_value(h: u64, v: i32) -> i32;
+    fn get_value(h: u64) -> i32;
+    fn set_range(h: u64, lo: i32, hi: i32) -> i32;
+    fn list_add(h: u64, text: [u8]) -> i32;
+    fn list_remove(h: u64, idx: i32) -> i32;
+    fn list_clear(h: u64) -> i32;
+    fn list_count(h: u64) -> i32;
+    fn list_get_sel(h: u64) -> i32;
+    fn list_set_sel(h: u64, idx: i32) -> i32;
+    fn list_get(h: u64, idx: i32, mut out: [u8]) -> i64;
+    fn set_font(h: u64, family: [u8], size: i32) -> i32;
+    fn set_bg(h: u64, rgb: u32) -> i32;
+    fn set_fg(h: u64, rgb: u32) -> i32;
+    fn message_box(parent: u64, text: [u8], title: [u8], flags: u32) -> i32;
+    fn input_box(parent: u64, title: [u8], prompt: [u8], initial: [u8], mut out: [u8]) -> i32;
+    fn menu_create() -> u64;
+    fn menu_create_popup() -> u64;
+    fn menu_add(menu: u64, label: [u8], flags: u32) -> u32;
+    fn menu_add_sep(menu: u64) -> i32;
+    fn menu_add_popup(parent: u64, popup: u64, label: [u8]) -> i32;
+    fn menu_check(menu: u64, id: u32, on: i32) -> i32;
+    fn menu_enable(menu: u64, id: u32, on: i32) -> i32;
+    fn win_set_menu(h: u64, menu: u64) -> i32;
+    fn set_timer(id: u32, ms: u32) -> i32;
+    fn kill_timer(id: u32) -> i32;
+    fn hotkey(id: u32, mods: u32, vk: u32) -> i32;
+    fn unhotkey(id: u32) -> i32;
+    fn clip_set(text: [u8]) -> i32;
+    fn clip_get(mut out: [u8]) -> i64;
+    fn next_event(mut kind: u32, mut a: u32, mut b: u32, mut text: [u8]) -> i64;
+    fn request_quit();
+    fn quit_flag() -> i32;
+    fn pump() -> i32;
+    fn wait_input(ms: i32);
+    fn keydown(vk: i32) -> i32;
+    fn cursor_x() -> i64;
+    fn cursor_y() -> i64;
+    fn screen_w() -> i32;
+    fn win_min_size(h: u64, w: i32, h2: i32) -> i32;
+    fn win_pos(h: u64, x: i32, y: i32) -> i32;
+    fn win_icon(h: u64) -> i32;
+    fn set_tooltip(h: u64, text: [u8]) -> i32;
+    fn menu_insert(menu: u64, pos: i32, label: [u8], flags: u32) -> u32;
+    fn menu_remove(menu: u64, id: u32) -> i32;
+    fn menu_set_label(menu: u64, id: u32, label: [u8]) -> i32;
+    fn sb_set_text(h: u64, part: i32, text: [u8]) -> i32;
+    fn sb_add_panel(h: u64, width: i32) -> i32;
+    fn toolbar_add_button(h: u64, label: [u8]) -> u64;
+    fn toolbar_add_sep(h: u64) -> u64;
+    fn list_insert(h: u64, idx: i32, text: [u8]) -> i32;
+    fn lv_add_column(h: u64, text: [u8]) -> i32;
+    fn lv_insert_row(h: u64, pos: i32) -> i32;
+    fn lv_set_cell(h: u64, row: i32, col: i32, text: [u8]) -> i32;
+    fn lv_get_cell(h: u64, row: i32, col: i32, mut out: [u8]) -> i64;
+    fn lv_row_count(h: u64) -> i32;
+    fn lv_col_count(h: u64) -> i32;
+    fn lv_select_row(h: u64, row: i32) -> i32;
+    fn lv_sel_row(h: u64) -> i32;
+    fn lv_next_sel(h: u64, after: i32) -> i32;
+    fn lv_set_col_width(h: u64, col: i32, w: i32) -> i32;
+    fn lv_get_col_width(h: u64, col: i32) -> i32;
+    fn lv_ex(h: u64, flag: u32, on: i32) -> i32;
+    fn lv_delete_row(h: u64, row: i32) -> i32;
+    fn lv_multi(h: u64, multi: i32) -> i32;
+    fn tree_insert(h: u64, parent: u64, text: [u8]) -> u64;
+    fn tree_expand(h: u64, item: u64, on: i32) -> i32;
+    fn tree_sel(h: u64) -> u64;
+    fn tree_set_checked(h: u64, item: u64, on: i32) -> i32;
+    fn tree_get_checked(h: u64, item: u64) -> i32;
+    fn tab_add(h: u64, text: [u8]) -> i32;
+    fn tab_count(h: u64) -> i32;
+    fn tab_select(h: u64, idx: i32) -> i32;
+    fn tab_sel(h: u64) -> i32;
+    fn tab_set_title(h: u64, idx: i32, text: [u8]) -> i32;
+    fn edit_set_sel(h: u64, a: i32, b: i32) -> i32;
+    fn edit_find(h: u64, text: [u8]) -> i64;
+    fn dtp_set_text(h: u64, text: [u8]) -> i32;
+    fn dtp_get_text(h: u64, mut out: [u8]) -> i64;
+    fn canvas_op(h: u64, op: u32, a: i32, b: i32, c: i32, d: i32, rgb: u32) -> i32;
+    fn canvas_save(h: u64, path: [u8]) -> i32;
+    fn progress_open(title: [u8], label: [u8], maxv: i32) -> u64;
+    fn progress_bar_of(win: u64) -> u64;
+    fn progress_update(win: u64, bar: u64, pos: i32, label: [u8]) -> i32;
+    fn progress_close(win: u64) -> i32;
+    fn toast(text: [u8], title: [u8], ms: i32) -> i32;
+    fn focus_cycle(h: u64, dir: i32) -> i32;
+    fn set_cursor_pos(x: i32, y: i32) -> i32;
+    fn set_cursor_shape(h: u64, name: [u8]) -> i32;
+    fn screen_h() -> i32;
+}
+
+/// The Win32 shim bindings themselves; on non-Windows the shim's stubs return 0.
+priv shareable extern service BwinNative {
+    fn init() -> i32 = "bwin_init";
+    fn create_window(title: [u8], x: i32, y: i32, w: i32, h: i32, resizable: i32) -> u64 = "bwin_create_window";
+    fn create_control(parent: u64, kind: u32, name: [u8], x: i32, y: i32, w: i32, h: i32) -> u64 = "bwin_create_control";
+    fn set_text(h: u64, text: [u8]) -> i32 = "bwin_set_text";
+    fn get_text(h: u64, mut out: [u8]) -> i64 = "bwin_get_text";
+    fn append_text(h: u64, text: [u8]) -> i32 = "bwin_append_text";
+    fn clear_text(h: u64) -> i32 = "bwin_clear_text";
+    fn show_window(h: u64, cmd: i32) -> i32 = "bwin_show_window";
+    fn enable(h: u64, on: i32) -> i32 = "bwin_enable";
+    fn is_enabled(h: u64) -> i32 = "bwin_is_enabled";
+    fn is_visible(h: u64) -> i32 = "bwin_is_visible";
+    fn move_win(h: u64, x: i32, y: i32, w: i32, h2: i32) -> i32 = "bwin_move_win";
+    fn client_size(h: u64, mut w: i32, mut h2: i32) -> i32 = "bwin_client_size";
+    fn set_focus(h: u64) -> i32 = "bwin_set_focus";
+    fn destroy(h: u64) -> i32 = "bwin_destroy";
+    fn set_checked(h: u64, on: i32) -> i32 = "bwin_set_checked";
+    fn is_checked(h: u64) -> i32 = "bwin_is_checked";
+    fn set_value(h: u64, v: i32) -> i32 = "bwin_set_value";
+    fn get_value(h: u64) -> i32 = "bwin_get_value";
+    fn set_range(h: u64, lo: i32, hi: i32) -> i32 = "bwin_set_range";
+    fn list_add(h: u64, text: [u8]) -> i32 = "bwin_list_add";
+    fn list_remove(h: u64, idx: i32) -> i32 = "bwin_list_remove";
+    fn list_clear(h: u64) -> i32 = "bwin_list_clear";
+    fn list_count(h: u64) -> i32 = "bwin_list_count";
+    fn list_get_sel(h: u64) -> i32 = "bwin_list_get_sel";
+    fn list_set_sel(h: u64, idx: i32) -> i32 = "bwin_list_set_sel";
+    fn list_get(h: u64, idx: i32, mut out: [u8]) -> i64 = "bwin_list_get";
+    fn set_font(h: u64, family: [u8], size: i32) -> i32 = "bwin_set_font";
+    fn set_bg(h: u64, rgb: u32) -> i32 = "bwin_set_bg";
+    fn set_fg(h: u64, rgb: u32) -> i32 = "bwin_set_fg";
+    fn message_box(parent: u64, text: [u8], title: [u8], flags: u32) -> i32 = "bwin_message_box";
+    fn input_box(parent: u64, title: [u8], prompt: [u8], initial: [u8], mut out: [u8]) -> i32 = "bwin_input_box";
+    fn menu_create() -> u64 = "bwin_menu_create";
+    fn menu_create_popup() -> u64 = "bwin_menu_create_popup";
+    fn menu_add(menu: u64, label: [u8], flags: u32) -> u32 = "bwin_menu_add";
+    fn menu_add_sep(menu: u64) -> i32 = "bwin_menu_add_sep";
+    fn menu_add_popup(parent: u64, popup: u64, label: [u8]) -> i32 = "bwin_menu_add_popup";
+    fn menu_check(menu: u64, id: u32, on: i32) -> i32 = "bwin_menu_check";
+    fn menu_enable(menu: u64, id: u32, on: i32) -> i32 = "bwin_menu_enable";
+    fn win_set_menu(h: u64, menu: u64) -> i32 = "bwin_win_set_menu";
+    fn set_timer(id: u32, ms: u32) -> i32 = "bwin_set_timer";
+    fn kill_timer(id: u32) -> i32 = "bwin_kill_timer";
+    fn hotkey(id: u32, mods: u32, vk: u32) -> i32 = "bwin_hotkey";
+    fn unhotkey(id: u32) -> i32 = "bwin_unhotkey";
+    fn clip_set(text: [u8]) -> i32 = "bwin_clip_set";
+    fn clip_get(mut out: [u8]) -> i64 = "bwin_clip_get";
+    fn next_event(mut kind: u32, mut a: u32, mut b: u32, mut text: [u8]) -> i64 = "bwin_next_event";
+    fn request_quit() = "bwin_request_quit";
+    fn quit_flag() -> i32 = "bwin_quit_flag";
+    fn pump() -> i32 = "bwin_pump";
+    fn wait_input(ms: i32) = "bwin_wait_input";
+    fn keydown(vk: i32) -> i32 = "bwin_keydown";
+    fn cursor_x() -> i64 = "bwin_cursor_x";
+    fn cursor_y() -> i64 = "bwin_cursor_y";
+    fn screen_w() -> i32 = "bwin_screen_w";
+    fn win_min_size(h: u64, w: i32, h2: i32) -> i32 = "bwin_win_min_size";
+    fn win_pos(h: u64, x: i32, y: i32) -> i32 = "bwin_win_pos";
+    fn win_icon(h: u64) -> i32 = "bwin_win_icon";
+    fn set_tooltip(h: u64, text: [u8]) -> i32 = "bwin_set_tooltip";
+    fn menu_insert(menu: u64, pos: i32, label: [u8], flags: u32) -> u32 = "bwin_menu_insert";
+    fn menu_remove(menu: u64, id: u32) -> i32 = "bwin_menu_remove";
+    fn menu_set_label(menu: u64, id: u32, label: [u8]) -> i32 = "bwin_menu_set_label";
+    fn sb_set_text(h: u64, part: i32, text: [u8]) -> i32 = "bwin_sb_set_text";
+    fn sb_add_panel(h: u64, width: i32) -> i32 = "bwin_sb_add_panel";
+    fn toolbar_add_button(h: u64, label: [u8]) -> u64 = "bwin_toolbar_add_button";
+    fn toolbar_add_sep(h: u64) -> u64 = "bwin_toolbar_add_sep";
+    fn list_insert(h: u64, idx: i32, text: [u8]) -> i32 = "bwin_list_insert";
+    fn lv_add_column(h: u64, text: [u8]) -> i32 = "bwin_lv_add_column";
+    fn lv_insert_row(h: u64, pos: i32) -> i32 = "bwin_lv_insert_row";
+    fn lv_set_cell(h: u64, row: i32, col: i32, text: [u8]) -> i32 = "bwin_lv_set_cell";
+    fn lv_get_cell(h: u64, row: i32, col: i32, mut out: [u8]) -> i64 = "bwin_lv_get_cell";
+    fn lv_row_count(h: u64) -> i32 = "bwin_lv_row_count";
+    fn lv_col_count(h: u64) -> i32 = "bwin_lv_col_count";
+    fn lv_select_row(h: u64, row: i32) -> i32 = "bwin_lv_select_row";
+    fn lv_sel_row(h: u64) -> i32 = "bwin_lv_sel_row";
+    fn lv_next_sel(h: u64, after: i32) -> i32 = "bwin_lv_next_sel";
+    fn lv_set_col_width(h: u64, col: i32, w: i32) -> i32 = "bwin_lv_set_col_width";
+    fn lv_get_col_width(h: u64, col: i32) -> i32 = "bwin_lv_get_col_width";
+    fn lv_ex(h: u64, flag: u32, on: i32) -> i32 = "bwin_lv_ex";
+    fn lv_delete_row(h: u64, row: i32) -> i32 = "bwin_lv_delete_row";
+    fn lv_multi(h: u64, multi: i32) -> i32 = "bwin_lv_multi";
+    fn tree_insert(h: u64, parent: u64, text: [u8]) -> u64 = "bwin_tree_insert";
+    fn tree_expand(h: u64, item: u64, on: i32) -> i32 = "bwin_tree_expand";
+    fn tree_sel(h: u64) -> u64 = "bwin_tree_sel";
+    fn tree_set_checked(h: u64, item: u64, on: i32) -> i32 = "bwin_tree_set_checked";
+    fn tree_get_checked(h: u64, item: u64) -> i32 = "bwin_tree_get_checked";
+    fn tab_add(h: u64, text: [u8]) -> i32 = "bwin_tab_add";
+    fn tab_count(h: u64) -> i32 = "bwin_tab_count";
+    fn tab_select(h: u64, idx: i32) -> i32 = "bwin_tab_select";
+    fn tab_sel(h: u64) -> i32 = "bwin_tab_sel";
+    fn tab_set_title(h: u64, idx: i32, text: [u8]) -> i32 = "bwin_tab_set_title";
+    fn edit_set_sel(h: u64, a: i32, b: i32) -> i32 = "bwin_edit_set_sel";
+    fn edit_find(h: u64, text: [u8]) -> i64 = "bwin_edit_find";
+    fn dtp_set_text(h: u64, text: [u8]) -> i32 = "bwin_dtp_set_text";
+    fn dtp_get_text(h: u64, mut out: [u8]) -> i64 = "bwin_dtp_get_text";
+    fn canvas_op(h: u64, op: u32, a: i32, b: i32, c: i32, d: i32, rgb: u32) -> i32 = "bwin_canvas_op";
+    fn canvas_save(h: u64, path: [u8]) -> i32 = "bwin_canvas_save";
+    fn progress_open(title: [u8], label: [u8], maxv: i32) -> u64 = "bwin_progress_open";
+    fn progress_bar_of(win: u64) -> u64 = "bwin_progress_bar_of";
+    fn progress_update(win: u64, bar: u64, pos: i32, label: [u8]) -> i32 = "bwin_progress_update";
+    fn progress_close(win: u64) -> i32 = "bwin_progress_close";
+    fn toast(text: [u8], title: [u8], ms: i32) -> i32 = "bwin_toast";
+    fn focus_cycle(h: u64, dir: i32) -> i32 = "bwin_focus_cycle";
+    fn set_cursor_pos(x: i32, y: i32) -> i32 = "bwin_set_cursor_pos";
+    fn set_cursor_shape(h: u64, name: [u8]) -> i32 = "bwin_set_cursor_shape";
+    fn screen_h() -> i32 = "bwin_screen_h";
+}
+
+/// The default layer: on Windows, calls the shim; elsewhere every op
+/// degrades so `init` reports 0 and the interpreter raises GuiException.
+pub layer Bwin.Shim: Bwin needs { BwinNative } {
+    fn init() -> i32 {
+        shim_init()
+    }
+    fn create_window(title: [u8], x: i32, y: i32, w: i32, h: i32, resizable: i32) -> u64 {
+        shim_create_window(title, x, y, w, h, resizable)
+    }
+    fn create_control(parent: u64, kind: u32, name: [u8], x: i32, y: i32, w: i32, h: i32) -> u64 {
+        shim_create_control(parent, kind, name, x, y, w, h)
+    }
+    fn set_text(h: u64, text: [u8]) -> i32 {
+        shim_set_text(h, text)
+    }
+    fn get_text(h: u64, mut out: [u8]) -> i64 {
+        shim_get_text(h, mut out)
+    }
+    fn append_text(h: u64, text: [u8]) -> i32 {
+        shim_append_text(h, text)
+    }
+    fn clear_text(h: u64) -> i32 {
+        shim_clear_text(h)
+    }
+    fn show_window(h: u64, cmd: i32) -> i32 {
+        shim_show_window(h, cmd)
+    }
+    fn enable(h: u64, on: i32) -> i32 {
+        shim_enable(h, on)
+    }
+    fn is_enabled(h: u64) -> i32 {
+        shim_is_enabled(h)
+    }
+    fn is_visible(h: u64) -> i32 {
+        shim_is_visible(h)
+    }
+    fn move_win(h: u64, x: i32, y: i32, w: i32, h2: i32) -> i32 {
+        shim_move_win(h, x, y, w, h2)
+    }
+    fn client_size(h: u64, mut w: i32, mut h2: i32) -> i32 {
+        shim_client_size(h, mut w, mut h2)
+    }
+    fn set_focus(h: u64) -> i32 {
+        shim_set_focus(h)
+    }
+    fn destroy(h: u64) -> i32 {
+        shim_destroy(h)
+    }
+    fn set_checked(h: u64, on: i32) -> i32 {
+        shim_set_checked(h, on)
+    }
+    fn is_checked(h: u64) -> i32 {
+        shim_is_checked(h)
+    }
+    fn set_value(h: u64, v: i32) -> i32 {
+        shim_set_value(h, v)
+    }
+    fn get_value(h: u64) -> i32 {
+        shim_get_value(h)
+    }
+    fn set_range(h: u64, lo: i32, hi: i32) -> i32 {
+        shim_set_range(h, lo, hi)
+    }
+    fn list_add(h: u64, text: [u8]) -> i32 {
+        shim_list_add(h, text)
+    }
+    fn list_remove(h: u64, idx: i32) -> i32 {
+        shim_list_remove(h, idx)
+    }
+    fn list_clear(h: u64) -> i32 {
+        shim_list_clear(h)
+    }
+    fn list_count(h: u64) -> i32 {
+        shim_list_count(h)
+    }
+    fn list_get_sel(h: u64) -> i32 {
+        shim_list_get_sel(h)
+    }
+    fn list_set_sel(h: u64, idx: i32) -> i32 {
+        shim_list_set_sel(h, idx)
+    }
+    fn list_get(h: u64, idx: i32, mut out: [u8]) -> i64 {
+        shim_list_get(h, idx, mut out)
+    }
+    fn set_font(h: u64, family: [u8], size: i32) -> i32 {
+        shim_set_font(h, family, size)
+    }
+    fn set_bg(h: u64, rgb: u32) -> i32 {
+        shim_set_bg(h, rgb)
+    }
+    fn set_fg(h: u64, rgb: u32) -> i32 {
+        shim_set_fg(h, rgb)
+    }
+    fn message_box(parent: u64, text: [u8], title: [u8], flags: u32) -> i32 {
+        shim_message_box(parent, text, title, flags)
+    }
+    fn input_box(parent: u64, title: [u8], prompt: [u8], initial: [u8], mut out: [u8]) -> i32 {
+        shim_input_box(parent, title, prompt, initial, mut out)
+    }
+    fn menu_create() -> u64 {
+        shim_menu_create()
+    }
+    fn menu_create_popup() -> u64 {
+        shim_menu_create_popup()
+    }
+    fn menu_add(menu: u64, label: [u8], flags: u32) -> u32 {
+        shim_menu_add(menu, label, flags)
+    }
+    fn menu_add_sep(menu: u64) -> i32 {
+        shim_menu_add_sep(menu)
+    }
+    fn menu_add_popup(parent: u64, popup: u64, label: [u8]) -> i32 {
+        shim_menu_add_popup(parent, popup, label)
+    }
+    fn menu_check(menu: u64, id: u32, on: i32) -> i32 {
+        shim_menu_check(menu, id, on)
+    }
+    fn menu_enable(menu: u64, id: u32, on: i32) -> i32 {
+        shim_menu_enable(menu, id, on)
+    }
+    fn win_set_menu(h: u64, menu: u64) -> i32 {
+        shim_win_set_menu(h, menu)
+    }
+    fn set_timer(id: u32, ms: u32) -> i32 {
+        shim_set_timer(id, ms)
+    }
+    fn kill_timer(id: u32) -> i32 {
+        shim_kill_timer(id)
+    }
+    fn hotkey(id: u32, mods: u32, vk: u32) -> i32 {
+        shim_hotkey(id, mods, vk)
+    }
+    fn unhotkey(id: u32) -> i32 {
+        shim_unhotkey(id)
+    }
+    fn clip_set(text: [u8]) -> i32 {
+        shim_clip_set(text)
+    }
+    fn clip_get(mut out: [u8]) -> i64 {
+        shim_clip_get(mut out)
+    }
+    fn next_event(mut kind: u32, mut a: u32, mut b: u32, mut text: [u8]) -> i64 {
+        shim_next_event(mut kind, mut a, mut b, mut text)
+    }
+    fn request_quit() {
+        shim_request_quit()
+    }
+    fn quit_flag() -> i32 {
+        shim_quit_flag()
+    }
+    fn pump() -> i32 {
+        shim_pump()
+    }
+    fn wait_input(ms: i32) {
+        shim_wait_input(ms)
+    }
+    fn keydown(vk: i32) -> i32 {
+        shim_keydown(vk)
+    }
+    fn cursor_x() -> i64 {
+        shim_cursor_x()
+    }
+    fn cursor_y() -> i64 {
+        shim_cursor_y()
+    }
+    fn screen_w() -> i32 {
+        shim_screen_w()
+    }
+    fn win_min_size(h: u64, w: i32, h2: i32) -> i32 {
+        shim_win_min_size(h, w, h2)
+    }
+    fn win_pos(h: u64, x: i32, y: i32) -> i32 {
+        shim_win_pos(h, x, y)
+    }
+    fn win_icon(h: u64) -> i32 {
+        shim_win_icon(h)
+    }
+    fn set_tooltip(h: u64, text: [u8]) -> i32 {
+        shim_set_tooltip(h, text)
+    }
+    fn menu_insert(menu: u64, pos: i32, label: [u8], flags: u32) -> u32 {
+        shim_menu_insert(menu, pos, label, flags)
+    }
+    fn menu_remove(menu: u64, id: u32) -> i32 {
+        shim_menu_remove(menu, id)
+    }
+    fn menu_set_label(menu: u64, id: u32, label: [u8]) -> i32 {
+        shim_menu_set_label(menu, id, label)
+    }
+    fn sb_set_text(h: u64, part: i32, text: [u8]) -> i32 {
+        shim_sb_set_text(h, part, text)
+    }
+    fn sb_add_panel(h: u64, width: i32) -> i32 {
+        shim_sb_add_panel(h, width)
+    }
+    fn toolbar_add_button(h: u64, label: [u8]) -> u64 {
+        shim_toolbar_add_button(h, label)
+    }
+    fn toolbar_add_sep(h: u64) -> u64 {
+        shim_toolbar_add_sep(h)
+    }
+    fn list_insert(h: u64, idx: i32, text: [u8]) -> i32 {
+        shim_list_insert(h, idx, text)
+    }
+    fn lv_add_column(h: u64, text: [u8]) -> i32 {
+        shim_lv_add_column(h, text)
+    }
+    fn lv_insert_row(h: u64, pos: i32) -> i32 {
+        shim_lv_insert_row(h, pos)
+    }
+    fn lv_set_cell(h: u64, row: i32, col: i32, text: [u8]) -> i32 {
+        shim_lv_set_cell(h, row, col, text)
+    }
+    fn lv_get_cell(h: u64, row: i32, col: i32, mut out: [u8]) -> i64 {
+        shim_lv_get_cell(h, row, col, mut out)
+    }
+    fn lv_row_count(h: u64) -> i32 {
+        shim_lv_row_count(h)
+    }
+    fn lv_col_count(h: u64) -> i32 {
+        shim_lv_col_count(h)
+    }
+    fn lv_select_row(h: u64, row: i32) -> i32 {
+        shim_lv_select_row(h, row)
+    }
+    fn lv_sel_row(h: u64) -> i32 {
+        shim_lv_sel_row(h)
+    }
+    fn lv_next_sel(h: u64, after: i32) -> i32 {
+        shim_lv_next_sel(h, after)
+    }
+    fn lv_set_col_width(h: u64, col: i32, w: i32) -> i32 {
+        shim_lv_set_col_width(h, col, w)
+    }
+    fn lv_get_col_width(h: u64, col: i32) -> i32 {
+        shim_lv_get_col_width(h, col)
+    }
+    fn lv_ex(h: u64, flag: u32, on: i32) -> i32 {
+        shim_lv_ex(h, flag, on)
+    }
+    fn lv_delete_row(h: u64, row: i32) -> i32 {
+        shim_lv_delete_row(h, row)
+    }
+    fn lv_multi(h: u64, multi: i32) -> i32 {
+        shim_lv_multi(h, multi)
+    }
+    fn tree_insert(h: u64, parent: u64, text: [u8]) -> u64 {
+        shim_tree_insert(h, parent, text)
+    }
+    fn tree_expand(h: u64, item: u64, on: i32) -> i32 {
+        shim_tree_expand(h, item, on)
+    }
+    fn tree_sel(h: u64) -> u64 {
+        shim_tree_sel(h)
+    }
+    fn tree_set_checked(h: u64, item: u64, on: i32) -> i32 {
+        shim_tree_set_checked(h, item, on)
+    }
+    fn tree_get_checked(h: u64, item: u64) -> i32 {
+        shim_tree_get_checked(h, item)
+    }
+    fn tab_add(h: u64, text: [u8]) -> i32 {
+        shim_tab_add(h, text)
+    }
+    fn tab_count(h: u64) -> i32 {
+        shim_tab_count(h)
+    }
+    fn tab_select(h: u64, idx: i32) -> i32 {
+        shim_tab_select(h, idx)
+    }
+    fn tab_sel(h: u64) -> i32 {
+        shim_tab_sel(h)
+    }
+    fn tab_set_title(h: u64, idx: i32, text: [u8]) -> i32 {
+        shim_tab_set_title(h, idx, text)
+    }
+    fn edit_set_sel(h: u64, a: i32, b: i32) -> i32 {
+        shim_edit_set_sel(h, a, b)
+    }
+    fn edit_find(h: u64, text: [u8]) -> i64 {
+        shim_edit_find(h, text)
+    }
+    fn dtp_set_text(h: u64, text: [u8]) -> i32 {
+        shim_dtp_set_text(h, text)
+    }
+    fn dtp_get_text(h: u64, mut out: [u8]) -> i64 {
+        shim_dtp_get_text(h, mut out)
+    }
+    fn canvas_op(h: u64, op: u32, a: i32, b: i32, c: i32, d: i32, rgb: u32) -> i32 {
+        shim_canvas_op(h, op, a, b, c, d, rgb)
+    }
+    fn canvas_save(h: u64, path: [u8]) -> i32 {
+        shim_canvas_save(h, path)
+    }
+    fn progress_open(title: [u8], label: [u8], maxv: i32) -> u64 {
+        shim_progress_open(title, label, maxv)
+    }
+    fn progress_bar_of(win: u64) -> u64 {
+        shim_progress_bar_of(win)
+    }
+    fn progress_update(win: u64, bar: u64, pos: i32, label: [u8]) -> i32 {
+        shim_progress_update(win, bar, pos, label)
+    }
+    fn progress_close(win: u64) -> i32 {
+        shim_progress_close(win)
+    }
+    fn toast(text: [u8], title: [u8], ms: i32) -> i32 {
+        shim_toast(text, title, ms)
+    }
+    fn focus_cycle(h: u64, dir: i32) -> i32 {
+        shim_focus_cycle(h, dir)
+    }
+    fn set_cursor_pos(x: i32, y: i32) -> i32 {
+        shim_set_cursor_pos(x, y)
+    }
+    fn set_cursor_shape(h: u64, name: [u8]) -> i32 {
+        shim_set_cursor_shape(h, name)
+    }
+    fn screen_h() -> i32 {
+        shim_screen_h()
+    }
+}
+
+priv fn shim_init() -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.init() }
+}
+priv fn shim_create_window(title: [u8], x: i32, y: i32, w: i32, h: i32, resizable: i32) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.create_window(title, x, y, w, h, resizable) }
+}
+priv fn shim_create_control(parent: u64, kind: u32, name: [u8], x: i32, y: i32, w: i32, h: i32) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.create_control(parent, kind, name, x, y, w, h) }
+}
+priv fn shim_set_text(h: u64, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_text(h, text) }
+}
+priv fn shim_get_text(h: u64, mut out: [u8]) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.get_text(h, mut out) }
+}
+priv fn shim_append_text(h: u64, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.append_text(h, text) }
+}
+priv fn shim_clear_text(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.clear_text(h) }
+}
+priv fn shim_show_window(h: u64, cmd: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.show_window(h, cmd) }
+}
+priv fn shim_enable(h: u64, on: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.enable(h, on) }
+}
+priv fn shim_is_enabled(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.is_enabled(h) }
+}
+priv fn shim_is_visible(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.is_visible(h) }
+}
+priv fn shim_move_win(h: u64, x: i32, y: i32, w: i32, h2: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.move_win(h, x, y, w, h2) }
+}
+priv fn shim_client_size(h: u64, mut w: i32, mut h2: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.client_size(h, mut w, mut h2) }
+}
+priv fn shim_set_focus(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_focus(h) }
+}
+priv fn shim_destroy(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.destroy(h) }
+}
+priv fn shim_set_checked(h: u64, on: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_checked(h, on) }
+}
+priv fn shim_is_checked(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.is_checked(h) }
+}
+priv fn shim_set_value(h: u64, v: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_value(h, v) }
+}
+priv fn shim_get_value(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.get_value(h) }
+}
+priv fn shim_set_range(h: u64, lo: i32, hi: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_range(h, lo, hi) }
+}
+priv fn shim_list_add(h: u64, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.list_add(h, text) }
+}
+priv fn shim_list_remove(h: u64, idx: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.list_remove(h, idx) }
+}
+priv fn shim_list_clear(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.list_clear(h) }
+}
+priv fn shim_list_count(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.list_count(h) }
+}
+priv fn shim_list_get_sel(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.list_get_sel(h) }
+}
+priv fn shim_list_set_sel(h: u64, idx: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.list_set_sel(h, idx) }
+}
+priv fn shim_list_get(h: u64, idx: i32, mut out: [u8]) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.list_get(h, idx, mut out) }
+}
+priv fn shim_set_font(h: u64, family: [u8], size: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_font(h, family, size) }
+}
+priv fn shim_set_bg(h: u64, rgb: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_bg(h, rgb) }
+}
+priv fn shim_set_fg(h: u64, rgb: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_fg(h, rgb) }
+}
+priv fn shim_message_box(parent: u64, text: [u8], title: [u8], flags: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.message_box(parent, text, title, flags) }
+}
+priv fn shim_input_box(parent: u64, title: [u8], prompt: [u8], initial: [u8], mut out: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.input_box(parent, title, prompt, initial, mut out) }
+}
+priv fn shim_menu_create() -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.menu_create() }
+}
+priv fn shim_menu_create_popup() -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.menu_create_popup() }
+}
+priv fn shim_menu_add(menu: u64, label: [u8], flags: u32) -> u32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.menu_add(menu, label, flags) }
+}
+priv fn shim_menu_add_sep(menu: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.menu_add_sep(menu) }
+}
+priv fn shim_menu_add_popup(parent: u64, popup: u64, label: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.menu_add_popup(parent, popup, label) }
+}
+priv fn shim_menu_check(menu: u64, id: u32, on: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.menu_check(menu, id, on) }
+}
+priv fn shim_menu_enable(menu: u64, id: u32, on: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.menu_enable(menu, id, on) }
+}
+priv fn shim_win_set_menu(h: u64, menu: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.win_set_menu(h, menu) }
+}
+priv fn shim_set_timer(id: u32, ms: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_timer(id, ms) }
+}
+priv fn shim_kill_timer(id: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.kill_timer(id) }
+}
+priv fn shim_hotkey(id: u32, mods: u32, vk: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.hotkey(id, mods, vk) }
+}
+priv fn shim_unhotkey(id: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.unhotkey(id) }
+}
+priv fn shim_clip_set(text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.clip_set(text) }
+}
+priv fn shim_clip_get(mut out: [u8]) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.clip_get(mut out) }
+}
+priv fn shim_next_event(mut kind: u32, mut a: u32, mut b: u32, mut text: [u8]) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.next_event(mut kind, mut a, mut b, mut text) }
+}
+priv fn shim_quit_flag() -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.quit_flag() }
+}
+priv fn shim_pump() -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.pump() }
+}
+priv fn shim_keydown(vk: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.keydown(vk) }
+}
+priv fn shim_cursor_x() -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.cursor_x() }
+}
+priv fn shim_cursor_y() -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.cursor_y() }
+}
+priv fn shim_screen_w() -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.screen_w() }
+}
+priv fn shim_screen_h() -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.screen_h() }
+}
+priv fn shim_request_quit() needs { BwinNative } {
+    BwinNative.request_quit()
+}
+priv fn shim_wait_input(ms: i32) needs { BwinNative } {
+    BwinNative.wait_input(ms)
+}
+priv fn shim_win_min_size(h: u64, w: i32, h2: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.win_min_size(h, w, h2) }
+}
+priv fn shim_win_pos(h: u64, x: i32, y: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.win_pos(h, x, y) }
+}
+priv fn shim_win_icon(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.win_icon(h) }
+}
+priv fn shim_set_tooltip(h: u64, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_tooltip(h, text) }
+}
+priv fn shim_menu_insert(menu: u64, pos: i32, label: [u8], flags: u32) -> u32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.menu_insert(menu, pos, label, flags) }
+}
+priv fn shim_menu_remove(menu: u64, id: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.menu_remove(menu, id) }
+}
+priv fn shim_menu_set_label(menu: u64, id: u32, label: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.menu_set_label(menu, id, label) }
+}
+priv fn shim_sb_set_text(h: u64, part: i32, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.sb_set_text(h, part, text) }
+}
+priv fn shim_sb_add_panel(h: u64, width: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.sb_add_panel(h, width) }
+}
+priv fn shim_toolbar_add_button(h: u64, label: [u8]) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.toolbar_add_button(h, label) }
+}
+priv fn shim_toolbar_add_sep(h: u64) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.toolbar_add_sep(h) }
+}
+priv fn shim_lv_add_column(h: u64, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_add_column(h, text) }
+}
+priv fn shim_lv_insert_row(h: u64, pos: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_insert_row(h, pos) }
+}
+priv fn shim_lv_set_cell(h: u64, row: i32, col: i32, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_set_cell(h, row, col, text) }
+}
+priv fn shim_lv_get_cell(h: u64, row: i32, col: i32, mut out: [u8]) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_get_cell(h, row, col, mut out) }
+}
+priv fn shim_lv_row_count(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_row_count(h) }
+}
+priv fn shim_lv_col_count(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_col_count(h) }
+}
+priv fn shim_lv_select_row(h: u64, row: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_select_row(h, row) }
+}
+priv fn shim_lv_sel_row(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_sel_row(h) }
+}
+priv fn shim_lv_next_sel(h: u64, after: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_next_sel(h, after) }
+}
+priv fn shim_lv_set_col_width(h: u64, col: i32, w: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_set_col_width(h, col, w) }
+}
+priv fn shim_lv_get_col_width(h: u64, col: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_get_col_width(h, col) }
+}
+priv fn shim_lv_ex(h: u64, flag: u32, on: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_ex(h, flag, on) }
+}
+priv fn shim_lv_delete_row(h: u64, row: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_delete_row(h, row) }
+}
+priv fn shim_lv_multi(h: u64, multi: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_multi(h, multi) }
+}
+priv fn shim_tree_insert(h: u64, parent: u64, text: [u8]) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.tree_insert(h, parent, text) }
+}
+priv fn shim_tree_expand(h: u64, item: u64, on: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tree_expand(h, item, on) }
+}
+priv fn shim_tree_sel(h: u64) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.tree_sel(h) }
+}
+priv fn shim_tree_set_checked(h: u64, item: u64, on: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tree_set_checked(h, item, on) }
+}
+priv fn shim_tree_get_checked(h: u64, item: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tree_get_checked(h, item) }
+}
+priv fn shim_tab_add(h: u64, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tab_add(h, text) }
+}
+priv fn shim_tab_count(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tab_count(h) }
+}
+priv fn shim_tab_select(h: u64, idx: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tab_select(h, idx) }
+}
+priv fn shim_tab_sel(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tab_sel(h) }
+}
+priv fn shim_tab_set_title(h: u64, idx: i32, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tab_set_title(h, idx, text) }
+}
+priv fn shim_edit_set_sel(h: u64, a: i32, b: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.edit_set_sel(h, a, b) }
+}
+priv fn shim_edit_find(h: u64, text: [u8]) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.edit_find(h, text) }
+}
+priv fn shim_dtp_set_text(h: u64, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.dtp_set_text(h, text) }
+}
+priv fn shim_dtp_get_text(h: u64, mut out: [u8]) -> i64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.dtp_get_text(h, mut out) }
+}
+priv fn shim_canvas_op(h: u64, op: u32, a: i32, b: i32, c: i32, d: i32, rgb: u32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.canvas_op(h, op, a, b, c, d, rgb) }
+}
+priv fn shim_canvas_save(h: u64, path: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.canvas_save(h, path) }
+}
+priv fn shim_progress_open(title: [u8], label: [u8], maxv: i32) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.progress_open(title, label, maxv) }
+}
+priv fn shim_progress_update(win: u64, bar: u64, pos: i32, label: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.progress_update(win, bar, pos, label) }
+}
+priv fn shim_progress_close(win: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.progress_close(win) }
+}
+priv fn shim_toast(text: [u8], title: [u8], ms: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.toast(text, title, ms) }
+}
+priv fn shim_focus_cycle(h: u64, dir: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.focus_cycle(h, dir) }
+}
+priv fn shim_set_cursor_pos(x: i32, y: i32) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_cursor_pos(x, y) }
+}
+priv fn shim_set_cursor_shape(h: u64, name: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.set_cursor_shape(h, name) }
+}
+priv fn shim_list_insert(h: u64, idx: i32, text: [u8]) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.list_insert(h, idx, text) }
+}
+priv fn shim_progress_bar_of(win: u64) -> u64 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    provide { BwinNative } { BwinNative.progress_bar_of(win) }
+}

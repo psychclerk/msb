@@ -174,7 +174,7 @@ fn now_value() -> Value needs { std.sys.Clock } {
 
 /// A module FUNCTION or module-style command (FILE.WRITE "x", "y").
 fn call_module_fn(mut it: Interp, prog: view Program, module: str,
-                  func: str, move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                  func: str, move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let m = ascii_upper(module)
     let f = ascii_upper(func)
     if m == "ENV" {
@@ -247,7 +247,7 @@ fn call_module_fn(mut it: Interp, prog: view Program, module: str,
         return wsocket_fn(mut it, f, vals)?
     }
     if m == "CLIPBOARD" {
-        fail Err.Gui { msg: gui_unavailable("CLIPBOARD") }
+        return it.gui_clipboard(f, vals)?
     }
     if prog.modules.contains_str(m) {
         return it.call_module_member_fn(prog, m, f, move vals)?
@@ -257,7 +257,7 @@ fn call_module_fn(mut it: Interp, prog: view Program, module: str,
 
 /// Statement-level MODULE.COMMAND form; same behavior as the call form.
 fn call_module_command(mut it: Interp, prog: view Program, module: str,
-                       cmd: str, move vals: Vec<Value>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                       cmd: str, move vals: Vec<Value>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let _ = call_module_fn(mut it, prog, module, cmd, move vals)?
     .Done
 }
@@ -2283,7 +2283,7 @@ fn wsocket_fn(mut it: Interp, f: str, vals: Vec<Value>) -> Value fails { Err } {
     fail Err.Compile { msg: "module WSOCKET has no function $f" }
 }
 
-fn task_fn(mut it: Interp, prog: view Program, f: str, vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn task_fn(mut it: Interp, prog: view Program, f: str, vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if f == "RUN" && vals.len() >= 2 {
         let name = as_str(arg1(vals, 0)?)?
         let target = as_str(arg1(vals, 1)?)?
@@ -2359,7 +2359,7 @@ fn task_fn(mut it: Interp, prog: view Program, f: str, vals: Vec<Value>) -> Valu
     fail Err.Compile { msg: "module TASK has no function $f" }
 }
 
-fn jobs_fn(mut it: Interp, prog: view Program, f: str, vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn jobs_fn(mut it: Interp, prog: view Program, f: str, vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if f == "SPAWN" && vals.len() >= 1 {
         let name = as_str(arg1(vals, 0)?)?
         let target = if vals.len() > 1 {
@@ -2452,7 +2452,7 @@ fn Interp.task_set_cancel(mut it: Interp, name: str) fails { Err } {
     it.tasks.insert(name.clone(), st2)
 }
 
-fn Interp.task_set_notify(mut it: Interp, prog: view Program, name: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn Interp.task_set_notify(mut it: Interp, prog: view Program, name: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let st = it.tasks.get_str(name) catch {
         std.NotFound => fail Err.Value { msg: "unknown task '$name'" }
     }
@@ -2492,7 +2492,7 @@ fn task_spawn(mut it: Interp, prog: view Program, name: str, target: str,
 }
 
 /// Run a registered task inline (lazy synchronous port of worker threads).
-fn Interp.task_run_inline(mut it: Interp, prog: view Program, name: str)      needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn Interp.task_run_inline(mut it: Interp, prog: view Program, name: str)      needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let st0 = it.tasks.get_str(name) catch {
         std.NotFound => return
     }
@@ -2558,7 +2558,7 @@ fn Interp.task_yield_check(it: view Interp) -> bool {
     }
 }
 
-fn task_await(mut it: Interp, prog: view Program, vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn task_await(mut it: Interp, prog: view Program, vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if vals.len() < 1 {
         fail Err.Argument { msg: "AWAIT expects a task name" }
     }
@@ -2823,7 +2823,7 @@ fn obj_offset_of(out: Vec<u8>, id: u64) -> i64 {
 
 /// A user MODULE's CONST member value.
 fn module_const(mut it: Interp, prog: view Program, module: str,
-                name: str) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                name: str) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let def = prog.modules.get_str(module) catch {
         std.NotFound => fail Err.Compile { msg: "unknown module '$module'" }
     }

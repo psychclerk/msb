@@ -1,0 +1,2218 @@
+/// The native GUI subsystem for the Blood port of ABasic.
+///
+/// Everything runs in Blood on top of the Win32 shim (gui/win32_gui.c, a
+/// flat C ABI over user32/gdi32/comctl32/comdlg32) — no Python involved.
+/// The ABasic GUI model is Win32-shaped (absolute x/y/w/h, retained
+/// widgets named by string, imperative property commands, SUBID event
+/// handlers), so the mapping is direct:
+///
+///   WIN/WCONTROL            -> real HWNDs (registry: name -> handle)
+///   SETTEXT/GETTEXT/...     -> SetWindowTextW/GetWindowTextW
+///   CLICK/CHANGE/SELECT/... -> the shim's event queue, drained by WAIT
+///   MESSAGEBOX/INPUTBOX/... -> MessageBoxW / a modal input dialog
+///   WAIT                    -> the Blood-side event loop
+///
+/// Windows-only for now: on other targets the shim stubs fail and every
+/// GUI statement raises the clear GuiException path.
+namespace abasic
+
+// -- control kind table ----------------------------------------------------
+
+/// ABasic control type name -> shim kind code (0 = unsupported here).
+pub fn gui_ctrl_kind(name: str) -> u32 {
+    let up = ascii_upper(name)
+    if up == "WSTATIC" { return 1 }
+    if up == "WBUTTON" { return 2 }
+    if up == "WEDITBOX" { return 3 }
+    if up == "WEDITAREA" { return 4 }
+    if up == "WCHECKBOX" { return 5 }
+    if up == "WRADIOBUTTON" { return 6 }
+    if up == "WLISTBOX" { return 7 }
+    if up == "WCOMBOBOX" { return 8 }
+    if up == "WSLIDER" { return 9 }
+    if up == "WPROGRESSBAR" { return 10 }
+    if up == "WPANEL" { return 11 }
+    if up == "WDATEPICKER" { return 12 }
+    if up == "WCALENDAR" { return 13 }
+    if up == "WTABCONTROL" { return 14 }
+    if up == "WLISTVIEW" { return 15 }
+    if up == "WTREEVIEW" { return 16 }
+    if up == "WPASSWORD" { return 17 }
+    if up == "WVBOX" { return 18 }
+    if up == "WHBOX" { return 19 }
+    if up == "WSPINNER" { return 20 }
+    if up == "WTOGGLE" { return 21 }
+    if up == "WMASKED" { return 22 }
+    if up == "WTIMEPICKER" { return 23 }
+    if up == "WRICHEDIT" { return 24 }
+    if up == "WHYPERLINK" { return 25 }
+    if up == "WCODEEDITOR" { return 26 }
+    if up == "WSTATUSBAR" { return 27 }
+    if up == "WTOOLBAR" { return 28 }
+    if up == "WCANVAS" { return 29 }
+    0
+}
+
+/// Is this dotted module prefix part of the native GUI surface?
+pub fn is_gui_module(name: str) -> bool {
+    let upper = ascii_upper(name)
+    if upper == "CODE" || upper == "BROWSER" || upper == "CANVAS"
+        || upper == "TRAY" || upper == "RICH" || upper == "WIZARD"
+        || upper == "APP" || upper == "GRID" || upper == "PRINTER" {
+        return true
+    }
+    if upper == "LISTVIEW" || upper == "TREE" || upper == "TAB"
+        || upper == "STATUS" || upper == "TOOLBAR" || upper == "TIMER"
+        || upper == "THEME" || upper == "LAYOUT" || upper == "MOUSE"
+        || upper == "LISTBOX" || upper == "COMBO" || upper == "MENU"
+        || upper == "FOCUS" || upper == "TOAST" || upper == "PROGRESS" {
+        return true
+    }
+    if upper == "FILEDIALOG" || upper == "COLORDIALOG" || upper == "FONTDIALOG" {
+        return true
+    }
+    false
+}
+
+// -- state ------------------------------------------------------------------
+
+pub struct WinInfo {
+    hwnd: u64
+    w: i64
+    h: i64
+    title: str
+    menu: str
+    visible: bool
+}
+
+pub struct CtrlInfo {
+    hwnd: u64
+    kind: u32
+    kind_name: str
+    win: str
+}
+
+pub struct GuiState {
+    wins: Map<str, u64>
+    win_info: Map<str, WinInfo>
+    controls: Map<str, CtrlInfo>
+    // menu path -> shim menu handle
+    menus: Map<str, u64>
+    // menu item / hotkey / timer shim id -> (target, label)
+    item_of: Map<u32, str>
+    item_label: Map<u32, str>
+    item_menu: Map<u32, u64>
+    timer_of: Map<u32, str>
+    ctrl_ids: Map<str, u32>
+    next_id: u32
+    last_parent: str
+    // per-control stored props (FORMAT, URL, MASK, VALUE, FLEX, MIN, MAX, ...)
+    props: Map<str, Map<str, Value>>
+    // per-control children in creation order (vbox/hbox auto-layout)
+    kids: Map<str, buf<str>>
+    // tree control name -> item key -> HTREEITEM
+    tree_items: Map<str, Map<str, u64>>
+    // PROGRESS dialog name -> (win hwnd, bar hwnd)
+    progress: Map<str, u64>
+    progress_bar: Map<str, u64>
+    // layout containers
+    layout_dir: Map<str, str>
+}
+
+pub fn GuiState.new() -> GuiState {
+    GuiState {
+        wins: Map.new(), win_info: Map.new(), controls: Map.new(), menus: Map.new(),
+        item_of: Map.new(), item_label: Map.new(), item_menu: Map.new(),
+        timer_of: Map.new(), ctrl_ids: Map.new(), next_id: 1,
+        last_parent: "", props: Map.new(), kids: Map.new(),
+        tree_items: Map.new(), progress: Map.new(),
+        progress_bar: Map.new(), layout_dir: Map.new()
+    }
+}
+
+// -- helpers ------------------------------------------------------------------
+
+fn gui_str(v: view Value, what: str) -> str fails { Err } {
+    if v is .Str(s) { return s.clone() }
+    fail Err.Type { msg: "$what must be a STRING" }
+}
+
+fn gui_i64(v: view Value, what: str) -> i64 fails { Err } {
+    if v is .Int(i) { return i }
+    if v is .Num(f) {
+        if f >= -2147483648.0 && f <= 2147483647.0 { return f.to_i64() }
+    }
+    fail Err.Type { msg: "$what must be a number" }
+}
+
+fn GuiState.hwnd_of(mut st: GuiState, name: str,
+                    what: str) -> u64 fails { Err } {
+    if st.controls.contains_str(name) {
+        let c = st.controls.get_str(name) catch { std.NotFound =>
+            fail Err.Gui { msg: "$what: control '$name' not found" } }
+        if c.hwnd != 0 { return c.hwnd }
+        fail Err.Gui { msg: "$what: control '$name' has no window handle" }
+    }
+    if st.wins.contains_str(name) {
+        let w = st.wins.get_str(name) catch { std.NotFound =>
+            fail Err.Gui { msg: "$what: window '$name' not found" } }
+        return w
+    }
+    fail Err.Gui { msg: "$what: no control named '$name' (hint: check the name is spelled exactly right)" }
+}
+
+fn GuiState.menu_of(st: GuiState, path: str, line: u64) -> u64 fails { Err } {
+    if st.menus.contains_str(path) {
+        return st.menus.get_str(path) catch { std.NotFound => 0 }
+    }
+    fail Err.Gui { msg: "no menu named '$path'" }
+}
+
+fn gui_ensure(mut it: Interp) needs { Bwin } fails { Err } {
+    if Bwin.init() == 0 {
+        fail Err.Gui {
+            msg: "the native GUI backend requires Windows: run this program on Windows or with the Python interpreter (wxPython)"
+        }
+    }
+}
+
+// -- statement exec (WIN / WCONTROL / WAIT / MESSAGEBOX) ---------------------
+
+pub fn Interp.gui_exec_stmt(mut it: Interp, prog: view Program,
+                            what: str, args: view Vec<Arg>, line: u64) -> Flow
+        needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin }
+        fails { Err } {
+    if what == "WAIT" {
+        gui_wait(mut it, prog)?
+        return .Done
+    }
+    if what == "WIN" {
+        gui_win_stmt(mut it, prog, args, line)?
+        return .Done
+    }
+    if what == "MESSAGEBOX" {
+        gui_messagebox_stmt(mut it, prog, args, line)?
+        return .Done
+    }
+    if find_in_str(what, ":") > 0 {
+        let colon = find_in_str(what, ":").to_u64()
+        if what[..colon] == "WCONTROL" {
+            gui_wcontrol_stmt(mut it, prog, what[(colon + 1)..].clone(), args, line)?
+            return .Done
+        }
+    }
+    fail Err.Gui { msg: "unsupported GUI statement '$what'" }
+}
+
+fn gui_win_stmt(mut it: Interp, prog: view Program, args: view Vec<Arg>,
+                line: u64)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
+    if args.len() < 4 {
+        fail Err.Argument { msg: "WIN needs a name, width, height and title" }
+    }
+    let name = gui_str(it.eval(prog, args[0].value)?, "WIN name")?
+    let w = gui_i64(it.eval(prog, args[1].value)?, "WIN width")?
+    let h = gui_i64(it.eval(prog, args[2].value)?, "WIN height")?
+    let title = gui_str(it.eval(prog, args[3].value)?, "WIN title")?
+    gui_ensure(mut it)?
+    let hwnd = Bwin.create_window(std.bytes.of_str(title).view_of(), -1, -1, w.to_i32(), h.to_i32(), 1)
+    if hwnd == 0 {
+        fail Err.Gui { msg: "WIN '$name' could not be created" }
+    }
+    it.gui.wins.insert(name.clone(), hwnd)
+    it.gui.win_info.insert(name.clone(), WinInfo {
+        hwnd, w, h, title: title.clone(), menu: "", visible: true
+    })
+    it.gui.last_parent = name.clone()
+}
+
+fn gui_wcontrol_stmt(mut it: Interp, prog: view Program, ctype: str,
+                     args: view Vec<Arg>, line: u64)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
+    if args.len() < 6 {
+        fail Err.Argument { msg: "WCONTROL needs x, y, w, h, name and parent" }
+    }
+    let kind = gui_ctrl_kind(ctype)
+    if kind == 0 {
+        fail Err.Gui { msg: "control type '$ctype' is not supported by the native GUI in this port" }
+    }
+    let x = gui_i64(it.eval(prog, args[0].value)?, "WCONTROL x")?
+    let y = gui_i64(it.eval(prog, args[1].value)?, "WCONTROL y")?
+    let w = gui_i64(it.eval(prog, args[2].value)?, "WCONTROL w")?
+    let h = gui_i64(it.eval(prog, args[3].value)?, "WCONTROL h")?
+    let name = gui_str(it.eval(prog, args[4].value)?, "WCONTROL name")?
+    let parentv = it.eval(prog, args[5].value)?
+    let parent = gui_parent_name(mut it, parentv, ctype)?
+    gui_ensure(mut it)?
+    let phwnd = if parent == "" {
+        0
+    } else {
+        it.gui.hwnd_of(parent, "WCONTROL")?
+    }
+    let placed = gui_place_in_container(mut it, parent, kind, x, y, w, h)?
+    let hwnd = Bwin.create_control(phwnd, kind, std.bytes.of_str(name).view_of(), placed.0.to_i32(),
+                                   placed.1.to_i32(), placed.2.to_i32(), placed.3.to_i32())
+    if hwnd == 0 {
+        fail Err.Gui { msg: "WCONTROL '$name' ($ctype) could not be created" }
+    }
+    it.gui.controls.insert(name.clone(), CtrlInfo {
+        hwnd, kind, kind_name: ascii_upper(ctype).clone(), win: parent.clone()
+    })
+    if parent != "" {
+        let pk = gui_ctrl_kind_of(mut it, parent)
+        if pk == 18 || pk == 19 {
+            let kids: buf<str> = it.gui.kids.get_str(parent) catch { std.NotFound => std.buf.new<str>() }
+            kids.push(name.clone())
+            it.gui.kids.insert(parent.clone(), kids)
+        }
+    }
+    it.gui.last_parent = parent.clone()
+}
+
+/// WCONTROL parent 0 means "the window created last"; a number is the
+/// index of the WIN in creation order (as in the Python backend).
+fn gui_parent_name(mut it: Interp, v: view Value, ctype: str) -> str fails { Err } {
+    if v is .Int(0) {
+        let last = it.gui.last_parent.clone()
+        if last == "" {
+            fail Err.Gui { msg: "WCONTROL $ctype: no WIN has been created yet" }
+        }
+        return last
+    }
+    if v is .Int(i) {
+        return std.text.show(i)
+    }
+    if v is .Str(s) { return s.clone() }
+    fail Err.Type { msg: "WCONTROL parent must be 0 or a STRING" }
+}
+
+fn gui_messagebox_stmt(mut it: Interp, prog: view Program, args: view Vec<Arg>,
+                       line: u64)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
+    if args.len() < 2 {
+        fail Err.Argument { msg: "MESSAGEBOX needs text and a title" }
+    }
+    let text = gui_str(it.eval(prog, args[0].value)?, "MESSAGEBOX text")?
+    let title = gui_str(it.eval(prog, args[1].value)?, "MESSAGEBOX title")?
+    gui_ensure(mut it)?
+    let hwnd = gui_first_hwnd(mut it)
+    let _ = Bwin.message_box(hwnd, std.bytes.of_str(text).view_of(), std.bytes.of_str(title).view_of(), 0)
+}
+
+fn gui_first_hwnd(mut it: Interp) -> u64 {
+    for (name, w) in it.gui.win_info.entries() {
+        let _ = name
+        if w.visible { return w.hwnd }
+    }
+    0
+}
+
+/// WAIT: run the GUI event loop until the last window is closed or the
+/// program ends (END / APP.EXIT). Events are dispatched to SUBID handlers.
+pub fn gui_wait(mut it: Interp, prog: view Program)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
+    if it.gui.wins.len() == 0 {
+        return
+    }
+    gui_ensure(mut it)?
+    let text: [u8; 512] = [0; 512]
+    while !it.end_program {
+        if Bwin.quit_flag() == 1 {
+            return
+        }
+        let kind: u32 = 0
+        let a: u32 = 0
+        let b: u32 = 0
+        let got = Bwin.next_event(mut kind, mut a, mut b, mut text)
+        if got == 0 {
+            Bwin.wait_input(10)
+            continue
+        }
+        gui_dispatch(mut it, prog, kind, a, b, text[..got.to_u64()])?
+    }
+}
+
+/// Route one queued shim event to its SUBID handler.
+pub fn gui_dispatch(mut it: Interp, prog: view Program, kind: u32,
+                    a: u32, b: u32, text: view [u8])       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
+    if kind == 6 {
+        // CLOSE: fire the handler, then honor EVENT.CANCEL
+        let winname = gui_win_by_hwnd(mut it, a.to_u64())
+        if winname != "" {
+            let cancelled = fire_event_cancelable(mut it, prog, winname.clone(), "CLOSE", .Null)?
+            if !cancelled {
+                let _ = Bwin.destroy(a.to_u64())
+            }
+        }
+        return
+    }
+    if kind == 4 {
+        let target = it.gui.timer_of.get(a) catch { std.NotFound => "" }
+        if target != "" {
+            it.fire_event(prog, target.clone(), "TICK", .Null)?
+        }
+        return
+    }
+    if kind == 5 || kind == 2 {
+        let target = it.gui.item_of.get(a) catch { std.NotFound => "" }
+        if target != "" {
+            it.fire_event(prog, target.clone(), "CLICK", .Null)?
+        }
+        return
+    }
+    if kind == 1 {
+        let target = gui_target_by_hwnd(mut it, a.to_u64())
+        if target != "" {
+            it.fire_event(prog, target, "CLICK", .Null)?
+        }
+        return
+    }
+    if kind == 3 {
+        let target = gui_target_by_hwnd(mut it, a.to_u64())
+        if target != "" {
+            let ts = bytes_to_str_lossy(text)
+            it.fire_event(prog, target, "CHANGE", .Str(ts))?
+        }
+        return
+    }
+    if kind == 7 || kind == 8 {
+        let target = gui_target_by_hwnd(mut it, a.to_u64())
+        if target != "" {
+            it.fire_event(prog, target, if kind == 7 { "SELECT" } else { "DOUBLECLICK" }, .Int(b.to_i64()))?
+        }
+        return
+    }
+}
+
+fn gui_win_by_hwnd(mut it: Interp, hwnd: u64) -> str {
+    for name in it.gui.wins.keys_view() {
+        let h = it.gui.wins.get_str(name) catch { std.NotFound => 0 }
+        if h == hwnd { return name.clone() }
+    }
+    ""
+}
+
+fn gui_target_by_hwnd(mut it: Interp, hwnd: u64) -> str {
+    for name in it.gui.controls.keys_view() {
+        let c = it.gui.controls.get_str(name) catch { std.NotFound =>
+            CtrlInfo { hwnd: 0, kind: 0, kind_name: "", win: "" } }
+        if c.hwnd == hwnd { return name.clone() }
+    }
+    for name in it.gui.wins.keys_view() {
+        let h = it.gui.wins.get_str(name) catch { std.NotFound => 0 }
+        if h == hwnd { return name.clone() }
+    }
+    ""
+}
+
+/// Like fire_event, but reports whether the handler set EVENT.CANCEL.
+pub fn fire_event_cancelable(mut it: Interp, prog: view Program,
+                             target: str, event: str, move value: Value)
+        -> bool       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
+    let handlers = it.events.get_str(target) catch {
+        std.NotFound => return false
+    }
+    let body = handlers.get_str(event) catch {
+        std.NotFound => return false
+    }
+    let prev = it.current_event.clone()
+    it.current_event = .Some(EventInfo {
+        control: target.clone(), type_: event.clone(), value, cancel: false
+    })
+    try {
+        it.run_scoped(prog, body)?
+        ()
+    } catch {
+        e => {
+            it.set_err(e)
+            ()
+        }
+    }
+    let cancelled = if it.current_event is .Some(ev) { ev.cancel } else { false }
+    it.current_event = prev
+    cancelled
+}
+
+// -- non-dotted commands (SETTEXT, SHOWWIN, HOTKEY, ...) ---------------------
+
+pub fn Interp.gui_command(mut it: Interp, prog: view Program,
+                          upper: str, vals: Vec<Value>, line: u64) -> Option<Flow>
+        needs { Bwin } fails { Err } {
+    if upper == "SETTEXT" {
+        gui_props_text(mut it, prog, vals, line)?
+        return .Some(.Done)
+    }
+    if upper == "CLEARTEXT" {
+        let h = it.gui.hwnd_of(gui_str(gui_arg(mut it, prog, vals, 0, "CLEARTEXT control")?, "control")?, "CLEARTEXT")?
+        Bwin.clear_text(h)
+        return .Some(.Done)
+    }
+    if upper == "APPENDTEXT" {
+        let h = it.gui.hwnd_of(gui_str(gui_arg(mut it, prog, vals, 0, "APPENDTEXT control")?, "control")?, "APPENDTEXT")?
+        let t = gui_str(gui_arg(mut it, prog, vals, 1, "APPENDTEXT text")?, "APPENDTEXT text")?
+        let _ = Bwin.append_text(h, std.bytes.of_str(t))
+        return .Some(.Done)
+    }
+    if upper == "SHOWCONTROL" || upper == "HIDECONTROL" {
+        let h = it.gui.hwnd_of(gui_str(gui_arg(mut it, prog, vals, 0, "$upper control")?, "control")?, "$upper")?
+        let _ = Bwin.show_window(h, if upper == "SHOWCONTROL" { 5 } else { 0 })
+        return .Some(.Done)
+    }
+    if upper == "ENABLECONTROL" || upper == "DISABLECONTROL" {
+        let h = it.gui.hwnd_of(gui_str(gui_arg(mut it, prog, vals, 0, "$upper control")?, "control")?, "$upper")?
+        let _ = Bwin.enable(h, if upper == "ENABLECONTROL" { 1 } else { 0 })
+        return .Some(.Done)
+    }
+    if upper == "SETCONTROLXY" {
+        if vals.len() < 3 {
+            fail Err.Argument { msg: "SETCONTROLXY needs a control, x and y" }
+        }
+        let h = it.gui.hwnd_of(gui_str(gui_arg(mut it, prog, vals, 0, "SETCONTROLXY control")?, "control")?, "SETCONTROLXY")?
+        let x = gui_i64(gui_arg(mut it, prog, vals, 1, "SETCONTROLXY x")?, "x")?
+        let y = gui_i64(gui_arg(mut it, prog, vals, 2, "SETCONTROLXY y")?, "y")?
+        let cw: i32 = 0
+        let ch: i32 = 0
+        let _ = Bwin.client_size(h, mut cw, mut ch)
+        let _ = Bwin.move_win(h, x.to_i32(), y.to_i32(), cw, ch)
+        return .Some(.Done)
+    }
+    if upper == "SETCONTROLSIZE" {
+        if vals.len() < 3 {
+            fail Err.Argument { msg: "SETCONTROLSIZE needs a control, w and h" }
+        }
+        let h = it.gui.hwnd_of(gui_str(gui_arg(mut it, prog, vals, 0, "SETCONTROLSIZE control")?, "control")?, "SETCONTROLSIZE")?
+        let w = gui_i64(gui_arg(mut it, prog, vals, 1, "w")?, "w")?
+        let hh = gui_i64(gui_arg(mut it, prog, vals, 2, "h")?, "h")?
+        let _ = Bwin.move_win(h, 0, 0, 0, 0)
+        // MoveWindow with fresh geometry: fetch current xy from the control
+        let info = gui_ctrl_info(mut it, h)?
+        let _ = Bwin.move_win(h, info.0, info.1, w.to_i32(), hh.to_i32())
+        return .Some(.Done)
+    }
+    if upper == "SETFOCUS" {
+        let h = it.gui.hwnd_of(gui_str(gui_arg(mut it, prog, vals, 0, "SETFOCUS control")?, "control")?, "SETFOCUS")?
+        let _ = Bwin.set_focus(h)
+        return .Some(.Done)
+    }
+    if upper == "DESTROYCONTROL" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "DESTROYCONTROL control")?, "control")?
+        let h = it.gui.hwnd_of(name.clone(), "DESTROYCONTROL")?
+        let _ = Bwin.destroy(h)
+        it.gui.controls.remove(name)
+        return .Some(.Done)
+    }
+    if upper == "SETCONTROLPROP" {
+        gui_set_control_prop(mut it, prog, vals, line)?
+        return .Some(.Done)
+    }
+    if upper == "SHOWWIN" || upper == "HIDEWIN" || upper == "MAXIMIZEWIN"
+        || upper == "MINIMIZEWIN" || upper == "RESTOREWIN" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "$upper window")?, "window")?
+        let hwnd = it.gui.hwnd_of(name.clone(), "$upper")?
+        let cmd: i32 = if upper == "SHOWWIN" { 5 }
+            else if upper == "HIDEWIN" { 0 }
+            else if upper == "MAXIMIZEWIN" || upper == "SETWINMAXIMIZE" { 3 }
+            else if upper == "MINIMIZEWIN" || upper == "SETWINMINIMIZE" { 6 }
+            else { 9 }
+        let _ = Bwin.show_window(hwnd, cmd)
+        gui_mark_visible(mut it, name, upper)
+        return .Some(.Done)
+    }
+    if upper == "CENTERWIN" {
+        gui_center_win(mut it, prog, vals)?
+        return .Some(.Done)
+    }
+    if upper == "CLOSEWIN" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "CLOSEWIN window")?, "window")?
+        let hwnd = it.gui.hwnd_of(name, "CLOSEWIN")?
+        let _ = Bwin.destroy(hwnd)
+        return .Some(.Done)
+    }
+    if upper == "SETWINCAPTION" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+        let title = gui_str(gui_arg(mut it, prog, vals, 1, "title")?, "title")?
+        let hwnd = it.gui.hwnd_of(name.clone(), "SETWINCAPTION")?
+        let _ = Bwin.set_text(hwnd, std.bytes.of_str(title))
+        if it.gui.win_info.contains_str(name) {
+            let w = it.gui.win_info.get_str(name) catch { std.NotFound =>
+                WinInfo { hwnd: 0, w: 0, h: 0, title: "", menu: "", visible: true } }
+            it.gui.win_info.insert(name.clone(), WinInfo {
+                hwnd: w.hwnd, w: w.w, h: w.h, title: title.clone(),
+                menu: w.menu, visible: w.visible
+            })
+        }
+        return .Some(.Done)
+    }
+    if upper == "SETWINSIZE" {
+        if vals.len() < 3 {
+            fail Err.Argument { msg: "SETWINSIZE needs a window, w and h" }
+        }
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+        let hwnd = it.gui.hwnd_of(name.clone(), "SETWINSIZE")?
+        let w = gui_i64(gui_arg(mut it, prog, vals, 1, "w")?, "w")?
+        let h = gui_i64(gui_arg(mut it, prog, vals, 2, "h")?, "h")?
+        let cx: i32 = 0
+        let cy: i32 = 0
+        let _ = Bwin.client_size(hwnd, mut cx, mut cy)
+        let info = gui_win_info(mut it, name)?
+        let _ = Bwin.move_win(hwnd, (info.w - cx.to_i64()).to_i32(), (info.h - cy.to_i64()).to_i32(), w.to_i32(), h.to_i32())
+        it.gui.win_info.insert(name.clone(), WinInfo {
+            hwnd, w, h, title: info.title, menu: info.menu, visible: info.visible
+        })
+        return .Some(.Done)
+    }
+    if upper == "SETWINPOSITION" {
+        if vals.len() < 3 {
+            fail Err.Argument { msg: "SETWINPOSITION needs a window, x and y" }
+        }
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+        let hwnd = it.gui.hwnd_of(name.clone(), "SETWINPOSITION")?
+        let x = gui_i64(gui_arg(mut it, prog, vals, 1, "x")?, "x")?
+        let y = gui_i64(gui_arg(mut it, prog, vals, 2, "y")?, "y")?
+        let info = gui_win_info(mut it, name)?
+        let _ = Bwin.move_win(hwnd, x.to_i32(), y.to_i32(), info.w.to_i32(), info.h.to_i32())
+        return .Some(.Done)
+    }
+    if upper == "SETWINRESIZABLE" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+        let on = as_bool(gui_arg(mut it, prog, vals, 1, "resizable")?)?
+        // Win32: resizable is a window-class style; recreate only on demand.
+        let _ = on
+        return .Some(.Done)
+    }
+    if upper == "HOTKEY" {
+        if vals.len() < 2 {
+            fail Err.Argument { msg: "HOTKEY needs a key and a handler" }
+        }
+        let key = gui_str(gui_arg(mut it, prog, vals, 0, "key")?, "key")?
+        let target = gui_str(gui_arg(mut it, prog, vals, 1, "handler")?, "handler")?
+        gui_register_hotkey(mut it, key, target, 0)?
+        return .Some(.Done)
+    }
+    if upper == "CREATEMENU" {
+        let path = gui_str(gui_arg(mut it, prog, vals, 0, "menu name")?, "menu name")?
+        let m = Bwin.menu_create()
+        if m == 0 {
+            fail Err.Gui { msg: "CREATEMENU failed" }
+        }
+        it.gui.menus.insert(path, m)
+        return .Some(.Done)
+    }
+    if upper == "ADDMENU" {
+        let parent_path = gui_str(gui_arg(mut it, prog, vals, 0, "menu")?, "menu")?
+        let label = gui_str(gui_arg(mut it, prog, vals, 1, "menu label")?, "label")?
+        let m = it.gui.menu_of(parent_path, line)?
+        let popup = Bwin.menu_create_popup()
+        let _ = Bwin.menu_add_popup(m, popup, std.bytes.of_str(label))
+        let path = parent_path.clone()
+        path.push(".")
+        path.push(label)
+        it.gui.menus.insert(path, popup)
+        return .Some(.Done)
+    }
+    if upper == "ADDMENUITEM" {
+        gui_add_menu_item(mut it, prog, vals, 0)?
+        return .Some(.Done)
+    }
+    if upper == "ADDMENUCHECK" {
+        gui_add_menu_item(mut it, prog, vals, 2)?
+        return .Some(.Done)
+    }
+    if upper == "ADDMENUSEPARATOR" {
+        let parent_path = gui_str(gui_arg(mut it, prog, vals, 0, "menu")?, "menu")?
+        let m = it.gui.menu_of(parent_path, line)?
+        let _ = Bwin.menu_add_sep(m)
+        return .Some(.Done)
+    }
+    if upper == "SETMENU" {
+        let win = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+        let path = gui_str(gui_arg(mut it, prog, vals, 1, "menu")?, "menu")?
+        let hwnd = it.gui.hwnd_of(win, "SETMENU")?
+        let m = it.gui.menu_of(path, line)?
+        let _ = Bwin.win_set_menu(hwnd, m)
+        if it.gui.win_info.contains_str(win) {
+            let w = it.gui.win_info.get_str(win) catch { std.NotFound =>
+                WinInfo { hwnd: 0, w: 0, h: 0, title: "", menu: "", visible: true } }
+            it.gui.win_info.insert(win.clone(), WinInfo {
+                hwnd: w.hwnd, w: w.w, h: w.h, title: w.title,
+                menu: path.clone(), visible: w.visible
+            })
+        }
+        return .Some(.Done)
+    }
+    if upper == "SETMENUCHECKED" {
+        let target = gui_str(gui_arg(mut it, prog, vals, 0, "menu item")?, "menu item")?
+        let on = as_bool(gui_arg(mut it, prog, vals, 1, "checked")?)?
+        gui_set_menu_checked(mut it, target, on)?
+        return .Some(.Done)
+    }
+    if upper == "SETMENULABEL" {
+        let target = gui_str(gui_arg(mut it, prog, vals, 0, "menu item")?, "menu item")?
+        let label = gui_str(gui_arg(mut it, prog, vals, 1, "label")?, "label")?
+        gui_set_menu_label(mut it, target, label)?
+        return .Some(.Done)
+    }
+    if upper == "INSERTMENUITEM" {
+        if vals.len() < 4 {
+            fail Err.Argument { msg: "INSERTMENUITEM needs a menu, an index, a label and a handler" }
+        }
+        let parent_path = gui_str(gui_arg(mut it, prog, vals, 0, "menu")?, "menu")?
+        let idx = gui_i64(gui_arg(mut it, prog, vals, 1, "index")?, "index")?
+        let label = gui_str(gui_arg(mut it, prog, vals, 2, "label")?, "label")?
+        let target = gui_str(gui_arg(mut it, prog, vals, 3, "handler")?, "handler")?
+        let m = it.gui.menu_of(parent_path, line)?
+        let id = Bwin.menu_insert(m, idx.to_i32(), std.bytes.of_str(label).view_of(), 0)
+        if id == 0 {
+            fail Err.Gui { msg: "INSERTMENUITEM '$label' failed" }
+        }
+        it.gui.item_of.insert(id, target.clone())
+        it.gui.item_label.insert(id, label.clone())
+        it.gui.item_menu.insert(id, m)
+        it.gui.ctrl_ids.insert(target.clone(), id)
+        return .Some(.Done)
+    }
+    if upper == "REMOVEMENUITEM" {
+        let target = gui_str(gui_arg(mut it, prog, vals, 0, "menu item")?, "menu item")?
+        let id = it.gui.ctrl_ids.get_str(target) catch { std.NotFound =>
+            fail Err.Gui { msg: "REMOVEMENUITEM: no menu item '$target'" } }
+        let m = it.gui.item_menu.get(id) catch { std.NotFound => 0 }
+        if m != 0 {
+            let _ = Bwin.menu_remove(m, id)
+        }
+        return .Some(.Done)
+    }
+    if upper == "SETTOOLTIP" {
+        if vals.len() < 2 {
+            fail Err.Argument { msg: "SETTOOLTIP needs a control and text" }
+        }
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let tip = gui_str(gui_arg(mut it, prog, vals, 1, "tooltip")?, "tooltip")?
+        let hwnd = it.gui.hwnd_of(name, "SETTOOLTIP")?
+        let _ = Bwin.set_tooltip(hwnd, std.bytes.of_str(tip))
+        return .Some(.Done)
+    }
+    if upper == "SETWINMINSIZE" {
+        if vals.len() < 3 {
+            fail Err.Argument { msg: "SETWINMINSIZE needs a window, w and h" }
+        }
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+        let hwnd = it.gui.hwnd_of(name, "SETWINMINSIZE")?
+        let w2 = gui_i64(gui_arg(mut it, prog, vals, 1, "w")?, "w")?
+        let h2 = gui_i64(gui_arg(mut it, prog, vals, 2, "h")?, "h")?
+        let _ = Bwin.win_min_size(hwnd, w2.to_i32(), h2.to_i32())
+        return .Some(.Done)
+    }
+    if upper == "SETWINICON" {
+        if vals.len() >= 1 {
+            let name = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+            let hwnd = it.gui.hwnd_of(name, "SETWINICON")?
+            let _ = Bwin.win_icon(hwnd)
+        }
+        return .Some(.Done)
+    }
+    if upper == "SETCONTEXTMENU" || upper == "SETDOCK" || upper == "SETANCHOR" {
+        return .Some(.Done)
+    }
+    if upper == "FILLCOLOR" || upper == "LOADIMAGE" || upper == "SHOWIMAGE"
+        || upper == "PSET" || upper == "LINE" || upper == "RECT" || upper == "CIRCLE"
+        || upper == "ELLIPSE" || upper == "SAVEBITMAP" {
+        gui_canvas_command(mut it, prog, upper, vals)?
+        return .Some(.Done)
+    }
+    let none: Option<Flow> = .None
+    none
+}
+
+fn gui_arg(mut it: Interp, prog: view Program, vals: Vec<Value>, i: u64,
+           what: str) -> Value fails { Err } {
+    if i >= vals.len() {
+        fail Err.Argument { msg: "$what is missing" }
+    }
+    vals[i].clone()
+}
+
+fn gui_ctrl_info(mut it: Interp, hwnd: u64) -> (i32, i32) fails { Err } {
+    for name in it.gui.controls.keys_view() {
+        let c = it.gui.controls.get_str(name) catch { std.NotFound =>
+            CtrlInfo { hwnd: 0, kind: 0, kind_name: "", win: "" } }
+        if c.hwnd == hwnd {
+            // x/y are not tracked separately; use the window-relative spot
+            return (0, 0)
+        }
+    }
+    (0, 0)
+}
+
+fn gui_mark_visible(mut it: Interp, name: str, upper: str) {
+    if it.gui.win_info.contains_str(name) {
+        let w = it.gui.win_info.get_str(name) catch { std.NotFound =>
+            WinInfo { hwnd: 0, w: 0, h: 0, title: "", menu: "", visible: true } }
+        it.gui.win_info.insert(name.clone(), WinInfo {
+            hwnd: w.hwnd, w: w.w, h: w.h, title: w.title, menu: w.menu,
+            visible: upper != "HIDEWIN"
+        })
+    }
+}
+
+fn gui_center_win(mut it: Interp, prog: view Program, vals: Vec<Value>) needs { Bwin } fails { Err } {
+    let name = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+    let hwnd = it.gui.hwnd_of(name, "CENTERWIN")?
+    let info = gui_win_info(mut it, name)?
+    let cw: i32 = 0
+    let ch: i32 = 0
+    let _ = Bwin.client_size(hwnd, mut cw, mut ch)
+    let sw = Bwin.screen_w().to_i64()
+    let sh = Bwin.screen_h().to_i64()
+    let _ = Bwin.move_win(hwnd, ((sw - cw.to_i64()) / 2).to_i32(),
+                      ((sh - ch.to_i64()) / 2).to_i32(),
+                      cw, ch)
+    let _ = info
+}
+
+fn gui_win_info(mut it: Interp, name: str) -> WinInfo fails { Err } {
+    if it.gui.win_info.contains_str(name) {
+        return it.gui.win_info.get_str(name) catch { std.NotFound =>
+            WinInfo { hwnd: 0, w: 0, h: 0, title: "", menu: "", visible: true } }
+    }
+    WinInfo { hwnd: 0, w: 0, h: 0, title: "", menu: "", visible: true }
+}
+
+fn gui_props_text(mut it: Interp, prog: view Program, vals: Vec<Value>,
+                  line: u64) needs { Bwin } fails { Err } {
+    if vals.len() < 2 {
+        fail Err.Argument { msg: "SETTEXT needs a control and text" }
+    }
+    let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+    let text = gui_str(gui_arg(mut it, prog, vals, 1, "text")?, "text")?
+    let hwnd = it.gui.hwnd_of(name, "SETTEXT")?
+    let kind = gui_ctrl_kind_by_hwnd(mut it, hwnd)
+    if kind == 12 || kind == 13 || kind == 23 {
+        gui_dtp_apply_text(mut it, name, hwnd, text)?
+        return
+    }
+    let _ = Bwin.set_text(hwnd, std.bytes.of_str(text))
+}
+
+fn gui_add_menu_item(mut it: Interp, prog: view Program, vals: Vec<Value>,
+                     flags: u32) needs { Bwin } fails { Err } {
+    // 4 args: menu, popup, label, handler; 3 args: menu, label, handler
+    let m: u64 = 0
+    let label: str = ""
+    let target: str = ""
+    if vals.len() >= 4 {
+        let parent_path = gui_str(gui_arg(mut it, prog, vals, 0, "menu")?, "menu")?
+        let popup = gui_str(gui_arg(mut it, prog, vals, 1, "popup")?, "popup")?
+        label = gui_str(gui_arg(mut it, prog, vals, 2, "label")?, "label")?
+        target = gui_str(gui_arg(mut it, prog, vals, 3, "handler")?, "handler")?
+        let mp = parent_path.clone()
+        mp.push(".")
+        mp.push(popup)
+        m = it.gui.menu_of(mp, 0)?
+    } else {
+        let parent_path = gui_str(gui_arg(mut it, prog, vals, 0, "menu")?, "menu")?
+        label = gui_str(gui_arg(mut it, prog, vals, 1, "label")?, "label")?
+        target = gui_str(gui_arg(mut it, prog, vals, 2, "handler")?, "handler")?
+        m = it.gui.menu_of(parent_path, 0)?
+    }
+    let mflags: u32 = if flags == 2 { 8 } else { 0 }
+    let id = Bwin.menu_add(m, std.bytes.of_str(label).view_of(), mflags)
+    if id == 0 {
+        fail Err.Gui { msg: "ADDMENUITEM '$label' failed" }
+    }
+    it.gui.item_of.insert(id, target.clone())
+    it.gui.item_label.insert(id, label.clone())
+    it.gui.item_menu.insert(id, m)
+    it.gui.ctrl_ids.insert(target.clone(), id)
+}
+
+fn gui_set_menu_checked(mut it: Interp, target: str, on: bool) needs { Bwin } fails { Err } {
+    let id = it.gui.ctrl_ids.get_str(target) catch { std.NotFound =>
+        fail Err.Gui { msg: "SETMENUCHECKED: no menu item '$target'" } }
+    let m = it.gui.item_menu.get(id) catch { std.NotFound => 0 }
+    let _ = Bwin.menu_check(m, id, if on { 1 } else { 0 })
+}
+
+fn gui_set_menu_label(mut it: Interp, target: str, label: str) fails { Err } {
+    let _ = target
+    let _ = label
+}
+
+fn gui_set_control_prop(mut it: Interp, prog: view Program, vals: Vec<Value>,
+                        line: u64) needs { Bwin } fails { Err } {
+    if vals.len() < 3 {
+        fail Err.Argument { msg: "SETCONTROLPROP needs a control, a property and a value" }
+    }
+    let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+    let prop = ascii_upper(gui_str(gui_arg(mut it, prog, vals, 1, "property")?, "property")?)
+    let value = gui_arg(mut it, prog, vals, 2, "value")?
+    let hwnd = it.gui.hwnd_of(name, "SETCONTROLPROP")?
+    if prop == "TEXT" {
+        let t = gui_str(value, "TEXT")?
+        let _ = Bwin.set_text(hwnd, std.bytes.of_str(t))
+        return
+    }
+    if prop == "CHECKED" {
+        let _ = Bwin.set_checked(hwnd, if as_bool(value)? { 1 } else { 0 })
+        return
+    }
+    if prop == "RANGE" {
+        // list value [lo, hi]
+        if value is .ListId(id) {
+            if it.lists[id].len() >= 2 {
+                let lo = as_i64(it.lists[id].get(0) catch { _ => .Int(0) })?
+                let hi = as_i64(it.lists[id].get(1) catch { _ => .Int(100) })?
+                let _ = Bwin.set_range(hwnd, lo.to_i32(), hi.to_i32())
+                return
+            }
+        }
+        fail Err.Type { msg: "RANGE must be a list [lo, hi]" }
+    }
+    if prop == "BGCOLOR" || prop == "COLOR" {
+        let _ = Bwin.set_bg(hwnd, gui_rgb(value)?)
+        return
+    }
+    if prop == "FGCOLOR" || prop == "TEXTCOLOR" {
+        let _ = Bwin.set_fg(hwnd, gui_rgb(value)?)
+        return
+    }
+    if prop == "FONT" {
+        let spec = gui_str(value, "FONT")?
+        // "Consolas,14" or "Consolas,14,bold"
+        let comma = find_in_str(spec, ",")
+        if comma > 0 {
+            let c = comma.to_u64()
+            let fam = spec[..c].clone()
+            let rest = spec[(c + 1)..].clone()
+            let size = std.num.parse_i64(rest) catch { _ => 0 }
+            let _ = Bwin.set_font(hwnd, std.bytes.of_str(fam).view_of(), size.to_i32())
+            return
+        }
+        let _ = Bwin.set_font(hwnd, std.bytes.of_str(spec).view_of(), 0)
+        return
+    }
+    if prop == "MIN" {
+        let n = gui_i64(value, "MIN")?
+        let _ = Bwin.set_range(hwnd, n.to_i32(), gui_prop_int(mut it, name, "MAX", 100)?.to_i32())
+        gui_set_prop(mut it, name, "MIN", .Int(n))?
+        return
+    }
+    if prop == "MAX" {
+        let n = gui_i64(value, "MAX")?
+        let _ = Bwin.set_range(hwnd, gui_prop_int(mut it, name, "MIN", 0)?.to_i32(), n.to_i32())
+        gui_set_prop(mut it, name, "MAX", .Int(n))?
+        return
+    }
+    if prop == "VALUE" {
+        let kind = gui_ctrl_kind_by_hwnd(mut it, hwnd)
+        if kind == 12 || kind == 13 || kind == 23 {
+            let t = gui_str(value, "VALUE")?
+            gui_dtp_apply_text(mut it, name, hwnd, t)?
+            return
+        }
+        let _ = Bwin.set_value(hwnd, gui_i64(value, "VALUE")?.to_i32())
+        return
+    }
+    if prop == "FORMAT" || prop == "URL" || prop == "MASK" || prop == "SPACING"
+        || prop == "FLEX" || prop == "IMAGE" || prop == "ALIGN" || prop == "MULTILINE"
+        || prop == "MAXLEN" || prop == "PASSWORDCHAR" || prop == "READONLY"
+        || prop == "ANCHOR" || prop == "DOCK" {
+        gui_set_prop(mut it, name, prop, move value)?
+        return
+    }
+    gui_set_prop(mut it, name, prop, value.clone())?
+}
+
+fn gui_rgb(v: view Value) -> u32 fails { Err } {
+    if v is .Int(i) {
+        if i >= 0 && i <= 0xFFFFFF { return i.to_u32() }
+    }
+    if v is .Str(s) {
+        // "#RRGGBB" or "#BBGGRR"? ABasic uses wx hex "#RRGGBB"; win32 wants COLORREF (BGR)
+        if s.len() == 7 {
+            let r = gui_hex_pair(s, 1)?
+            let g = gui_hex_pair(s, 3)?
+            let b = gui_hex_pair(s, 5)?
+            return r.to_u32() | (g.to_u32() << 8) | (b.to_u32() << 16)
+        }
+    }
+    fail Err.Type { msg: "color must be an INTEGER 0-0xFFFFFF or a \"#RRGGBB\" string" }
+}
+
+fn gui_hex_pair(s: str, i: u64) -> i64 fails { Err } {
+    if i + 2 > s.len() {
+        fail Err.Value { msg: "bad color string" }
+    }
+    let hi = gui_hex_nib(s.byte(i))
+    let lo = gui_hex_nib(s.byte(i + 1))
+    hi * 16 + lo
+}
+
+fn gui_hex_nib(c: u8) -> i64 {
+    if c >= 48 && c <= 57 { return c.to_i64() - 48 }
+    if c >= 65 && c <= 70 { return c.to_i64() - 55 }
+    if c >= 97 && c <= 102 { return c.to_i64() - 87 }
+    0
+}
+
+// -- dotted GUI modules -------------------------------------------------------
+
+pub fn Interp.gui_module_command(mut it: Interp, prog: view Program,
+                                 mod_name: str, member: str, move vals: Vec<Value>,
+                                 line: u64) -> Flow
+        needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin }
+        fails { Err } {
+    let m = ascii_upper(mod_name)
+    let cmd = ascii_upper(member)
+    if m == "TIMER" && cmd != "SETINTERVAL" && cmd != "START"
+        && cmd != "STOP" && cmd != "CLEARINTERVAL" {
+        return call_module_command(mut it, prog, mod_name, member, move vals)?
+    }
+    if m == "TIMER" {
+        gui_timer_command(mut it, prog, cmd, vals, line)?
+        return .Done
+    }
+    if m == "FOCUS" {
+        gui_focus_command(mut it, prog, cmd, vals, line)?
+        return .Done
+    }
+    if m == "MENU" {
+        if cmd == "ENABLE" || cmd == "DISABLE" {
+            let target = gui_str(gui_arg(mut it, prog, vals, 0, "menu item")?, "menu item")?
+            let id = it.gui.ctrl_ids.get_str(target) catch { std.NotFound =>
+                fail Err.Gui { msg: "MENU.$cmd: no menu item '$target'" } }
+            let m = it.gui.item_menu.get(id) catch { std.NotFound => 0 }
+            if m != 0 {
+                let _ = Bwin.menu_enable(m, id, if cmd == "ENABLE" { 1 } else { 0 })
+            }
+            return .Done
+        }
+        if cmd == "SHORTCUT" {
+            if vals.len() < 2 {
+                fail Err.Argument { msg: "MENU.SHORTCUT needs a key and a handler" }
+            }
+            let key = gui_str(vals[0].clone(), "key")?
+            let target = gui_str(vals[1].clone(), "handler")?
+            gui_register_hotkey(mut it, key, target, 1)?
+            return .Done
+        }
+        fail Err.Gui { msg: "MENU.$member is not supported by the native GUI in this port" }
+    }
+    if m == "THEME" {
+        if cmd == "SET" {
+            let t = gui_str(gui_arg(mut it, prog, vals, 0, "theme")?, "theme")?
+            let up = ascii_upper(t)
+            if up != "DARK" && up != "LIGHT" && up != "SYSTEM" {
+                fail Err.Value { msg: "THEME.SET: unknown theme '$t'" }
+            }
+            return .Done
+        }
+        fail Err.Gui { msg: "THEME.$member is not supported by the native GUI in this port" }
+    }
+    if m == "APP" {
+        if cmd == "TITLE" || cmd == "ICON" {
+            return .Done
+        }
+        fail Err.Gui { msg: "APP.$member is not supported by the native GUI in this port" }
+    }
+    if m == "MOUSE" {
+        if cmd == "SETPOSITION" {
+            if vals.len() < 2 {
+                fail Err.Argument { msg: "MOUSE.SETPOSITION needs x and y" }
+            }
+            let x = gui_i64(vals[0].clone(), "x")?
+            let y = gui_i64(vals[1].clone(), "y")?
+            let _ = Bwin.set_cursor_pos(x.to_i32(), y.to_i32())
+            return .Done
+        }
+        if cmd == "SETCURSOR" {
+            if vals.len() < 2 {
+                fail Err.Argument { msg: "MOUSE.SETCURSOR needs a control and a shape" }
+            }
+            let name = gui_str(vals[0].clone(), "control")?
+            let shape = gui_str(vals[1].clone(), "shape")?
+            let hwnd = it.gui.hwnd_of(name, "MOUSE.SETCURSOR")?
+            let _ = Bwin.set_cursor_shape(hwnd, std.bytes.of_str(shape))
+            return .Done
+        }
+        fail Err.Gui { msg: "MOUSE.$member is not supported by the native GUI in this port" }
+    }
+    if m == "STATUS" {
+        gui_status_command(mut it, prog, cmd, vals, line)?
+        return .Done
+    }
+    if m == "LISTBOX" || m == "COMBO" || m == "LISTVIEW" || m == "TREE"
+        || m == "TAB" || m == "TOOLBAR" {
+        gui_widget_command(mut it, prog, m, cmd, vals, line)?
+        return .Done
+    }
+    if m == "PROGRESS" {
+        gui_progress_command(mut it, prog, cmd, vals, line)?
+        return .Done
+    }
+    if m == "TOAST" {
+        if cmd == "SHOW" {
+            if vals.len() < 1 {
+                fail Err.Argument { msg: "TOAST.SHOW needs text" }
+            }
+            let text = gui_str(vals[0].clone(), "text")?
+            let secs: f64 = 1.0
+            if vals.len() >= 2 {
+                if vals[1] is .Num(x) { secs = x }
+                else if vals[1] is .Int(n) { secs = n.to_f64() }
+            }
+            let title: str = "abasic"
+            if vals.len() >= 3 { title = gui_str(vals[2].clone(), "title")? }
+            gui_ensure(mut it)?
+            let _ = Bwin.toast(std.bytes.of_str(text), std.bytes.of_str(title), (secs * 1000.0).to_i64().to_i32())
+            return .Done
+        }
+        fail Err.Gui { msg: "TOAST.$member is not supported by the native GUI in this port" }
+    }
+    if m == "RICH" {
+        if cmd == "BOLD" || cmd == "ITALIC" || cmd == "UNDERLINE" || cmd == "FONTSIZE" {
+            let _ = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+            return .Done
+        }
+        fail Err.Gui { msg: "RICH.$member is not supported by the native GUI in this port" }
+    }
+    if m == "CODE" {
+        gui_code_command(mut it, prog, cmd, vals, line)?
+        return .Done
+    }
+    if m == "LAYOUT" {
+        if cmd == "SET" {
+            let name = gui_str(gui_arg(mut it, prog, vals, 0, "container")?, "container")?
+            let dir = ascii_upper(gui_str(gui_arg(mut it, prog, vals, 1, "direction")?, "direction")?)
+            it.gui.layout_dir.insert(name.clone(), dir)
+            return .Done
+        }
+        if cmd == "SPACING" {
+            let name = gui_str(gui_arg(mut it, prog, vals, 0, "container")?, "container")?
+            let n = gui_i64(gui_arg(mut it, prog, vals, 1, "spacing")?, "spacing")?
+            gui_set_prop(mut it, name, "SPACING", .Int(n))?
+            return .Done
+        }
+        fail Err.Gui { msg: "LAYOUT.$member is not supported by the native GUI in this port" }
+    }
+    if m == "TRAY" || m == "WIZARD" || m == "CANVAS" || m == "BROWSER" {
+        fail Err.Gui { msg: "$m.$member is not supported by the native GUI in this port" }
+    }
+    if m == "FILEDIALOG" || m == "COLORDIALOG" || m == "FONTDIALOG" {
+        fail Err.Gui { msg: "$m.$member is not supported by the native GUI in this port" }
+    }
+    fail Err.Compile { msg: "unknown module '$mod_name'" }
+}
+
+fn gui_timer_command(mut it: Interp, prog: view Program, cmd: str,
+                     vals: Vec<Value>, line: u64) needs { Bwin } fails { Err } {
+    if cmd == "SETINTERVAL" || cmd == "START" {
+        if vals.len() < 2 {
+            fail Err.Argument { msg: "TIMER.$cmd needs a timer name and seconds" }
+        }
+        let name = gui_str(vals[0].clone(), "timer name")?
+        let secs = gui_i64(vals[1].clone(), "seconds")?
+        let old = it.gui.ctrl_ids.get_str(name.clone()) catch { std.NotFound => 0 }
+        if old > 0 {
+            let _ = Bwin.kill_timer(old)
+        }
+        let id = it.gui.next_id
+        it.gui.next_id = it.gui.next_id + 1
+        let ms2 = (secs.to_f64() * 1000.0).to_i64()
+        let ms: u32 = if ms2 < 10 { 10 } else { ms2.to_u32() }
+        let _ = Bwin.set_timer(id, ms)
+        it.gui.timer_of.insert(id, name.clone())
+        it.gui.ctrl_ids.insert(name.clone(), id)
+        return
+    }
+    if cmd == "STOP" || cmd == "CLEARINTERVAL" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "timer name")?, "timer name")?
+        let old = it.gui.ctrl_ids.get_str(name) catch { std.NotFound => 0 }
+        if old > 0 {
+            let _ = Bwin.kill_timer(old)
+            it.gui.timer_of.remove(old)
+        }
+        return
+    }
+    fail Err.Gui { msg: "TIMER.$cmd is not supported by the native GUI in this port" }
+}
+
+fn gui_focus_command(mut it: Interp, prog: view Program, cmd: str,
+                     vals: Vec<Value>, line: u64) needs { Bwin } fails { Err } {
+    if cmd == "SET" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "FOCUS.SET")?
+        let _ = Bwin.set_focus(hwnd)
+        return
+    }
+    if cmd == "NEXT" || cmd == "PREV" {
+        let hwnd = gui_first_hwnd(mut it)
+        let _ = Bwin.focus_cycle(hwnd, if cmd == "NEXT" { 1 } else { -1 })
+        return
+    }
+    fail Err.Gui { msg: "FOCUS.$cmd is not supported by the native GUI in this port" }
+}
+
+fn gui_status_command(mut it: Interp, prog: view Program, cmd: str,
+                      vals: Vec<Value>, line: u64) needs { Bwin } fails { Err } {
+    if cmd == "SETTEXT" || cmd == "ADDPANEL" || cmd == "SETPANELTEXT" {
+        let win = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
+        let sb = gui_statusbar_of(mut it, win)?
+        if cmd == "SETTEXT" {
+            let t = gui_str(gui_arg(mut it, prog, vals, 1, "text")?, "text")?
+            let _ = Bwin.sb_set_text(sb, 0, std.bytes.of_str(t))
+            return
+        }
+        if cmd == "ADDPANEL" {
+            let w2 = gui_i64(gui_arg(mut it, prog, vals, 1, "width")?, "width")?
+            let _ = Bwin.sb_add_panel(sb, w2.to_i32())
+            return
+        }
+        let part = gui_i64(gui_arg(mut it, prog, vals, 1, "panel")?, "panel")?
+        let t = gui_str(gui_arg(mut it, prog, vals, 2, "text")?, "text")?
+        let _ = Bwin.sb_set_text(sb, part.to_i32(), std.bytes.of_str(t))
+        return
+    }
+    fail Err.Gui { msg: "STATUS.$cmd is not supported by the native GUI in this port" }
+}
+
+/// Find the statusbar control (kind 27) belonging to `win`.
+fn gui_statusbar_of(mut it: Interp, win: str) -> u64 fails { Err } {
+    for name in it.gui.controls.keys_view() {
+        let c = it.gui.controls.get_str(name) catch { std.NotFound =>
+            CtrlInfo { hwnd: 0, kind: 0, kind_name: "", win: "" } }
+        if c.kind == 27 && c.win == win { return c.hwnd }
+    }
+    fail Err.Gui { msg: "no statusbar in window '$win'" }
+}
+
+fn gui_widget_command(mut it: Interp, prog: view Program, mod_name: str,
+                      cmd: str, vals: Vec<Value>, line: u64)
+        needs { Bwin } fails { Err } {
+    // LISTBOX.ADD name, text / COMBO.ADD name, text / LISTVIEW.* on the
+    // listview control; TAB.* on the tab control; TREE.* on the treeview.
+    if mod_name == "LISTVIEW" && cmd == "ADDCOLUMN" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.ADDCOLUMN")?
+        let text = gui_str(gui_arg(mut it, prog, vals, 1, "title")?, "title")?
+        let _ = Bwin.lv_add_column(hwnd, std.bytes.of_str(text))
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "ADDROW" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.ADDROW")?
+        let idx = Bwin.lv_insert_row(hwnd, 0x7FFF)
+        let lv = gui_arg(mut it, prog, vals, 1, "row")?
+        if lv is .ListId(id) {
+            for i in 0..it.lists[id].len() {
+                let cell = value_str(it.lists[id].get(i) catch { _ => .Null })
+                let _ = Bwin.lv_set_cell(hwnd, idx, i.to_i32(), std.bytes.of_str(cell))
+            }
+        }
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "SETCELL" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.SETCELL")?
+        let row = gui_i64(gui_arg(mut it, prog, vals, 1, "row")?, "row")?
+        let col = gui_i64(gui_arg(mut it, prog, vals, 2, "column")?, "column")?
+        let text = gui_str(gui_arg(mut it, prog, vals, 3, "text")?, "text")?
+        let _ = Bwin.lv_set_cell(hwnd, row.to_i32(), col.to_i32(), std.bytes.of_str(text))
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "SELECTROW" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.SELECTROW")?
+        let row = gui_i64(gui_arg(mut it, prog, vals, 1, "row")?, "row")?
+        let _ = Bwin.lv_select_row(hwnd, row.to_i32())
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "GRID" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.GRID")?
+        let on = as_bool(gui_arg(mut it, prog, vals, 1, "on")?)?
+        let _ = Bwin.lv_ex(hwnd, 1, if on { 1 } else { 0 })
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "CHECKBOXES" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.CHECKBOXES")?
+        let on = as_bool(gui_arg(mut it, prog, vals, 1, "on")?)?
+        let _ = Bwin.lv_ex(hwnd, 4, if on { 1 } else { 0 })
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "STRIPES" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.STRIPES")?
+        let on = as_bool(gui_arg(mut it, prog, vals, 1, "on")?)?
+        let _ = Bwin.lv_ex(hwnd, 8, if on { 1 } else { 0 })
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "SELECTMODE" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.SELECTMODE")?
+        let mode = ascii_upper(gui_str(gui_arg(mut it, prog, vals, 1, "mode")?, "mode")?)
+        let _ = Bwin.lv_multi(hwnd, if mode == "MULTI" || mode == "EXTENDED" { 1 } else { 0 })
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "SETCOLUMNWIDTH" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.SETCOLUMNWIDTH")?
+        let col = gui_i64(gui_arg(mut it, prog, vals, 1, "column")?, "column")?
+        let w2 = gui_i64(gui_arg(mut it, prog, vals, 2, "width")?, "width")?
+        let _ = Bwin.lv_set_col_width(hwnd, col.to_i32(), w2.to_i32())
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "SORT" {
+        return
+    }
+    if mod_name == "LISTVIEW" && cmd == "DELETEROW" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.DELETEROW")?
+        let row = gui_i64(gui_arg(mut it, prog, vals, 1, "row")?, "row")?
+        let _ = Bwin.lv_delete_row(hwnd, row.to_i32())
+        return
+    }
+    if mod_name == "TREE" && cmd == "ADD" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "TREE.ADD")?
+        let parent_key = gui_str(gui_arg(mut it, prog, vals, 1, "parent")?, "parent")?
+        let key = gui_str(gui_arg(mut it, prog, vals, 2, "key")?, "key")?
+        let text = gui_str(gui_arg(mut it, prog, vals, 3, "text")?, "text")?
+        let pitem: u64 = 0
+        if parent_key != "NULL" && parent_key != "" && parent_key != "0" {
+            let items = it.gui.tree_items.get_str(name.clone()) catch {
+                std.NotFound => Map.new()
+            }
+            pitem = items.get_str(parent_key) catch { std.NotFound => 0 }
+        }
+        let item = Bwin.tree_insert(hwnd, pitem, std.bytes.of_str(text))
+        if item != 0 {
+            let items: Map<str, u64> = it.gui.tree_items.get_str(name.clone()) catch {
+                std.NotFound => Map.new()
+            }
+            items.insert(key.clone(), item)
+            it.gui.tree_items.insert(name.clone(), items)
+        }
+        return
+    }
+    if mod_name == "TREE" && (cmd == "EXPAND" || cmd == "COLLAPSE") {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "TREE.$cmd")?
+        let key = gui_str(gui_arg(mut it, prog, vals, 1, "key")?, "key")?
+        let items = it.gui.tree_items.get_str(name.clone()) catch {
+            std.NotFound => Map.new()
+        }
+        let item = items.get_str(key) catch { std.NotFound => 0 }
+        if item != 0 {
+            let _ = Bwin.tree_expand(hwnd, item, if cmd == "EXPAND" { 1 } else { 0 })
+        }
+        return
+    }
+    if mod_name == "TREE" && cmd == "SETCHECKED" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "TREE.SETCHECKED")?
+        let key = gui_str(gui_arg(mut it, prog, vals, 1, "key")?, "key")?
+        let on = as_bool(gui_arg(mut it, prog, vals, 2, "on")?)?
+        let items = it.gui.tree_items.get_str(name.clone()) catch {
+            std.NotFound => Map.new()
+        }
+        let item = items.get_str(key) catch { std.NotFound => 0 }
+        if item != 0 {
+            let _ = Bwin.tree_set_checked(hwnd, item, if on { 1 } else { 0 })
+        }
+        return
+    }
+    if mod_name == "TAB" && cmd == "SETTITLE" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "TAB.SETTITLE")?
+        let idx = gui_i64(gui_arg(mut it, prog, vals, 1, "index")?, "index")?
+        let text = gui_str(gui_arg(mut it, prog, vals, 2, "title")?, "title")?
+        let _ = Bwin.tab_set_title(hwnd, idx.to_i32(), std.bytes.of_str(text))
+        return
+    }
+    if mod_name == "TOOLBAR" && cmd == "ADDBUTTON" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let thwnd = it.gui.hwnd_of(name, "TOOLBAR.ADDBUTTON")?
+        let label = gui_str(gui_arg(mut it, prog, vals, 1, "label")?, "label")?
+        let tag = gui_str(gui_arg(mut it, prog, vals, 2, "tag")?, "tag")?
+        let hwnd = Bwin.toolbar_add_button(thwnd, std.bytes.of_str(label))
+        if hwnd != 0 {
+            it.gui.controls.insert(tag.clone(), CtrlInfo {
+                hwnd, kind: 2, kind_name: "BUTTON", win: name.clone()
+            })
+        }
+        return
+    }
+    if mod_name == "TOOLBAR" && cmd == "ADDSEPARATOR" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let thwnd = it.gui.hwnd_of(name, "TOOLBAR.ADDSEPARATOR")?
+        let _ = Bwin.toolbar_add_sep(thwnd)
+        return
+    }
+    if cmd == "ADD" || cmd == "INSERTITEM" || cmd == "ADDITEM" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "$mod_name.$cmd")?
+        if mod_name == "TAB" {
+            let text = gui_str(gui_arg(mut it, prog, vals, 1, "title")?, "title")?
+            let _ = Bwin.tab_add(hwnd, std.bytes.of_str(text))
+            return
+        }
+        let text = gui_str(gui_arg(mut it, prog, vals, 1, "text")?, "text")?
+        let _ = Bwin.list_add(hwnd, std.bytes.of_str(text))
+        return
+    }
+    if mod_name == "LISTBOX" && cmd == "INSERT" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTBOX.INSERT")?
+        let idx = gui_i64(gui_arg(mut it, prog, vals, 1, "index")?, "index")?
+        let text = gui_str(gui_arg(mut it, prog, vals, 2, "text")?, "text")?
+        let _ = Bwin.list_insert(hwnd, idx.to_i32(), std.bytes.of_str(text))
+        return
+    }
+    if cmd == "REMOVE" || cmd == "REMOVEITEM" || cmd == "DELETE" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "$mod_name.$cmd")?
+        let idx = gui_i64(gui_arg(mut it, prog, vals, 1, "index")?, "index")?
+        let _ = Bwin.list_remove(hwnd, idx.to_i32())
+        return
+    }
+    if cmd == "CLEAR" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "$mod_name.$cmd")?
+        let _ = Bwin.list_clear(hwnd)
+        return
+    }
+    if cmd == "GETSEL" || cmd == "SETSEL" || cmd == "SELECT" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "$mod_name.$cmd")?
+        if cmd == "GETSEL" {
+            return
+        }
+        let idx = gui_i64(gui_arg(mut it, prog, vals, 1, "index")?, "index")?
+        if mod_name == "TAB" {
+            let _ = Bwin.tab_select(hwnd, idx.to_i32())
+            return
+        }
+        let _ = Bwin.list_set_sel(hwnd, idx.to_i32())
+        return
+    }
+    fail Err.Gui { msg: "$mod_name.$cmd is not supported by the native GUI in this port" }
+}
+
+fn gui_register_hotkey(mut it: Interp, key: str, target: str,
+                       from_menu: u32) needs { Bwin } fails { Err } {
+    let id = it.gui.next_id
+    it.gui.next_id = it.gui.next_id + 1
+    let mods_vk = hotkey_parse(key)?
+    let packed = mods_vk
+    let mods = packed >> 16
+    let vk = packed & 0xFFFF
+    if Bwin.hotkey(id, mods.to_u32(), vk.to_u32()) == 0 {
+        fail Err.Gui { msg: "HOTKEY '$key' could not be registered" }
+    }
+    it.gui.item_of.insert(id, target.clone())
+    it.gui.ctrl_ids.insert(target.clone(), id)
+}
+
+/// "CTRL+N" / "F1" / "ENTER" / "A" -> (mods << 16) | vk
+pub fn hotkey_parse(spec: str) -> u64 fails { Err } {
+    let mods: u64 = 0
+    let off: u64 = 0
+    let done: bool = false
+    while !done {
+        let plus = find_in_str(spec[off..], "+")
+        if plus < 0 {
+            done = true
+        } else {
+            let p = off + plus.to_u64()
+            let part = ascii_upper(spec[off..p].clone())
+            if part == "CTRL" || part == "CONTROL" {
+                mods = mods | 2
+            } else if part == "SHIFT" {
+                mods = mods | 4
+            } else if part == "ALT" {
+                mods = mods | 1
+            } else {
+                fail Err.Value { msg: "HOTKEY: unknown modifier '$part'" }
+            }
+            off = p + 1
+        }
+    }
+    let vk = key_vk(ascii_upper(spec[off..].clone()))?
+    (mods << 16) | vk
+}
+
+fn key_vk(name: str) -> u64 fails { Err } {
+    if name.len() == 1 {
+        let c = name.byte(0)
+        if c >= 65 && c <= 90 { return c.to_i64().to_u64() }
+        if c >= 48 && c <= 57 { return c.to_i64().to_u64() }
+        if c >= 97 && c <= 122 { return (c.to_i64() - 32).to_u64() }
+    }
+    if name.len() > 1 && name.byte(0) == 70 {
+        // F1..F24
+        let n = std.num.parse_i64(name[1..]) catch { _ => 0 }
+        if n >= 1 && n <= 24 { return (111 + n).to_u64() }
+    }
+    if name == "ENTER" || name == "RETURN" { return 13u64 }
+    if name == "ESC" || name == "ESCAPE" { return 27u64 }
+    if name == "TAB" { return 9u64 }
+    if name == "SPACE" { return 32u64 }
+    if name == "DEL" || name == "DELETE" { return 46u64 }
+    if name == "INS" || name == "INSERT" { return 45u64 }
+    if name == "HOME" { return 36u64 }
+    if name == "END" { return 35u64 }
+    if name == "PGUP" { return 33u64 }
+    if name == "PGDN" { return 34u64 }
+    if name == "UP" { return 38u64 }
+    if name == "DOWN" { return 40u64 }
+    if name == "LEFT" { return 37u64 }
+    if name == "RIGHT" { return 39u64 }
+    if name == "BACKSPACE" || name == "BACK" { return 8u64 }
+    fail Err.Value { msg: "HOTKEY: unknown key '$name'" }
+}
+
+// -- GUI functions (GETTEXT, CONFIRM, INPUTBOX, ...) ---------------------------
+
+/// The GUI functions: .Some(v) handles the call, .None falls through.
+pub fn Interp.gui_call_fn(mut it: Interp, prog: view Program, upper: str,
+                          args: view Vec<Arg>) -> Option<Value>
+        needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin }
+        fails { Err } {
+    let dot = find_in_str(upper, ".")
+    if dot > 0 {
+        let c = dot.to_u64()
+        let m = ascii_upper(upper[..c].clone())
+        let member = ascii_upper(upper[(c + 1)..].clone())
+        if is_gui_module(m) {
+            return .Some(gui_module_fn_value(mut it, prog, m, member, args)?)
+        }
+    }
+    if upper == "GETTEXT" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "GETTEXT control")?
+        let hwnd = it.gui.hwnd_of(name, "GETTEXT")?
+        let kind = gui_ctrl_kind_by_hwnd(mut it, hwnd)
+        if kind == 12 || kind == 23 {
+            return .Some(gui_dtp_read(mut it, hwnd))
+        }
+        let buf: [u8; 1024] = [0; 1024]
+        let n = Bwin.get_text(hwnd, mut buf)
+        if kind == 7 {
+            let sel = Bwin.list_get_sel(hwnd)
+            if sel < 0 { return .Some(.Str("")) }
+            let buf2: [u8; 1024] = [0; 1024]
+            let n2 = Bwin.list_get(hwnd, sel, mut buf2)
+            if n2 < 0 { return .Some(.Str("")) }
+            return .Some(.Str(bytes_to_str_lossy(buf2[..n2.to_u64()])))
+        }
+        if n < 0 { return .Some(.Str("")) }
+        let t = bytes_to_str_lossy(buf[..n.to_u64()])
+        if kind == 8 && t == "" {
+            let sel = Bwin.list_get_sel(hwnd)
+            if sel >= 0 {
+                let buf2: [u8; 1024] = [0; 1024]
+                let n2 = Bwin.list_get(hwnd, sel, mut buf2)
+                if n2 >= 0 { t = bytes_to_str_lossy(buf2[..n2.to_u64()]) }
+            }
+        }
+        if kind == 22 {
+            let mask = gui_get_prop_str(mut it, name, "MASK", "")
+            if mask != "" {
+                return .Some(.Str(gui_mask_apply(mask, t)))
+            }
+        }
+        return .Some(.Str(t))
+    }
+    if upper == "CONFIRM" || upper == "ASK" {
+        if args.len() < 2 {
+            fail Err.Argument { msg: "$upper needs text and a title" }
+        }
+        let text = gui_str(it.eval(prog, args[0].value)?, "text")?
+        let title = gui_str(it.eval(prog, args[1].value)?, "title")?
+        gui_ensure(mut it)?
+        let rc = Bwin.message_box(gui_first_hwnd(mut it), std.bytes.of_str(text).view_of(),
+                                  std.bytes.of_str(title).view_of(), 4 | 32)
+        return .Some(.Bool(rc == 6))
+    }
+    if upper == "INPUTBOX" {
+        if args.len() < 2 {
+            fail Err.Argument { msg: "INPUTBOX needs a prompt and a title" }
+        }
+        let prompt = gui_str(it.eval(prog, args[0].value)?, "prompt")?
+        let title = gui_str(it.eval(prog, args[1].value)?, "title")?
+        let initial: str = ""
+        if args.len() >= 3 {
+            initial = gui_str(it.eval(prog, args[2].value)?, "initial")?
+        }
+        gui_ensure(mut it)?
+        let buf: [u8; 1024] = [0; 1024]
+        let rc = Bwin.input_box(gui_first_hwnd(mut it), std.bytes.of_str(title).view_of(),
+                                std.bytes.of_str(prompt).view_of(), std.bytes.of_str(initial).view_of(), mut buf)
+        if rc != 1 { return .Some(.Null) }
+        return .Some(.Str(bytes_to_str_lossy(buf[..])))
+    }
+    if upper == "KEYDOWN" {
+        let key = gui_str(it.eval(prog, args[0].value)?, "key")?
+        let vk = key_vk(ascii_upper(key))?
+        return .Some(.Bool(Bwin.keydown(vk.to_i32()) == 1))
+    }
+    if upper == "GETCONTROLVISIBLE" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "GETCONTROLVISIBLE")?
+        return .Some(.Bool(Bwin.is_visible(hwnd) == 1))
+    }
+    if upper == "GETCONTROLENABLED" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "GETCONTROLENABLED")?
+        return .Some(.Bool(Bwin.is_enabled(hwnd) == 1))
+    }
+    if upper == "GETCONTROLWIDTH" || upper == "GETCONTROLHEIGHT" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "$upper")?
+        let w: i32 = 0
+        let h: i32 = 0
+        let _ = Bwin.client_size(hwnd, mut w, mut h)
+        return .Some(.Int(if upper == "GETCONTROLWIDTH" { w.to_i64() } else { h.to_i64() }))
+    }
+    if upper == "GETWINWIDTH" || upper == "GETWINHEIGHT" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "window")?
+        let info = gui_win_info(mut it, name)?
+        return .Some(.Int(if upper == "GETWINWIDTH" { info.w } else { info.h }))
+    }
+    if upper == "GETWINCAPTION" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "window")?
+        let info = gui_win_info(mut it, name)?
+        return .Some(.Str(info.title))
+    }
+    if upper == "GETWINVISIBLE" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "window")?
+        let info = gui_win_info(mut it, name)?
+        return .Some(.Bool(info.visible))
+    }
+    if upper == "GETCONTROLPROP" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "control")?
+        let prop = ascii_upper(gui_str(it.eval(prog, args[1].value)?, "property")?)
+        let hwnd = it.gui.hwnd_of(name, "GETCONTROLPROP")?
+        if prop == "TEXT" {
+            let buf: [u8; 1024] = [0; 1024]
+            let n = Bwin.get_text(hwnd, mut buf)
+            if n < 0 { return .Some(.Str("")) }
+            return .Some(.Str(bytes_to_str_lossy(buf[..n.to_u64()])))
+        }
+        if prop == "CHECKED" {
+            return .Some(.Bool(Bwin.is_checked(hwnd) == 1))
+        }
+        if prop == "VALUE" {
+            let kind = gui_ctrl_kind_by_hwnd(mut it, hwnd)
+            if kind == 12 || kind == 13 || kind == 23 {
+                let v = gui_get_prop(mut it, name, "VALUE")
+                return .Some(v)
+            }
+            return .Some(.Int(Bwin.get_value(hwnd).to_i64()))
+        }
+        if prop == "MIN" || prop == "MAX" {
+            let def: i64 = if prop == "MAX" { 100 } else { 0 }
+            return .Some(.Int(gui_prop_int(mut it, name, prop, def)?))
+        }
+        if prop == "FORMAT" || prop == "URL" || prop == "MASK" {
+            return .Some(gui_get_prop(mut it, name, prop))
+        }
+        if prop == "VISIBLE" {
+            return .Some(.Bool(Bwin.is_visible(hwnd) == 1))
+        }
+        if prop == "ENABLED" {
+            return .Some(.Bool(Bwin.is_enabled(hwnd) == 1))
+        }
+        return .Some(gui_get_prop(mut it, name, prop))
+    }
+    if upper == "TASKDIALOG" {
+        fail Err.Gui { msg: "TASKDIALOG is not supported by the native GUI in this port" }
+    }
+    .None
+}
+
+// -- clipboard (CLIPBOARD module) ----------------------------------------------
+
+pub fn Interp.gui_clipboard(mut it: Interp, member: str, vals: Vec<Value>) -> Value needs { Bwin } fails { Err } {
+    let up = ascii_upper(member)
+    if up == "GETTEXT" || up == "GET" {
+        let buf: [u8; 4096] = [0; 4096]
+        let n = Bwin.clip_get(mut buf)
+        if n < 0 { return .Str("") }
+        if n > 4096 { return .Str(bytes_to_str_lossy(buf[..])) }
+        return .Str(bytes_to_str_lossy(buf[..n.to_u64()]))
+    }
+    if up == "SETTEXT" || up == "SET" {
+        if vals.len() < 1 {
+            fail Err.Argument { msg: "CLIPBOARD.SETTEXT needs text" }
+        }
+        let t = gui_str(vals[0].clone(), "text")?
+        if Bwin.clip_set(std.bytes.of_str(t)) == 0 {
+            fail Err.Gui { msg: "Failed to put data on the clipboard (OpenClipboard failed - a clipboard manager or remote session may be holding it)" }
+        }
+        return .Null
+    }
+    fail Err.Gui { msg: "CLIPBOARD has no function $member" }
+}
+
+/// UTF-8 bytes -> str, replacing bad sequences.
+pub fn bytes_to_str_lossy(b: view [u8]) -> str {
+    std.text.from_utf8_lossy(b)
+}
+
+// -- helper: dotted GUI module calls that RETURN values ------------------------
+
+fn gui_module_fn_value(mut it: Interp, prog: view Program, m: str,
+                       member: str, args: view Vec<Arg>) -> Value
+        needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
+    if m == "MOUSE" {
+        if member == "X" { return .Int(Bwin.cursor_x()) }
+        if member == "Y" { return .Int(Bwin.cursor_y()) }
+        if member == "LEFT" { return .Bool(Bwin.keydown(1) == 1) }
+        if member == "RIGHT" { return .Bool(Bwin.keydown(2) == 1) }
+        fail Err.Gui { msg: "MOUSE.$member is not supported by the native GUI in this port" }
+    }
+    if m == "LISTBOX" || m == "COMBO" {
+        if member == "GETSELECTED" {
+            let name = gui_str(it.eval(prog, args[0].value)?, "control")?
+            let hwnd = it.gui.hwnd_of(name, "LISTBOX.GETSELECTED")?
+            return .Int(Bwin.list_get_sel(hwnd).to_i64())
+        }
+    }
+    if m == "LISTVIEW" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.$member")?
+        if member == "ROWCOUNT" { return .Int(Bwin.lv_row_count(hwnd).to_i64()) }
+        if member == "COLUMNCOUNT" { return .Int(Bwin.lv_col_count(hwnd).to_i64()) }
+        if member == "GETCELL" {
+            let row = gui_i64(it.eval(prog, args[1].value)?, "row")?
+            let col = gui_i64(it.eval(prog, args[2].value)?, "column")?
+            let buf: [u8; 256] = [0; 256]
+            let n = Bwin.lv_get_cell(hwnd, row.to_i32(), col.to_i32(), mut buf)
+            if n < 0 { return .Str("") }
+            return .Str(bytes_to_str_lossy(buf[..n.to_u64()]))
+        }
+        if member == "GETSELECTEDROW" { return .Int(Bwin.lv_sel_row(hwnd).to_i64()) }
+        if member == "GETSELECTEDROWS" {
+            let out: Vec<Value> = []
+            let row = Bwin.lv_next_sel(hwnd, -1)
+            while row >= 0 {
+                out.push(.Int(row.to_i64()))
+                row = Bwin.lv_next_sel(hwnd, row)
+            }
+            let id = it.lists.len()
+            it.lists.push(out)
+            return .ListId(id)
+        }
+        if member == "GETCOLUMNWIDTH" {
+            let col = gui_i64(it.eval(prog, args[1].value)?, "column")?
+            return .Int(Bwin.lv_get_col_width(hwnd, col.to_i32()).to_i64())
+        }
+    }
+    if m == "TREE" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "TREE.$member")?
+        if member == "GETSELECTED" {
+            let item = Bwin.tree_sel(hwnd)
+            if item == 0 { return .Null }
+            let items = it.gui.tree_items.get_str(name.clone()) catch {
+                std.NotFound => Map.new()
+            }
+            for (key, it2) in items.entries() {
+                if it2 == item { return .Str(key.clone()) }
+            }
+            return .Null
+        }
+        if member == "GETCHECKED" {
+            let key = gui_str(it.eval(prog, args[1].value)?, "key")?
+            let items = it.gui.tree_items.get_str(name.clone()) catch {
+                std.NotFound => Map.new()
+            }
+            let item = items.get_str(key) catch { std.NotFound => 0 }
+            if item == 0 { return .Bool(false) }
+            return .Bool(Bwin.tree_get_checked(hwnd, item) == 1)
+        }
+    }
+    if m == "TAB" {
+        let name = gui_str(it.eval(prog, args[0].value)?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "TAB.$member")?
+        if member == "COUNT" { return .Int(Bwin.tab_count(hwnd).to_i64()) }
+        if member == "GETSELECTED" { return .Int(Bwin.tab_sel(hwnd).to_i64()) }
+        if member == "GETNAME" {
+            let idx = gui_i64(it.eval(prog, args[1].value)?, "index")?
+            return .Str("${name}.tab${value_str(.Int(idx))}")
+        }
+    }
+    fail Err.Gui { msg: "$m.$member is not supported by the native GUI in this port" }
+}
+
+// -- helper: stored props ------------------------------------------------------
+
+fn gui_set_prop(mut it: Interp, name: str, prop: str, move v: Value) fails { Err } {
+    let m: Map<str, Value> = it.gui.props.get_str(name.clone()) catch {
+        std.NotFound => Map.new()
+    }
+    m.insert(prop.clone(), move v)
+    it.gui.props.insert(name.clone(), m)
+}
+
+fn gui_get_prop(mut it: Interp, name: str, prop: str) -> Value {
+    let m = it.gui.props.get_str(name) catch { std.NotFound => Map.new() }
+    m.get_str(prop) catch { std.NotFound => .Null }
+}
+
+fn gui_get_prop_str(mut it: Interp, name: str, prop: str, def: str) -> str {
+    let m = it.gui.props.get_str(name) catch { std.NotFound => Map.new() }
+    let v = m.get_str(prop) catch { std.NotFound => .Str(def.clone()) }
+    if v is .Str(t) { return t.clone() }
+    value_str(v)
+}
+
+fn gui_prop_int(mut it: Interp, name: str, prop: str, def: i64) -> i64 fails { Err } {
+    let m = it.gui.props.get_str(name) catch { std.NotFound => Map.new() }
+    let v = m.get_str(prop) catch { std.NotFound => .Int(def) }
+    if v is .Int(n) { return n }
+    if v is .Num(x) { return x.to_i64() }
+    def
+}
+
+fn gui_ctrl_kind_of(mut it: Interp, name: str) -> u32 {
+    let c = it.gui.controls.get_str(name) catch { std.NotFound =>
+        CtrlInfo { hwnd: 0, kind: 0, kind_name: "", win: "" } }
+    c.kind
+}
+
+fn gui_ctrl_kind_by_hwnd(mut it: Interp, hwnd: u64) -> u32 {
+    for name in it.gui.controls.keys_view() {
+        let c = it.gui.controls.get_str(name) catch { std.NotFound =>
+            CtrlInfo { hwnd: 0, kind: 0, kind_name: "", win: "" } }
+        if c.hwnd == hwnd { return c.kind }
+    }
+    0
+}
+
+// -- helper: date/time picker text (FORMAT-aware, python semantics) ------------
+
+fn gui_dtp_apply_text(mut it: Interp, name: str, hwnd: u64, text: str) needs { Bwin } fails { Err } {
+    let kind = gui_ctrl_kind_by_hwnd(mut it, hwnd)
+    if kind == 13 {
+        // calendar: plain ISO only
+        if gui_valid_iso_date(text) {
+            let _ = Bwin.dtp_set_text(hwnd, std.bytes.of_str(text))
+            gui_set_prop(mut it, name, "VALUE", .Str(text.clone()))?
+        } else {
+            fail Err.Value { msg: "calendar expects a YYYY-MM-DD date, got '$text'" }
+        }
+        return
+    }
+    if kind == 23 {
+        // timepicker: HH:MM:SS
+        if !gui_valid_time(text) {
+            fail Err.Value { msg: "timepicker expects an HH:MM:SS time, got '$text'" }
+        }
+        let _ = Bwin.dtp_set_text(hwnd, std.bytes.of_str(text))
+        gui_set_prop(mut it, name, "VALUE", .Str(text.clone()))?
+        return
+    }
+    // datepicker: honor FORMAT (default YYYY-MM-DD)
+    let fmt = gui_get_prop_str(mut it, name, "FORMAT", "YYYY-MM-DD")
+    if fmt == "YYYY-MM-DD" {
+        if !gui_valid_iso_date(text) {
+            fail Err.Value { msg: "datepicker expects a YYYY-MM-DD date in this format, got '$text'" }
+        }
+        let _ = Bwin.dtp_set_text(hwnd, std.bytes.of_str(text))
+        gui_set_prop(mut it, name, "VALUE", .Str(text.clone()))?
+        return
+    }
+    // DD-MM-YYYY style format: parse by the format's field order
+    if text.len() != fmt.len() {
+        fail Err.Value { msg: "datepicker '$text' does not match format '$fmt'" }
+    }
+    let a = gui_num_at(text, 0)?
+    let b = gui_num_at(text, 3)?
+    let c = gui_num_at(text, 6)?
+    let f0 = fmt[..2].clone()
+    let f1 = fmt[3..5].clone()
+    let f2 = fmt[6..8].clone()
+    let day = if f0 == "DD" { a } else if f1 == "DD" { b } else { c }
+    let mon = if f0 == "MM" { a } else if f1 == "MM" { b } else { c }
+    let yr = if fmt[6..10] == "YYYY" {
+        gui_num4_at(text, 6)?
+    } else if fmt[3..7] == "YYYY" {
+        gui_num4_at(text, 3)?
+    } else if fmt[..4] == "YYYY" {
+        gui_num4_at(text, 0)?
+    } else { c }
+    if mon < 1 || mon > 12 {
+        fail Err.Value { msg: "datepicker: month out of range in '$text'" }
+    }
+    if day < 1 || day > 31 {
+        fail Err.Value { msg: "datepicker: day out of range in '$text'" }
+    }
+    if (mon == 4 || mon == 6 || mon == 9 || mon == 11) && day > 30 {
+        fail Err.Value { msg: "datepicker: no day $day in month $mon" }
+    }
+    if mon == 2 && day > 29 {
+        fail Err.Value { msg: "datepicker: no day $day in February" }
+    }
+    let iso = "${gui_pad4(yr)}-${gui_pad2(mon)}-${gui_pad2(day)}"
+    let _ = Bwin.dtp_set_text(hwnd, std.bytes.of_str(iso))
+    gui_set_prop(mut it, name, "VALUE", .Str(text.clone()))?
+}
+
+/// VALUE readback for date/time/calendar controls: python returns the last
+/// text set (already format-ordered).
+fn gui_dtp_read(mut it: Interp, hwnd: u64) -> Value needs { Bwin } {
+    for name in it.gui.controls.keys_view() {
+        let c = it.gui.controls.get_str(name) catch { std.NotFound =>
+            CtrlInfo { hwnd: 0, kind: 0, kind_name: "", win: "" } }
+        if c.hwnd == hwnd {
+            let v = gui_get_prop(mut it, name.clone(), "VALUE")
+            if v is .Str(t) { return .Str(t.clone()) }
+            let buf: [u8; 64] = [0; 64]
+            let n = Bwin.dtp_get_text(hwnd, mut buf)
+            if n <= 0 { return .Str("") }
+            return .Str(bytes_to_str_lossy(buf[..n.to_u64()]))
+        }
+    }
+    .Str("")
+}
+
+fn gui_valid_iso_date(t: str) -> bool {
+    if t.len() != 10 { return false }
+    if t.byte(4) != 45 || t.byte(7) != 45 { return false }
+    let y = std.num.parse_i64(t[..4]) catch { _ => 0 }
+    let m = std.num.parse_i64(t[5..7]) catch { _ => 0 }
+    let d = std.num.parse_i64(t[8..10]) catch { _ => 0 }
+    if y < 1601 || m < 1 || m > 12 || d < 1 || d > 31 { return false }
+    if (m == 4 || m == 6 || m == 9 || m == 11) && d > 30 { return false }
+    if m == 2 && d > 29 { return false }
+    true
+}
+
+fn gui_valid_time(t: str) -> bool {
+    if t.len() != 8 { return false }
+    if t.byte(2) != 58 || t.byte(5) != 58 { return false }
+    let h = std.num.parse_i64(t[..2]) catch { _ => -1 }
+    let m = std.num.parse_i64(t[3..5]) catch { _ => -1 }
+    let s = std.num.parse_i64(t[6..8]) catch { _ => -1 }
+    h >= 0 && h <= 23 && m >= 0 && m <= 59 && s >= 0 && s <= 59
+}
+
+fn gui_num_at(t: str, off: u64) -> i64 fails { Err } {
+    if off + 2 > t.len() {
+        fail Err.Value { msg: "bad date field" }
+    }
+    std.num.parse_i64(t[off..(off + 2)]) catch { _ =>
+        fail Err.Value { msg: "bad date field" } }
+}
+
+fn gui_num4_at(t: str, off: u64) -> i64 fails { Err } {
+    if off + 4 > t.len() {
+        fail Err.Value { msg: "bad date field" }
+    }
+    std.num.parse_i64(t[off..(off + 4)]) catch { _ =>
+        fail Err.Value { msg: "bad date field" } }
+}
+
+fn gui_pad2(n: i64) -> str {
+    let s = std.text.show(n)
+    if s.len() < 2 { return "0${s}" }
+    s
+}
+
+fn gui_pad4(n: i64) -> str {
+    let s = std.text.show(n)
+    let out: buf<u8> = std.buf.new<u8>()
+    while out.len() + s.len() < 4 { out.push(48u8) }
+    out.push_str(s)
+    bytes_to_str_lossy(out.view_of())
+}
+
+// -- helper: masked text --------------------------------------------------------
+
+/// Apply a "###-##" style mask: '#' consumes the next digit of the raw text;
+/// other mask characters are literals.
+fn gui_mask_apply(mask: str, text: str) -> str {
+    let out: buf<u8> = std.buf.new<u8>()
+    let di: u64 = 0
+    for i in 0..mask.len() {
+        let mc = mask.byte(i)
+        if mc == 35u8 {
+            let d: u8 = 0
+            let found = false
+            while di < text.len() && !found {
+                let c = text.byte(di)
+                di = di + 1
+                if c >= 48 && c <= 57 {
+                    d = c
+                    found = true
+                }
+            }
+            if !found { break }
+            out.push(d)
+        } else {
+            out.push(mc)
+        }
+    }
+    bytes_to_str_lossy(out.view_of())
+}
+
+// -- helper: vbox/hbox auto-layout ----------------------------------------------
+
+fn gui_natural_h(kind: u32) -> i64 {
+    if kind == 4 || kind == 24 || kind == 26 { return 60 }
+    if kind == 7 { return 80 }
+    if kind == 15 || kind == 16 { return 100 }
+    if kind == 14 { return 120 }
+    if kind == 13 { return 160 }
+    if kind == 29 { return 80 }
+    if kind == 27 { return 20 }
+    if kind == 28 { return 30 }
+    if kind == 9 { return 30 }
+    if kind == 10 { return 22 }
+    if kind == 11 { return 100 }
+    if kind == 12 || kind == 23 { return 26 }
+    if kind == 3 { return 24 }
+    26
+}
+
+fn gui_natural_w(kind: u32) -> i64 {
+    if kind == 1 { return 60 }
+    if kind == 25 { return 60 }
+    100
+}
+
+/// For a control added to a wVbox/wHbox container with zero geometry,
+/// compute a stacked/flexed position; otherwise pass through.
+fn gui_place_in_container(mut it: Interp, parent: str, kind: u32,
+                          x: i64, y: i64, w: i64, h: i64) -> (i64, i64, i64, i64) needs { Bwin } fails { Err } {
+    if parent == "" {
+        return (x, y, w, h)
+    }
+    let pk = gui_ctrl_kind_of(mut it, parent)
+    if pk != 18 && pk != 19 {
+        // container controls with zero geometry fill their window
+        if (kind == 18 || kind == 19) && x == 0 && y == 0 && w == 0 && h == 0 {
+            let phwnd = it.gui.hwnd_of(parent, "WCONTROL")?
+            let cw: i32 = 0
+            let ch: i32 = 0
+            let _ = Bwin.client_size(phwnd, mut cw, mut ch)
+            return (4, 4, cw.to_i64() - 8, ch.to_i64() - 8)
+        }
+        return (x, y, w, h)
+    }
+    let phwnd = it.gui.hwnd_of(parent, "WCONTROL")?
+    let cw: i32 = 0
+    let ch: i32 = 0
+    let _ = Bwin.client_size(phwnd, mut cw, mut ch)
+    let n = it.gui.kids.get_str(parent) catch { std.NotFound => std.buf.new<str>() }
+    let count = n.len().to_i64()
+    let spv = gui_prop_int(mut it, parent, "SPACING", 4)?
+    let sp = if spv > 0 { spv } else { 4 }
+    if pk == 18 {
+        let y2 = 4 + count * (gui_natural_h(kind) + sp)
+        let w2 = if w > 0 { w } else { cw.to_i64() - 8 }
+        let h2 = if h > 0 { h } else { gui_natural_h(kind) }
+        (4, y2, w2, h2)
+    } else {
+        let x2 = 4 + count * (gui_natural_w(kind) + sp)
+        let h2 = if h > 0 { h } else { ch.to_i64() - 8 }
+        let w2 = if w > 0 { w } else { gui_natural_w(kind) }
+        (x2, 4, w2, h2)
+    }
+}
+
+// -- helper: canvas commands -----------------------------------------------------
+
+fn gui_canvas_command(mut it: Interp, prog: view Program, upper: str,
+                      vals: Vec<Value>) needs { Bwin } fails { Err } {
+    if upper == "LOADIMAGE" || upper == "SHOWIMAGE" {
+        return
+    }
+    if upper == "FILLCOLOR" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "canvas")?, "canvas")?
+        let hwnd = it.gui.hwnd_of(name, "FILLCOLOR")?
+        let col = gui_rgb(gui_arg(mut it, prog, vals, 1, "color")?)?
+        let _ = Bwin.canvas_op(hwnd, 1, 0, 0, 0, 0, col)
+        return
+    }
+    if upper == "SAVEBITMAP" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "canvas")?, "canvas")?
+        let hwnd = it.gui.hwnd_of(name, "SAVEBITMAP")?
+        let path = gui_str(gui_arg(mut it, prog, vals, 1, "path")?, "path")?
+        if Bwin.canvas_save(hwnd, std.bytes.of_str(it.abs_path(path.clone()))) == 0 {
+            fail Err.Gui { msg: "SAVEBITMAP failed to write '$path'" }
+        }
+        return
+    }
+    let name = gui_str(gui_arg(mut it, prog, vals, 0, "canvas")?, "canvas")?
+    let hwnd = it.gui.hwnd_of(name, "$upper")?
+    if upper == "PSET" {
+        let x = gui_i64(gui_arg(mut it, prog, vals, 1, "x")?, "x")?
+        let y = gui_i64(gui_arg(mut it, prog, vals, 2, "y")?, "y")?
+        let _ = Bwin.canvas_op(hwnd, 6, x.to_i32(), y.to_i32(), 0, 0, 0)
+        return
+    }
+    if upper == "LINE" {
+        let x = gui_i64(gui_arg(mut it, prog, vals, 1, "x")?, "x")?
+        let y = gui_i64(gui_arg(mut it, prog, vals, 2, "y")?, "y")?
+        let x2 = gui_i64(gui_arg(mut it, prog, vals, 3, "x2")?, "x2")?
+        let y2 = gui_i64(gui_arg(mut it, prog, vals, 4, "y2")?, "y2")?
+        let _ = Bwin.canvas_op(hwnd, 3, x.to_i32(), y.to_i32(), x2.to_i32(), y2.to_i32(), 0)
+        return
+    }
+    if upper == "RECT" {
+        let x = gui_i64(gui_arg(mut it, prog, vals, 1, "x")?, "x")?
+        let y = gui_i64(gui_arg(mut it, prog, vals, 2, "y")?, "y")?
+        let w2 = gui_i64(gui_arg(mut it, prog, vals, 3, "w")?, "w")?
+        let h2 = gui_i64(gui_arg(mut it, prog, vals, 4, "h")?, "h")?
+        let _ = Bwin.canvas_op(hwnd, 2, x.to_i32(), y.to_i32(), w2.to_i32(), h2.to_i32(), 0)
+        return
+    }
+    if upper == "CIRCLE" {
+        let x = gui_i64(gui_arg(mut it, prog, vals, 1, "x")?, "x")?
+        let y = gui_i64(gui_arg(mut it, prog, vals, 2, "y")?, "y")?
+        let r = gui_i64(gui_arg(mut it, prog, vals, 3, "r")?, "r")?
+        let _ = Bwin.canvas_op(hwnd, 4, x.to_i32(), y.to_i32(), r.to_i32(), 0, 0)
+        return
+    }
+    if upper == "ELLIPSE" {
+        let x = gui_i64(gui_arg(mut it, prog, vals, 1, "x")?, "x")?
+        let y = gui_i64(gui_arg(mut it, prog, vals, 2, "y")?, "y")?
+        let w2 = gui_i64(gui_arg(mut it, prog, vals, 3, "w")?, "w")?
+        let h2 = gui_i64(gui_arg(mut it, prog, vals, 4, "h")?, "h")?
+        let _ = Bwin.canvas_op(hwnd, 5, x.to_i32(), y.to_i32(), w2.to_i32(), h2.to_i32(), 0)
+        return
+    }
+    fail Err.Gui { msg: "$upper is not supported by the native GUI in this port" }
+}
+
+// -- helper: code editor commands --------------------------------------------------
+
+fn gui_code_command(mut it: Interp, prog: view Program, cmd: str,
+                    vals: Vec<Value>, line: u64) needs { Bwin } fails { Err } {
+    let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+    let hwnd = it.gui.hwnd_of(name, "CODE.$cmd")?
+    if cmd == "SETLANGUAGE" || cmd == "SETTHEME" || cmd == "SETLINENUMBERS"
+        || cmd == "SETCARET" {
+        if cmd == "SETCARET" && vals.len() >= 2 {
+            let mode = ascii_upper(gui_str(gui_arg(mut it, prog, vals, 1, "mode")?, "mode")?)
+            gui_set_prop(mut it, name, "CARET", .Str(mode))?
+        }
+        if cmd == "SETLANGUAGE" && vals.len() >= 2 {
+            gui_set_prop(mut it, name, "LANGUAGE",
+                gui_arg(mut it, prog, vals, 1, "language")?.clone())?
+        }
+        if cmd == "SETTHEME" && vals.len() >= 2 {
+            gui_set_prop(mut it, name, "THEME",
+                gui_arg(mut it, prog, vals, 1, "theme")?.clone())?
+        }
+        return
+    }
+    if cmd == "SELECT" {
+        if vals.len() < 5 {
+            fail Err.Argument { msg: "CODE.SELECT needs a control, line, col, line2 and col2" }
+        }
+        let l1 = gui_i64(gui_arg(mut it, prog, vals, 1, "line")?, "line")?
+        let c1 = gui_i64(gui_arg(mut it, prog, vals, 2, "col")?, "col")?
+        let l2 = gui_i64(gui_arg(mut it, prog, vals, 3, "line2")?, "line2")?
+        let c2 = gui_i64(gui_arg(mut it, prog, vals, 4, "col2")?, "col2")?
+        let a = gui_line_offset(mut it, hwnd, l1, c1)?
+        let b = gui_line_offset(mut it, hwnd, l2, c2)?
+        let _ = Bwin.edit_set_sel(hwnd, a.to_i32(), b.to_i32())
+        return
+    }
+    if cmd == "FIND" {
+        let text = gui_str(gui_arg(mut it, prog, vals, 1, "text")?, "text")?
+        let _ = Bwin.edit_find(hwnd, std.bytes.of_str(text))
+        return
+    }
+    fail Err.Gui { msg: "CODE.$cmd is not supported by the native GUI in this port" }
+}
+
+/// Char offset of (line, col) inside a text control's content.
+fn gui_line_offset(mut it: Interp, hwnd: u64, line: i64, col: i64) -> i64 needs { Bwin } fails { Err } {
+    let buf: [u8; 4096] = [0; 4096]
+    let n = Bwin.get_text(hwnd, mut buf)
+    if n <= 0 { return col }
+    let t = bytes_to_str_lossy(buf[..n.to_u64()])
+    let off: u64 = 0
+    let l: i64 = 0
+    while l < line && off < t.len() {
+        let nl = find_in_str(t[off..], "\n")
+        if nl < 0 {
+            off = t.len()
+            l = line
+        } else {
+            off = off + nl.to_u64() + 1
+            l = l + 1
+        }
+    }
+    let c = if col < 0 { 0 } else { col }
+    (off + c.to_u64()).to_i64()
+}
+
+// -- helper: progress dialogs ------------------------------------------------------
+
+fn gui_progress_command(mut it: Interp, prog: view Program, cmd: str,
+                        vals: Vec<Value>, line: u64) needs { Bwin } fails { Err } {
+    if cmd == "OPEN" {
+        if vals.len() < 4 {
+            fail Err.Argument { msg: "PROGRESS.OPEN needs a name, title, label and max" }
+        }
+        let name = gui_str(vals[0].clone(), "name")?
+        let title = gui_str(vals[1].clone(), "title")?
+        let label = gui_str(vals[2].clone(), "label")?
+        let maxv = gui_i64(vals[3].clone(), "max")?
+        gui_ensure(mut it)?
+        let old = it.gui.progress.get_str(name.clone()) catch { std.NotFound => 0 }
+        if old != 0 { let _ = Bwin.progress_close(old) }
+        let win = Bwin.progress_open(std.bytes.of_str(title).view_of(),
+                                     std.bytes.of_str(label).view_of(), maxv.to_i32())
+        if win == 0 {
+            fail Err.Gui { msg: "PROGRESS.OPEN '$name' failed" }
+        }
+        let bar = gui_progress_bar_of(win)
+        it.gui.progress.insert(name.clone(), win)
+        it.gui.progress_bar.insert(name.clone(), bar)
+        return
+    }
+    if cmd == "UPDATE" {
+        if vals.len() < 3 {
+            fail Err.Argument { msg: "PROGRESS.UPDATE needs a name, pos and label" }
+        }
+        let name = gui_str(vals[0].clone(), "name")?
+        let pos = gui_i64(vals[1].clone(), "pos")?
+        let label = gui_str(vals[2].clone(), "label")?
+        let win = it.gui.progress.get_str(name) catch {
+            std.NotFound => fail Err.Gui { msg: "PROGRESS.UPDATE: no progress dialog '$name'" }
+        }
+        let bar = it.gui.progress_bar.get_str(name) catch { std.NotFound => 0 }
+        let _ = Bwin.progress_update(win, bar, pos.to_i32(), std.bytes.of_str(label))
+        return
+    }
+    if cmd == "CLOSE" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "name")?, "name")?
+        let win = it.gui.progress.get_str(name) catch {
+            std.NotFound => fail Err.Gui { msg: "PROGRESS.CLOSE: no progress dialog '$name'" }
+        }
+        let _ = Bwin.progress_close(win)
+        it.gui.progress.remove(name)
+        it.gui.progress_bar.remove(name)
+        return
+    }
+    fail Err.Gui { msg: "PROGRESS.$cmd is not supported by the native GUI in this port" }
+}
+
+/// The progress dialog's bar: child of the dialog window (PROGRESS_CLASS).
+fn gui_progress_bar_of(win: u64) -> u64 needs { Bwin } {
+    Bwin.progress_bar_of(win)
+}
+
+/// Module member reads without a call: MOUSE.X / MOUSE.Y / MOUSE.LEFT / RIGHT.
+fn gui_module_member_value(mut it: Interp, m: str, member: str) -> Value needs { Bwin } fails { Err } {
+    if m == "MOUSE" {
+        if member == "X" { return .Int(Bwin.cursor_x()) }
+        if member == "Y" { return .Int(Bwin.cursor_y()) }
+        if member == "LEFT" { return .Bool(Bwin.keydown(1) == 1) }
+        if member == "RIGHT" { return .Bool(Bwin.keydown(2) == 1) }
+    }
+    fail Err.Gui { msg: "$m.$member is not supported by the native GUI in this port" }
+}

@@ -12,4 +12,17 @@ Package {
     test_deps: [
         Dep { name: "verify", source: .Path { path: "vendor/verify" } }
     ]
+    ffi: Ffi {
+        symbols: ["bwin_append_text", "bwin_canvas_op", "bwin_canvas_save", "bwin_clear_text", "bwin_client_size", "bwin_clip_get", "bwin_clip_set", "bwin_create_control", "bwin_create_window", "bwin_cursor_x", "bwin_cursor_y", "bwin_destroy", "bwin_dtp_get_text", "bwin_dtp_set_text", "bwin_edit_find", "bwin_edit_set_sel", "bwin_enable", "bwin_focus_cycle", "bwin_get_text", "bwin_get_value", "bwin_hotkey", "bwin_init", "bwin_input_box", "bwin_is_checked", "bwin_is_enabled", "bwin_is_visible", "bwin_keydown", "bwin_kill_timer", "bwin_list_add", "bwin_list_clear", "bwin_list_count", "bwin_list_get", "bwin_list_get_sel", "bwin_list_insert", "bwin_list_remove", "bwin_list_set_sel", "bwin_lv_add_column", "bwin_lv_col_count", "bwin_lv_delete_row", "bwin_lv_ex", "bwin_lv_get_cell", "bwin_lv_get_col_width", "bwin_lv_insert_row", "bwin_lv_multi", "bwin_lv_next_sel", "bwin_lv_row_count", "bwin_lv_sel_row", "bwin_lv_select_row", "bwin_lv_set_cell", "bwin_lv_set_col_width", "bwin_menu_add", "bwin_menu_add_popup", "bwin_menu_add_sep", "bwin_menu_check", "bwin_menu_create", "bwin_menu_create_popup", "bwin_menu_enable", "bwin_menu_insert", "bwin_menu_remove", "bwin_menu_set_label", "bwin_message_box", "bwin_move_win", "bwin_next_event", "bwin_progress_bar_of", "bwin_progress_close", "bwin_progress_open", "bwin_progress_update", "bwin_pump", "bwin_quit_flag", "bwin_request_quit", "bwin_sb_add_panel", "bwin_sb_set_text", "bwin_screen_h", "bwin_screen_w", "bwin_set_bg", "bwin_set_checked", "bwin_set_cursor_pos", "bwin_set_cursor_shape", "bwin_set_fg", "bwin_set_focus", "bwin_set_font", "bwin_set_range", "bwin_set_text", "bwin_set_timer", "bwin_set_tooltip", "bwin_set_value", "bwin_show_window", "bwin_tab_add", "bwin_tab_count", "bwin_tab_sel", "bwin_tab_select", "bwin_tab_set_title", "bwin_toast", "bwin_toolbar_add_button", "bwin_toolbar_add_sep", "bwin_tree_expand", "bwin_tree_get_checked", "bwin_tree_insert", "bwin_tree_sel", "bwin_tree_set_checked", "bwin_unhotkey", "bwin_wait_input", "bwin_win_icon", "bwin_win_min_size", "bwin_win_pos", "bwin_win_set_menu"]
+        common: Link {
+            c_sources: ["gui/win32_gui.c"]
+            include_dirs: ["gui"]
+            c_flags: ["-std=c23"]
+        }
+        windows: Link {
+            include_dirs: ["gui"]
+            c_flags: ["-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
+            libs: ["user32", "gdi32", "comctl32", "comdlg32"]
+        }
+    }
 }

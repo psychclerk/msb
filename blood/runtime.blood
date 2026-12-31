@@ -49,6 +49,7 @@ pub struct Interp {
     app_events: Map<str, Vec<Stmt>>
     current_event: Option<EventInfo>
     last_error: Option<ErrInfo>
+    gui: GuiState
     script_dir: str
     cwd: str
     end_program: bool
@@ -94,6 +95,7 @@ pub struct EventInfo {
     control: str
     type_: str
     value: Value
+    cancel: bool
 }
 
 pub struct ErrInfo {
@@ -243,6 +245,7 @@ fn Interp.new() -> Interp  needs { std.sys.Clock }{
         timer_start_ns: timer_now_ns(), print_pages: [], files: [], dbs: [],
         objs: [], tasks: Map.new(), events: Map.new(), app_events: Map.new(),
         current_event: Option.None, last_error: Option.None,
+        gui: GuiState.new(),
         script_dir: "", cwd: "", end_program: false, me: [], in_task: "", cur_line: 0,
         fatal: false
     }
@@ -439,7 +442,7 @@ fn Interp.assign_name(mut it: Interp, name: str, move value: Value) fails { Err 
 
 // -- program execution -----------------------------------------------------
 
-pub fn run(mut it: Interp, prog: view Program) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+pub fn run(mut it: Interp, prog: view Program) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let i: u64 = 0
     while i < prog.body.len() {
         if i < prog.stmt_lines.len() {
@@ -455,7 +458,7 @@ pub fn run(mut it: Interp, prog: view Program) -> Flow needs { std.sys.Clock, st
     .Done
 }
 
-fn Interp.exec_block(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn Interp.exec_block(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     for st in body {
         let flow = it.exec_stmt(prog, st)?
         match flow {
@@ -466,7 +469,7 @@ fn Interp.exec_block(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -
     .Done
 }
 
-fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if st is .VarDecl(vtype, names) {
         for n in names {
             it.declare(n, vtype)
@@ -609,8 +612,8 @@ fn Interp.exec_stmt(mut it: Interp, prog: view Program, st: view Stmt) -> Flow n
         it.exec_writefile(prog, var, value_e)?
         return .Done
     }
-    if st is .GuiStmt(what, _) {
-        fail Err.Gui { msg: gui_unavailable("$what") }
+    if st is .GuiStmt(what, args) {
+        return it.gui_exec_stmt(prog, what, args, it.cur_line)?
     }
     if st is .EndStmt {
         it.end_program = true
@@ -633,7 +636,7 @@ fn gui_unavailable(what: str) -> str {
 }
 
 /// Run a block in a fresh child scope, popping it even on failure.
-fn Interp.run_scoped(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn Interp.run_scoped(mut it: Interp, prog: view Program, body: view Vec<Stmt>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     it.push_scope()
     let flow = try { it.exec_block(prog, body)? } catch {
         e => {
@@ -655,7 +658,7 @@ fn Interp.truthy(it: view Interp, v: Value) -> bool fails { Err } {
 
 /// Assignment to a name, list slot or dict key.
 fn Interp.exec_assign(mut it: Interp, prog: view Program, target: view Expr,
-                      value_e: view Expr)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                      value_e: view Expr)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if target is .Name(name) {
         let v = it.eval(prog, value_e)?
         it.assign_name(name, v)?
@@ -669,8 +672,27 @@ fn Interp.exec_assign(mut it: Interp, prog: view Program, target: view Expr,
         return
     }
     if target is .Member(obj, name) {
-        let base = it.eval(prog, obj.view())?
-        if base is .ObjId(id) {
+        let upper = ascii_upper(name)
+        let base_name = if obj.view() is .Name(b) {
+            let owned = b.clone()
+            ascii_upper(owned)
+        } else {
+            ""
+        }
+        if base_name == "EVENT" && upper == "CANCEL" {
+            let v = it.eval(prog, value_e)?
+            let cv = it.truthy(v)?
+            if it.current_event is .Some(ev) {
+                let updated = EventInfo {
+                    control: ev.control.clone(), type_: ev.type_.clone(),
+                    value: ev.value.clone(), cancel: cv
+                }
+                it.current_event = .Some(updated)
+            }
+            return
+        }
+        let base_v = it.eval(prog, obj.view())?
+        if base_v is .ObjId(id) {
             let v = it.eval(prog, value_e)?
             it.objs[id].fields.insert(name.clone(), v)
             return
@@ -708,7 +730,7 @@ fn Interp.store_index(mut it: Interp, container: Value, index: Value,
 
 fn Interp.exec_for(mut it: Interp, prog: view Program, var: str, start_e: view Expr,
                    stop_e: view Expr, step_e: view Option<Expr>,
-                   body: view Vec<Stmt>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                   body: view Vec<Stmt>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let owner = it.owner_scope(var)
     if owner < 0 {
         fail Err.Compile { msg: "FOR variable '$var' is not declared" }
@@ -777,7 +799,7 @@ fn numeric_of(v: Value) -> f64 fails { Err } {
 
 fn Interp.exec_try(mut it: Interp, prog: view Program, body: view Vec<Stmt>,
                    catches: view Vec<CatchClause>,
-                   finally_body: view Option<Vec<Stmt>>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                   finally_body: view Option<Vec<Stmt>>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let pending: Option<Err> = Option.None
     let flow = try {
         it.exec_block(prog, body)?
@@ -818,8 +840,41 @@ fn find_clause(catches: view Vec<CatchClause>, kind: str) -> Option<view CatchCl
 
 /// Statement-level command: user SUB call or an unsupported builtin command.
 fn Interp.exec_command(mut it: Interp, prog: view Program, name: str,
-                       args: view Vec<Arg>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                       args: view Vec<Arg>) -> Flow needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let upper = ascii_upper(name)
+    if upper == "WAIT" || upper == "MESSAGEBOX"
+        || upper == "SETTEXT" || upper == "CLEARTEXT" || upper == "APPENDTEXT"
+        || upper == "SHOWCONTROL" || upper == "HIDECONTROL"
+        || upper == "ENABLECONTROL" || upper == "DISABLECONTROL"
+        || upper == "SETCONTROLXY" || upper == "SETCONTROLSIZE"
+        || upper == "SETFOCUS" || upper == "DESTROYCONTROL"
+        || upper == "SETCONTROLPROP" || upper == "SHOWWIN" || upper == "HIDEWIN"
+        || upper == "MAXIMIZEWIN" || upper == "MINIMIZEWIN" || upper == "RESTOREWIN"
+        || upper == "CENTERWIN" || upper == "CLOSEWIN" || upper == "SETWINCAPTION"
+        || upper == "SETWINSIZE" || upper == "SETWINPOSITION"
+        || upper == "SETWINRESIZABLE" || upper == "SETWINONTOP"
+        || upper == "SETWINMINIMIZE" || upper == "SETWINMAXIMIZE"
+        || upper == "HOTKEY" || upper == "CREATEMENU" || upper == "ADDMENU"
+        || upper == "ADDMENUITEM" || upper == "ADDMENUCHECK"
+        || upper == "ADDMENUSEPARATOR" || upper == "SETMENU"
+        || upper == "INSERTMENUITEM" || upper == "REMOVEMENUITEM"
+        || upper == "SETMENULABEL" || upper == "SETMENUCHECKED"
+        || upper == "SETWINMINSIZE" || upper == "SETWINICON"
+        || upper == "SETTOOLTIP" || upper == "SETCONTEXTMENU"
+        || upper == "SETDOCK" || upper == "SETANCHOR"
+        || upper == "FILLCOLOR" || upper == "LOADIMAGE" || upper == "SHOWIMAGE"
+        || upper == "PSET" || upper == "LINE" || upper == "RECT" || upper == "CIRCLE"
+        || upper == "ELLIPSE" || upper == "SAVEBITMAP" {
+        let vals: Vec<Value> = []
+        for a in args {
+            vals.push(it.eval(prog, a.value)?)
+        }
+        let handled = it.gui_command(prog, upper, vals, it.cur_line)?
+        if handled is .Some(f) {
+            return f
+        }
+        return .Done
+    }
     if prog.subs.contains_str(upper) {
         let vals: Vec<VArg> = []
         for a in args {
@@ -840,6 +895,9 @@ fn Interp.exec_command(mut it: Interp, prog: view Program, name: str,
             call_module_fn(mut it, prog, mod_name, member, move vals)?
             return .Done
         }
+        if is_gui_module(mod_name) {
+            return it.gui_module_command(prog, mod_name, member, move vals, it.cur_line)?
+        }
         call_module_command(mut it, prog, mod_name, member, vals)?
         return .Done
     }
@@ -848,7 +906,7 @@ fn Interp.exec_command(mut it: Interp, prog: view Program, name: str,
 
 // -- expressions -----------------------------------------------------------
 
-fn Interp.eval(mut it: Interp, prog: view Program, e: view Expr) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+fn Interp.eval(mut it: Interp, prog: view Program, e: view Expr) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if e is .Me {
         let meid = it.me_current()?
         return .ObjId(meid)
@@ -957,7 +1015,7 @@ fn Interp.eval_name(it: view Interp, prog: view Program, name: str) -> Value fai
 }
 
 fn Interp.eval_binary(mut it: Interp, prog: view Program, op: str,
-                      left: view Expr, right: view Expr) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                      left: view Expr, right: view Expr) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if op == "AND" {
         let l = it.eval(prog, left)?
         if !it.truthy(l)? {
@@ -1160,7 +1218,7 @@ fn Interp.read_index(it: view Interp, target: Value, index: Value) -> Value fail
 }
 
 fn Interp.eval_member(mut it: Interp, prog: view Program, obj: view Expr,
-                      name: str) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                      name: str) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if obj is .Name(base) {
         let upper = ascii_upper(base)
         if upper == "EVENT" {
@@ -1181,6 +1239,9 @@ fn Interp.eval_member(mut it: Interp, prog: view Program, obj: view Expr,
             }
             if is_std_module(upper) {
                 return std_module_member(mut it, upper, ascii_upper(name), prog)?
+            }
+            if is_gui_module(upper) {
+                return gui_module_member_value(mut it, upper, ascii_upper(name))?
             }
         }
     }
@@ -1237,6 +1298,9 @@ fn event_member(mut it: Interp, name: str) -> Value fails { Err } {
         if up == "CONTROL" {
             return .Str(ev.control.clone())
         }
+        if up == "CANCEL" {
+            return .Bool(ev.cancel)
+        }
         return .Null
     }
     .Null
@@ -1279,11 +1343,15 @@ fn module_base_of(obj: view Expr) -> str {
 }
 
 fn Interp.eval_call(mut it: Interp, prog: view Program, callee: str,
-                    args: view Vec<Arg>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                    args: view Vec<Arg>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let upper = ascii_upper(callee)
     if upper == "AWAIT" {
         let vals = it.eval_args(prog, args)?
         return task_await(mut it, prog, vals)?
+    }
+    {
+        let gv = it.gui_call_fn(prog, upper, args)?
+        if gv is .Some(v) { return v }
     }
     let vals: Vec<VArg> = []
     for a in args {
@@ -1301,7 +1369,7 @@ fn Interp.eval_call(mut it: Interp, prog: view Program, callee: str,
 
 
 fn Interp.eval_method(mut it: Interp, prog: view Program, obj: view Expr,
-                      name: str, args: view Vec<Arg>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                      name: str, args: view Vec<Arg>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if obj is .Name(base) {
         let upper = ascii_upper(base)
         if upper != "ME" && !it.declared(base) {
@@ -1312,6 +1380,10 @@ fn Interp.eval_method(mut it: Interp, prog: view Program, obj: view Expr,
             if is_std_module(upper) {
                 let vals = it.eval_args(prog, args)?
                 return call_module_fn(mut it, prog, upper, ascii_upper(name), move vals)?
+            }
+            if is_gui_module(upper) {
+                let vals = it.eval_args(prog, args)?
+                return gui_module_fn_value(mut it, prog, upper, ascii_upper(name), args)?
             }
             if prog.classes.contains_str(upper) {
                 let vals = it.eval_args(prog, args)?
@@ -1351,7 +1423,7 @@ fn Interp.eval_method(mut it: Interp, prog: view Program, obj: view Expr,
 
 /// Evaluate a call argument list positionally.
 fn Interp.eval_args(mut it: Interp, prog: view Program,
-                    args: view Vec<Arg>) -> Vec<Value> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                    args: view Vec<Arg>) -> Vec<Value> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let vals: Vec<Value> = []
     for a in args {
         vals.push(it.eval(prog, a.value)?)
@@ -1386,7 +1458,7 @@ fn varg_values(move vals: Vec<VArg>) -> Vec<Value> {
 }
 
 fn Interp.call_sub(mut it: Interp, prog: view Program, upper: str,
-                   vals: Vec<VArg>)      needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                   vals: Vec<VArg>)      needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let def = match prog.subs.get_view_str(upper) {
         .Some(d) => d
         .None => fail Err.Compile { msg: "unknown sub '$upper'" }
@@ -1407,7 +1479,7 @@ fn Interp.call_sub(mut it: Interp, prog: view Program, upper: str,
 /// Call a user MODULE member (FUNCTION or SUB). Module CONSTs are visible
 /// inside the body, mirroring the Python interpreter's module scope.
 fn Interp.call_module_member_fn(mut it: Interp, prog: view Program, module: str,
-                                member: str, move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                                member: str, move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let def = prog.modules.get_str(module) catch {
         std.NotFound => fail Err.Compile { msg: "unknown module '$module'" }
     }
@@ -1442,7 +1514,7 @@ fn Interp.call_module_member_fn(mut it: Interp, prog: view Program, module: str,
 }
 
 fn Interp.call_function(mut it: Interp, prog: view Program, upper: str,
-                        vals: Vec<VArg>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                        vals: Vec<VArg>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let def = match prog.funcs.get_view_str(upper) {
         .Some(d) => d
         .None => fail Err.Compile { msg: "unknown function '$upper'" }
@@ -1468,7 +1540,7 @@ fn Interp.call_function(mut it: Interp, prog: view Program, upper: str,
 /// Push a call scope and bind parameters: positionals fill in order,
 /// then keyword arguments by name, then declared defaults.
 fn Interp.bind_params(mut it: Interp, prog: view Program, params: view Vec<Param>,
-                      vals: Vec<VArg>, what: str)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                      vals: Vec<VArg>, what: str)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     it.push_scope()
     let top = it.scopes.len() - 1
     let positional: u64 = 0
@@ -1578,7 +1650,7 @@ fn join_comma(parts: Vec<str>) -> str {
 }
 
 fn Interp.call_method(mut it: Interp, prog: view Program, target: Value, name: str,
-                      args: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                      args: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     if target is .ListId(id) {
         return it.list_method(id, name, args)?
     }
@@ -2370,7 +2442,7 @@ fn Interp.class_chain(it: view Interp, prog: view Program, cls: str) -> Vec<str>
 /// Field defaults + CONST values from the whole chain, then INIT subs
 /// base-to-derived with the constructor arguments.
 fn Interp.instantiate(mut it: Interp, prog: view Program, cname: str,
-                      args: view Vec<Arg>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                      args: view Vec<Arg>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let upper = ascii_upper(cname)
     if !prog.classes.contains_str(upper) {
         fail Err.Compile { msg: "unknown class '$cname'" }
@@ -2414,7 +2486,7 @@ fn Interp.instantiate(mut it: Interp, prog: view Program, cname: str,
 }
 
 fn Interp.run_init(mut it: Interp, prog: view Program, cls: str, init: FuncDef,
-                   id: u64, move vals: Vec<Value>)      needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                   id: u64, move vals: Vec<Value>)      needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     it.push_scope()
     it.me.push(id)
     let outcome: Option<Err> = try {
@@ -2456,7 +2528,7 @@ fn Interp.find_method(it: view Interp, prog: view Program, cls: str,
 /// used by dynamic dispatch and explicit ClassName.method(ME) calls.
 fn Interp.call_method_def(mut it: Interp, prog: view Program, cls: str,
                           name: str, def: FuncDef, id: u64,
-                          move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                          move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     it.push_scope()
     it.scopes[it.scopes.len() - 1].types.insert("ME", "OBJECT")
     it.scopes[it.scopes.len() - 1].vars.insert("ME", .ObjId(id))
@@ -2493,7 +2565,7 @@ fn Interp.call_method_def(mut it: Interp, prog: view Program, cls: str,
 
 /// Dynamic dispatch on the instance's own class.
 fn Interp.call_instance_id(mut it: Interp, prog: view Program, id: u64,
-                           name: str, move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                           name: str, move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let cls = it.objs[id].cls.clone()
     let def = it.find_method(prog, cls, name)
     if def is .None {
@@ -2508,7 +2580,7 @@ fn Interp.call_instance_id(mut it: Interp, prog: view Program, id: u64,
 // -- DEFFILE handles --------------------------------------------------------
 
 fn Interp.exec_openfile(mut it: Interp, prog: view Program, var: str,
-                        path_e: view Expr, mode_e: view Expr)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                        path_e: view Expr, mode_e: view Expr)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let owner = it.owner_scope(var)
     if owner < 0 {
         fail Err.Compile { msg: "file variable '$var' is not declared" }
@@ -2559,7 +2631,7 @@ fn Interp.exec_closefile(mut it: Interp, var: str)  needs { std.sys.Fs } fails {
 }
 
 fn Interp.exec_writefile(mut it: Interp, prog: view Program, var: str,
-                         value_e: view Expr)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                         value_e: view Expr)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let owner = it.owner_scope(var)
     if owner < 0 {
         fail Err.Compile { msg: "file variable '$var' is not declared" }
@@ -2919,7 +2991,7 @@ fn Interp.make_dict(mut it: Interp, move m: Map<DKey, Value>) -> Value {
 
 /// Run a SUB or FUNCTION by name with positional values (TASK/JOBS targets).
 fn Interp.call_target(mut it: Interp, prog: view Program, target: str,
-                      move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                      move vals: Vec<Value>) -> Value needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let upper = ascii_upper(target)
     if prog.funcs.contains_str(upper) {
         return it.call_function(prog, upper, value_args(move vals))?
@@ -2933,7 +3005,7 @@ fn Interp.call_target(mut it: Interp, prog: view Program, target: str,
 
 /// Fire a completion/error event handler (TASK DONE/ERROR).
 fn Interp.fire_event(mut it: Interp, prog: view Program, target: str,
-                     event: str, move value: Value)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Err } {
+                     event: str, move value: Value)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
     let handlers = it.events.get_str(target) catch {
         std.NotFound => return
     }
@@ -2941,7 +3013,7 @@ fn Interp.fire_event(mut it: Interp, prog: view Program, target: str,
         std.NotFound => return
     }
     let prev = it.current_event.clone()
-    it.current_event = .Some(EventInfo { control: target.clone(), type_: event.clone(), value })
+    it.current_event = .Some(EventInfo { control: target.clone(), type_: event.clone(), value, cancel: false })
     try {
         it.run_scoped(prog, body)?
         ()
