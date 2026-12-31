@@ -11,7 +11,7 @@ at commit 6e23e45). Statically linked — no Python, wxPython or other
 runtime needed.
 
 ```
-sha256 d070d8ec7db8090350ef48da99e3a151edae380f6f2f9541d2f811db22f937b3
+sha256 8dbb1fbab76e8fe302bb7aa924804a2d02168e988846fac72d4c248a8deee5cd
 ```
 
 Run: `abasic.exe script.bas` (add `--show` for GUI scripts that end with
