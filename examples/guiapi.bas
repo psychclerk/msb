@@ -702,4 +702,11 @@ IF failures = 0 THEN
 ELSE
     PRINT "TESTS FAILED: " + STR$(failures)
 ENDIF
+
+' keep the window open so the UI can be exercised by hand; close the
+' window (or Ctrl+C) to exit
+PRINT ""
+PRINT "Window left open for interaction - close it to exit."
+SHOWWIN "apiWin"
+WAIT
 CLOSEWIN "apiWin"
