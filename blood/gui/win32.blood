@@ -86,12 +86,14 @@ pub service Bwin default Bwin.Shim {
     fn lv_get_col_width(h: u64, col: i32) -> i32;
     fn lv_ex(h: u64, flag: u32, on: i32) -> i32;
     fn lv_delete_row(h: u64, row: i32) -> i32;
+    fn lv_clear(h: u64) -> i32;
     fn lv_multi(h: u64, multi: i32) -> i32;
     fn tree_insert(h: u64, parent: u64, text: [u8]) -> u64;
     fn tree_expand(h: u64, item: u64, on: i32) -> i32;
     fn tree_sel(h: u64) -> u64;
     fn tree_set_checked(h: u64, item: u64, on: i32) -> i32;
     fn tree_get_checked(h: u64, item: u64) -> i32;
+    fn tree_delete(h: u64, item: u64) -> i32;
     fn tab_add(h: u64, text: [u8]) -> i32;
     fn tab_count(h: u64) -> i32;
     fn tab_select(h: u64, idx: i32) -> i32;
@@ -108,7 +110,7 @@ pub service Bwin default Bwin.Shim {
     fn progress_update(win: u64, bar: u64, pos: i32, label: [u8]) -> i32;
     fn progress_close(win: u64) -> i32;
     fn toast(text: [u8], title: [u8], ms: i32) -> i32;
-    fn focus_cycle(h: u64, dir: i32) -> i32;
+    fn focus_cycle(h: u64, dir: i32) -> u64;
     fn set_cursor_pos(x: i32, y: i32) -> i32;
     fn set_cursor_shape(h: u64, name: [u8]) -> i32;
     fn screen_h() -> i32;
@@ -210,12 +212,14 @@ priv shareable extern service BwinNative {
     fn lv_get_col_width(h: u64, col: i32) -> i32 = "bwin_lv_get_col_width";
     fn lv_ex(h: u64, flag: u32, on: i32) -> i32 = "bwin_lv_ex";
     fn lv_delete_row(h: u64, row: i32) -> i32 = "bwin_lv_delete_row";
+    fn lv_clear(h: u64) -> i32 = "bwin_lv_clear";
     fn lv_multi(h: u64, multi: i32) -> i32 = "bwin_lv_multi";
     fn tree_insert(h: u64, parent: u64, text: [u8]) -> u64 = "bwin_tree_insert";
     fn tree_expand(h: u64, item: u64, on: i32) -> i32 = "bwin_tree_expand";
     fn tree_sel(h: u64) -> u64 = "bwin_tree_sel";
     fn tree_set_checked(h: u64, item: u64, on: i32) -> i32 = "bwin_tree_set_checked";
     fn tree_get_checked(h: u64, item: u64) -> i32 = "bwin_tree_get_checked";
+    fn tree_delete(h: u64, item: u64) -> i32 = "bwin_tree_delete";
     fn tab_add(h: u64, text: [u8]) -> i32 = "bwin_tab_add";
     fn tab_count(h: u64) -> i32 = "bwin_tab_count";
     fn tab_select(h: u64, idx: i32) -> i32 = "bwin_tab_select";
@@ -232,7 +236,7 @@ priv shareable extern service BwinNative {
     fn progress_update(win: u64, bar: u64, pos: i32, label: [u8]) -> i32 = "bwin_progress_update";
     fn progress_close(win: u64) -> i32 = "bwin_progress_close";
     fn toast(text: [u8], title: [u8], ms: i32) -> i32 = "bwin_toast";
-    fn focus_cycle(h: u64, dir: i32) -> i32 = "bwin_focus_cycle";
+    fn focus_cycle(h: u64, dir: i32) -> u64 = "bwin_focus_cycle";
     fn set_cursor_pos(x: i32, y: i32) -> i32 = "bwin_set_cursor_pos";
     fn set_cursor_shape(h: u64, name: [u8]) -> i32 = "bwin_set_cursor_shape";
     fn screen_h() -> i32 = "bwin_screen_h";
@@ -495,6 +499,9 @@ pub layer Bwin.Shim: Bwin needs { BwinNative } {
     fn lv_delete_row(h: u64, row: i32) -> i32 {
         shim_lv_delete_row(h, row)
     }
+    fn lv_clear(h: u64) -> i32 {
+        shim_lv_clear(h)
+    }
     fn lv_multi(h: u64, multi: i32) -> i32 {
         shim_lv_multi(h, multi)
     }
@@ -512,6 +519,9 @@ pub layer Bwin.Shim: Bwin needs { BwinNative } {
     }
     fn tree_get_checked(h: u64, item: u64) -> i32 {
         shim_tree_get_checked(h, item)
+    }
+    fn tree_delete(h: u64, item: u64) -> i32 {
+        shim_tree_delete(h, item)
     }
     fn tab_add(h: u64, text: [u8]) -> i32 {
         shim_tab_add(h, text)
@@ -603,7 +613,7 @@ pub layer Bwin.Shim: Bwin needs { BwinNative } {
     fn win_drop(h: u64, on: i32) -> i32 {
         shim_win_drop(h, on)
     }
-    fn focus_cycle(h: u64, dir: i32) -> i32 {
+    fn focus_cycle(h: u64, dir: i32) -> u64 {
         shim_focus_cycle(h, dir)
     }
     fn set_cursor_pos(x: i32, y: i32) -> i32 {
@@ -935,6 +945,10 @@ priv fn shim_lv_delete_row(h: u64, row: i32) -> i32 needs { BwinNative } {
     if !(std.os.target() is .Windows) { return 0 }
     provide { BwinNative } { BwinNative.lv_delete_row(h, row) }
 }
+priv fn shim_lv_clear(h: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.lv_clear(h) }
+}
 priv fn shim_lv_multi(h: u64, multi: i32) -> i32 needs { BwinNative } {
     if !(std.os.target() is .Windows) { return 0 }
     provide { BwinNative } { BwinNative.lv_multi(h, multi) }
@@ -958,6 +972,10 @@ priv fn shim_tree_set_checked(h: u64, item: u64, on: i32) -> i32 needs { BwinNat
 priv fn shim_tree_get_checked(h: u64, item: u64) -> i32 needs { BwinNative } {
     if !(std.os.target() is .Windows) { return 0 }
     provide { BwinNative } { BwinNative.tree_get_checked(h, item) }
+}
+priv fn shim_tree_delete(h: u64, item: u64) -> i32 needs { BwinNative } {
+    if !(std.os.target() is .Windows) { return 0 }
+    provide { BwinNative } { BwinNative.tree_delete(h, item) }
 }
 priv fn shim_tab_add(h: u64, text: [u8]) -> i32 needs { BwinNative } {
     if !(std.os.target() is .Windows) { return 0 }
@@ -1019,7 +1037,7 @@ priv fn shim_toast(text: [u8], title: [u8], ms: i32) -> i32 needs { BwinNative }
     if !(std.os.target() is .Windows) { return 0 }
     provide { BwinNative } { BwinNative.toast(text, title, ms) }
 }
-priv fn shim_focus_cycle(h: u64, dir: i32) -> i32 needs { BwinNative } {
+priv fn shim_focus_cycle(h: u64, dir: i32) -> u64 needs { BwinNative } {
     if !(std.os.target() is .Windows) { return 0 }
     provide { BwinNative } { BwinNative.focus_cycle(h, dir) }
 }

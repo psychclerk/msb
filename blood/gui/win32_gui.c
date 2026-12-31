@@ -1428,6 +1428,10 @@ int32_t bwin_lv_delete_row(uint64_t h, int32_t row) {
     return SendMessageW(bw_hwnd(h), LVM_DELETEITEM, (WPARAM)row, 0) ? 1 : 0;
 }
 
+int32_t bwin_lv_clear(uint64_t h) {
+    return SendMessageW(bw_hwnd(h), LVM_DELETEALLITEMS, 0, 0) ? 1 : 0;
+}
+
 int32_t bwin_lv_multi(uint64_t h, int32_t multi) {
     HWND hwnd = bw_hwnd(h);
     LONG st = GetWindowLongW(hwnd, GWL_STYLE);
@@ -1462,6 +1466,10 @@ int32_t bwin_tree_expand(uint64_t h, uint64_t item, int32_t expand) {
 uint64_t bwin_tree_sel(uint64_t h) {
     HTREEITEM it = TreeView_GetSelection(bw_hwnd(h));
     return (uint64_t)(uintptr_t)it;
+}
+
+int32_t bwin_tree_delete(uint64_t h, uint64_t item) {
+    return TreeView_DeleteItem(bw_hwnd(h), (HTREEITEM)item) ? 1 : 0;
 }
 
 int32_t bwin_tree_set_checked(uint64_t h, uint64_t item, int32_t on) {
@@ -1957,21 +1965,41 @@ int32_t bwin_toast(const char *text, uint64_t tn, const char *title,
 
 /* --- focus cycling / mouse ---------------------------------------------------------------- */
 
-int32_t bwin_focus_cycle(uint64_t h, int32_t dir) {
-    HWND hwnd = bw_hwnd(h);
-    HWND cur = GetFocus();
-    if (!cur || GetAncestor(cur, GA_ROOT) != hwnd) cur = GetWindow(hwnd, GW_CHILD);
-    HWND start = cur;
-    while (cur) {
-        cur = GetWindow(cur, dir >= 0 ? GW_HWNDNEXT : GW_HWNDPREV);
-        if (!cur && dir >= 0) cur = GetWindow(hwnd, GW_CHILD);
-        if (cur && (GetWindowLongW(cur, GWL_STYLE) & WS_VISIBLE) && IsWindowEnabled(cur)) {
-            SetFocus(cur);
-            return 1;
-        }
-        if (cur == start) break;
+struct bw_focus_list { HWND *v; int n; int cap; };
+
+static BOOL CALLBACK bw_focus_collect(HWND h, LPARAM lp) {
+    struct bw_focus_list *fl = (struct bw_focus_list *)lp;
+    if (!(GetWindowLongW(h, GWL_STYLE) & WS_TABSTOP)) return TRUE;
+    if (!IsWindowVisible(h) || !IsWindowEnabled(h)) return TRUE;
+    if (fl->n == fl->cap) {
+        int nc = fl->cap ? fl->cap * 2 : 32;
+        HWND *nv = (HWND *)HeapReAlloc(GetProcessHeap(), 0, fl->v,
+                                       nc * sizeof(HWND));
+        if (!nv) return TRUE;
+        fl->v = nv;
+        fl->cap = nc;
     }
-    return 1;
+    fl->v[fl->n++] = h;
+    return TRUE;
+}
+
+uint64_t bwin_focus_cycle(uint64_t h, int32_t dir) {
+    HWND root = bw_hwnd(h);
+    struct bw_focus_list fl = {NULL, 0, 0};
+    EnumChildWindows(root, bw_focus_collect, (LPARAM)&fl);
+    if (fl.n == 0) return 0;
+    HWND cur = GetFocus();
+    int idx = -1;
+    for (int i = 0; i < fl.n; i++) {
+        if (fl.v[i] == cur) { idx = i; break; }
+    }
+    int step = dir >= 0 ? 1 : -1;
+    int nxt = idx < 0 ? (dir >= 0 ? 0 : fl.n - 1)
+                      : (idx + step + fl.n) % fl.n;
+    HWND target = fl.v[nxt];
+    HeapFree(GetProcessHeap(), 0, fl.v);
+    SetFocus(target);
+    return (uint64_t)(uintptr_t)target;
 }
 
 int32_t bwin_set_cursor_pos(int32_t x, int32_t y) {
@@ -2356,10 +2384,12 @@ int32_t bwin_lv_set_col_width(uint64_t h, int32_t col, int32_t w) { (void)h; (vo
 int32_t bwin_lv_get_col_width(uint64_t h, int32_t col) { (void)h; (void)col; return 0; }
 int32_t bwin_lv_ex(uint64_t h, uint32_t flag, int32_t on) { (void)h; (void)flag; (void)on; return 0; }
 int32_t bwin_lv_delete_row(uint64_t h, int32_t row) { (void)h; (void)row; return 0; }
+int32_t bwin_lv_clear(uint64_t h) { (void)h; return 0; }
 int32_t bwin_lv_multi(uint64_t h, int32_t multi) { (void)h; (void)multi; return 0; }
 uint64_t bwin_tree_insert(uint64_t h, uint64_t parent, const char *t, uint64_t n) { (void)h; (void)parent; (void)t; (void)n; return 0; }
 int32_t bwin_tree_expand(uint64_t h, uint64_t item, int32_t expand) { (void)h; (void)item; (void)expand; return 0; }
 uint64_t bwin_tree_sel(uint64_t h) { (void)h; return 0; }
+int32_t bwin_tree_delete(uint64_t h, uint64_t item) { (void)h; (void)item; return 0; }
 int32_t bwin_tree_set_checked(uint64_t h, uint64_t item, int32_t on) { (void)h; (void)item; (void)on; return 0; }
 int32_t bwin_tree_get_checked(uint64_t h, uint64_t item) { (void)h; (void)item; return 0; }
 int32_t bwin_tab_add(uint64_t h, const char *t, uint64_t n) { (void)h; (void)t; (void)n; return 0; }
@@ -2378,7 +2408,7 @@ uint64_t bwin_progress_bar_of(uint64_t winh) { (void)winh; return 0; }
 int32_t bwin_progress_update(uint64_t winh, uint64_t barh, int32_t pos, const char *label, uint64_t ln) { (void)winh; (void)barh; (void)pos; (void)label; (void)ln; return 0; }
 int32_t bwin_progress_close(uint64_t winh) { (void)winh; return 0; }
 int32_t bwin_toast(const char *text, uint64_t tn, const char *title, uint64_t itn, int32_t ms) { (void)text; (void)tn; (void)title; (void)itn; (void)ms; return 0; }
-int32_t bwin_focus_cycle(uint64_t h, int32_t dir) { (void)h; (void)dir; return 0; }
+uint64_t bwin_focus_cycle(uint64_t h, int32_t dir) { (void)h; (void)dir; return 0; }
 int32_t bwin_set_cursor_pos(int32_t x, int32_t y) { (void)x; (void)y; return 0; }
 int32_t bwin_set_cursor_shape(uint64_t h, const char *name, uint64_t n) { (void)h; (void)name; (void)n; return 0; }
 uint64_t bwin_tab_page(uint64_t h, int32_t idx) { (void)h; (void)idx; return 0; }

@@ -390,9 +390,10 @@ pub fn gui_dispatch(mut it: Interp, prog: view Program, kind: u32,
     if kind == 9 {
         let winname = gui_win_by_hwnd(mut it, a.to_u64())
         if winname != "" {
+            let ts = bytes_to_str_lossy(text)
+            it.fire_event(prog, winname.clone(), "DROPFILES", .Str(ts.clone()))?
             let handler = it.gui.drop_of.get_str(winname) catch { std.NotFound => "" }
             if handler != "" {
-                let ts = bytes_to_str_lossy(text)
                 it.fire_event(prog, handler.clone(), "DROP", .Str(ts))?
             }
         }
@@ -737,15 +738,19 @@ pub fn Interp.gui_command(mut it: Interp, prog: view Program,
         if vals.len() >= 1 {
             let name = gui_str(gui_arg(mut it, prog, vals, 0, "window")?, "window")?
             let hwnd = it.gui.hwnd_of(name, "SETWINDROP")?
-            let on = if vals.len() >= 2 {
-                as_bool(gui_arg(mut it, prog, vals, 1, "enabled")?)?
-            } else { true }
-            let _ = Bwin.win_drop(hwnd, if on { 1 } else { 0 })
+            let on = true
             if vals.len() >= 2 {
-                if gui_arg(mut it, prog, vals, 1, "handler")? is .Str(h) {
-                    it.gui.drop_of.insert(name.clone(), h.clone())
+                let v = gui_arg(mut it, prog, vals, 1, "enabled")?
+                if v is .Bool(b) { on = b }
+                else if v is .Int(n) { on = n != 0 }
+                else if v is .Num(x) { on = x != 0.0 }
+                else if v is .Str(s) {
+                    on = s.len() > 0
+                    it.gui.drop_of.insert(name.clone(), s.clone())
                 }
+                else if v is .Null { on = false }
             }
+            let _ = Bwin.win_drop(hwnd, if on { 1 } else { 0 })
         }
         return .Some(.Done)
     }
@@ -920,11 +925,23 @@ fn gui_set_control_prop(mut it: Interp, prog: view Program, vals: Vec<Value>,
         fail Err.Type { msg: "RANGE must be a list [lo, hi]" }
     }
     if prop == "BGCOLOR" || prop == "COLOR" {
-        let _ = Bwin.set_bg(hwnd, gui_rgb(value)?)
+        let col = gui_rgb(value)?
+        let _ = Bwin.set_bg(hwnd, col)
+        gui_set_prop(mut it, name, "BGCOLOR", .Str(value_str(value)))?
         return
     }
     if prop == "FGCOLOR" || prop == "TEXTCOLOR" {
-        let _ = Bwin.set_fg(hwnd, gui_rgb(value)?)
+        let col = gui_rgb(value)?
+        let _ = Bwin.set_fg(hwnd, col)
+        gui_set_prop(mut it, name, "FGCOLOR", .Str(value_str(value)))?
+        return
+    }
+    if prop == "ENABLED" {
+        let _ = Bwin.enable(hwnd, if as_bool(value)? { 1 } else { 0 })
+        return
+    }
+    if prop == "VISIBLE" {
+        let _ = Bwin.show_window(hwnd, if as_bool(value)? { 5 } else { 0 })
         return
     }
     if prop == "FONT" {
@@ -1060,6 +1077,33 @@ pub fn Interp.gui_module_command(mut it: Interp, prog: view Program,
             let key = gui_str(vals[0].clone(), "key")?
             let target = gui_str(vals[1].clone(), "handler")?
             gui_register_hotkey(mut it, key, target, 1)?
+            return .Done
+        }
+        if cmd == "SETCHECKED" {
+            if vals.len() < 2 {
+                fail Err.Argument { msg: "MENU.SETCHECKED needs a menu item and a state" }
+            }
+            let target = gui_str(vals[0].clone(), "menu item")?
+            let on = as_bool(vals[1].clone())?
+            gui_set_menu_checked(mut it, target, on)?
+            return .Done
+        }
+        if cmd == "SETLABEL" {
+            if vals.len() < 2 {
+                fail Err.Argument { msg: "MENU.SETLABEL needs a menu item and a label" }
+            }
+            let target = gui_str(vals[0].clone(), "menu item")?
+            let label = gui_str(vals[1].clone(), "label")?
+            let id = it.gui.ctrl_ids.get_str(target) catch { std.NotFound =>
+                fail Err.Gui { msg: "MENU.SETLABEL: no menu item '$target'" } }
+            let m = it.gui.item_menu.get(id) catch { std.NotFound => 0 }
+            if m != 0 {
+                let _ = Bwin.menu_set_label(m, id, std.bytes.of_str(label).view_of())
+                it.gui.item_label.insert(id, label.clone())
+            }
+            return .Done
+        }
+        if cmd == "SETICON" {
             return .Done
         }
         fail Err.Gui { msg: "MENU.$member is not supported by the native GUI in this port" }
@@ -1451,6 +1495,20 @@ fn gui_widget_command(mut it: Interp, prog: view Program, mod_name: str,
         }
         return
     }
+    if mod_name == "TREE" && cmd == "DELETE" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "TREE.DELETE")?
+        let key = gui_str(gui_arg(mut it, prog, vals, 1, "key")?, "key")?
+        let items = it.gui.tree_items.get_str(name.clone()) catch {
+            std.NotFound => Map.new()
+        }
+        let item = items.get_str(key) catch { std.NotFound =>
+            fail Err.Gui { msg: "unknown node '$key'" } }
+        let _ = Bwin.tree_delete(hwnd, item)
+        items.remove(key.clone())
+        it.gui.tree_items.insert(name.clone(), items)
+        return
+    }
     if mod_name == "TAB" && cmd == "SETTITLE" {
         let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
         let hwnd = it.gui.hwnd_of(name, "TAB.SETTITLE")?
@@ -1508,14 +1566,33 @@ fn gui_widget_command(mut it: Interp, prog: view Program, mod_name: str,
         let _ = Bwin.list_insert(hwnd, idx.to_i32(), std.bytes.of_str(text))
         return
     }
-    if cmd == "REMOVE" || cmd == "REMOVEITEM" || cmd == "DELETE" {
+    if (mod_name == "LISTBOX" || mod_name == "COMBO")
+        && (cmd == "REMOVE" || cmd == "REMOVEITEM" || cmd == "DELETE") {
         let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
         let hwnd = it.gui.hwnd_of(name, "$mod_name.$cmd")?
         let idx = gui_i64(gui_arg(mut it, prog, vals, 1, "index")?, "index")?
         let _ = Bwin.list_remove(hwnd, idx.to_i32())
         return
     }
-    if cmd == "CLEAR" {
+    if mod_name == "LISTVIEW" && cmd == "CLEAR" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "LISTVIEW.CLEAR")?
+        let _ = Bwin.lv_clear(hwnd)
+        return
+    }
+    if mod_name == "TREE" && cmd == "CLEAR" {
+        let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
+        let hwnd = it.gui.hwnd_of(name, "TREE.CLEAR")?
+        let items = it.gui.tree_items.get_str(name.clone()) catch {
+            std.NotFound => Map.new()
+        }
+        for (_k, item) in items.entries() {
+            let _ = Bwin.tree_delete(hwnd, item)
+        }
+        it.gui.tree_items.insert(name.clone(), Map.new())
+        return
+    }
+    if (mod_name == "LISTBOX" || mod_name == "COMBO") && cmd == "CLEAR" {
         let name = gui_str(gui_arg(mut it, prog, vals, 0, "control")?, "control")?
         let hwnd = it.gui.hwnd_of(name, "$mod_name.$cmd")?
         let _ = Bwin.list_clear(hwnd)
@@ -1741,6 +1818,17 @@ pub fn Interp.gui_call_fn(mut it: Interp, prog: view Program, upper: str,
     if upper == "GETCONTROLPROP" {
         let name = gui_str(it.eval(prog, args[0].value)?, "control")?
         let prop = ascii_upper(gui_str(it.eval(prog, args[1].value)?, "property")?)
+        let ckind0 = gui_ctrl_kind_of(mut it, name)
+        if ckind0 == 35 || ckind0 == 36 {
+            if prop == "VALUE" || prop == "PATH" || prop == "URL" || prop == "FORMAT"
+                || prop == "MASK" || prop == "MODE" {
+                return .Some(gui_get_prop(mut it, name, prop))
+            }
+            if prop == "VISIBLE" || prop == "ENABLED" {
+                return .Some(.Bool(true))
+            }
+            return .Some(.Null)
+        }
         let hwnd = it.gui.hwnd_of(name, "GETCONTROLPROP")?
         if prop == "TEXT" {
             let buf: [u8; 1024] = [0; 1024]
@@ -1866,6 +1954,17 @@ fn gui_module_fn_value(mut it: Interp, prog: view Program, m: str,
         if member == "HASSELECTED" {
             let packed = Bwin.edit_sel(hwnd)
             return .Bool((packed & 0xFFFFFFFF) != ((packed >> 32) & 0xFFFFFFFF))
+        }
+    }
+    if m == "FOCUS" {
+        if member == "NEXT" || member == "PREV" {
+            let root = gui_first_hwnd(mut it)
+            let nh = Bwin.focus_cycle(root, if member == "NEXT" { 1 } else { -1 })
+            if nh == 0 { return .Null }
+            for (n, ci) in it.gui.controls.entries() {
+                if ci.hwnd == nh { return .Str(n.clone()) }
+            }
+            return .Null
         }
     }
     if m == "LISTBOX" || m == "COMBO" {
@@ -2332,27 +2431,28 @@ fn gui_code_command(mut it: Interp, prog: view Program, cmd: str,
         let from = gui_sel_end(hwnd)
         let at = Bwin.edit_find_at(hwnd, std.bytes.of_str(text), from.to_i32(),
                                    if caseflag { 1 } else { 0 })
+        let tlen = std.bytes.of_str(text).len().to_i64()
         if at < 0 {
             let wrapped = Bwin.edit_find_at(hwnd, std.bytes.of_str(text), 0,
                                             if caseflag { 1 } else { 0 })
             if wrapped < 0 { return }
-            gui_select_code(mut it, prog, name, hwnd, wrapped)?
+            gui_select_code(mut it, prog, name, hwnd, wrapped, tlen)?
             return
         }
-        gui_select_code(mut it, prog, name, hwnd, at)?
+        gui_select_code(mut it, prog, name, hwnd, at, tlen)?
         return
     }
     if cmd == "REPLACE" || cmd == "REPLACEALL" {
         let needle = gui_str(gui_arg(mut it, prog, vals, 1, "text")?, "text")?
         let repl = gui_str(gui_arg(mut it, prog, vals, 2, "replacement")?, "replacement")?
         let caseflag = if vals.len() > 3 { as_bool(gui_arg(mut it, prog, vals, 3, "matchcase")?)? } else { false }
-        let from = if cmd == "REPLACE" { 0 } else { gui_sel_end(hwnd) }
+        let from: i64 = 0
         let at = Bwin.edit_find_at(hwnd, std.bytes.of_str(needle), from.to_i32(),
                                    if caseflag { 1 } else { 0 })
         if at < 0 { return }
         let nb = std.bytes.of_str(needle)
         let rb = std.bytes.of_str(repl)
-        let _ = Bwin.edit_replace(hwnd, at.to_i32(), -1, rb)
+        let _ = Bwin.edit_replace(hwnd, at.to_i32(), (at + nb.len().to_i64()).to_i32(), rb)
         if cmd == "REPLACE" { return }
         gui_replace_all(mut it, prog, name, hwnd, nb, rb,
                         at + nb.len().to_i64(), if caseflag { 1 } else { 0 })?
@@ -2426,8 +2526,9 @@ fn gui_replace_all(mut it: Interp, prog: view Program, name: str, hwnd: u64,
 
 /// Select a found offset (code editor): EM_SETSEL + the python events.
 fn gui_select_code(mut it: Interp, prog: view Program, name: str, hwnd: u64,
-                   at: i64)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
-    let _ = Bwin.edit_set_sel(hwnd, at.to_i32(), (at + 1).to_i32())
+                   at: i64, len: i64)       needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, Bwin } fails { Err } {
+    let end = if len > 0 { at + len } else { at + 1 }
+    let _ = Bwin.edit_set_sel(hwnd, at.to_i32(), end.to_i32())
     it.fire_event(prog, name, "SELECTIONCHANGE", .Null)?
     it.fire_event(prog, name, "CURSORCHANGE", .Null)?
 }
@@ -2537,3 +2638,17 @@ fn gui_module_member_value(mut it: Interp, m: str, member: str) -> Value needs {
     }
     fail Err.Gui { msg: "$m.$member is not supported by the native GUI in this port" }
 }
+
+// bump focus/tree
+
+// bump2
+
+// bump3
+
+// bump4
+
+// bump5
+
+// bump6
+
+// bump7
