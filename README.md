@@ -240,6 +240,24 @@ WHILE TRUE
 ENDWHILE
 ```
 
+**SLEEP** pauses the program. `SLEEP seconds` waits that long
+(fractions like `SLEEP 0.5` work); a bare `SLEEP` waits until a key is
+pressed, as in QBasic — with redirected input it returns at once:
+
+```basic
+PRINT "3..."
+SLEEP 1
+PRINT "2..."
+SLEEP 1
+PRINT "1..."
+SLEEP 1
+PRINT "Go!"
+SLEEP                       ' wait until a key is pressed
+```
+
+Note the different unit elsewhere: `TIMER.SLEEP ms` sleeps for
+milliseconds as a module call.
+
 ### Sound: BEEP and SOUND
 
 **BEEP** plays a short beep (the terminal bell), like QBasic:

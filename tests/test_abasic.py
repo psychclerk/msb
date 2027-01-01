@@ -1779,3 +1779,25 @@ def test_inkey_empty_when_no_key():
 
 def test_inkey_takes_no_arguments():
     assert run_error('PRINT INKEY(1)')[0] == "ArgumentException"
+
+
+# ------------------------------------------------------------ SLEEP statement
+
+def test_sleep_zero_and_fractional_seconds():
+    import time as _time
+    start = _time.monotonic()
+    interp, text = run("SLEEP 0\nSLEEP 0.2\nPRINT \"done\"")
+    elapsed = _time.monotonic() - start
+    assert text == "done\n"
+    assert elapsed >= 0.19
+
+
+def test_sleep_bare_returns_without_keyboard():
+    interp, text = run("SLEEP\nPRINT \"ok\"")
+    assert text == "ok\n"
+
+
+def test_sleep_errors():
+    assert run_error("SLEEP 1, 2")[0] == "ArgumentException"
+    assert run_error("SLEEP -1")[0] == "ArgumentException"
+    assert run_error('SLEEP "x"')[0] == "TypeException"

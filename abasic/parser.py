@@ -656,6 +656,8 @@ class Parser:
                 return ast.CommandStmt(name="BEEP", args=[], line=line)
             if target.name.upper() == "LOCATE":
                 return ast.CommandStmt(name="LOCATE", args=[], line=line)
+            if target.name.upper() == "SLEEP":
+                return ast.CommandStmt(name="SLEEP", args=[], line=line)
             return ast.ExprStmt(expr=target, line=line)
 
         raise self.error(f"unexpected {self._describe(tok)}")

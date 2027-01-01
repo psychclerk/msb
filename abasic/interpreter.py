@@ -14,6 +14,8 @@ from __future__ import annotations
 import os
 import sys
 
+import time as _time
+
 from . import ast_nodes as ast
 from .builtins import BUILTIN_CONSTANTS, call_builtin
 from .errors import (AbasicError, CompileError, ExitProgram,
@@ -486,6 +488,25 @@ class Interpreter:
             return None
         return raw.rstrip("\r\n")
 
+    def _sleep_until_keypress(self, line):
+        """Bare SLEEP: wait for a keypress, as in QBasic.
+
+        Waits only when a keyboard is attached; with redirected or
+        piped input no key can arrive, so it returns at once.
+        """
+        if self.stdin is not None:
+            return
+        try:
+            if not sys.stdin.isatty():
+                return
+        except Exception:
+            return
+        from . import console
+        while True:
+            if console.inkey():
+                return
+            _time.sleep(0.01)
+
     def _input_convert(self, text, vtype, line):
         if vtype is None or vtype == "STRING":
             return text
@@ -800,6 +821,19 @@ class Interpreter:
                 console.reset(self.out)
             else:
                 console.color(self.out, fg, bg)
+            return
+        if name == "SLEEP":
+            if len(args) > 1:
+                raise RuntimeAbasicError(
+                    "ArgumentException",
+                    "SLEEP takes at most one argument: SLEEP [seconds]",
+                    line)
+            if not args:
+                self._sleep_until_keypress(line)
+                return
+            secs = _sleep_seconds(args[0], line)
+            if secs > 0:
+                _time.sleep(secs)
             return
         if name == "LOCATE":
             from . import console
@@ -1833,6 +1867,19 @@ def _locate_arg(value, what: str, line) -> int | None:
             "ArgumentException",
             f"LOCATE {what} must be at least 1, got {value}", line)
     return value
+
+
+def _sleep_seconds(value, line) -> float:
+    """Validate the SLEEP argument: a number of seconds, 0 or more."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RuntimeAbasicError(
+            "TypeException", "SLEEP seconds must be a NUMBER", line)
+    secs = float(value)
+    if secs < 0:
+        raise RuntimeAbasicError(
+            "ArgumentException",
+            f"SLEEP seconds must not be negative, got {value}", line)
+    return secs
 
 
 def _fmod_positive(left, right):
