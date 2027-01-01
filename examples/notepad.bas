@@ -3,22 +3,24 @@
 '
 ' Classic Notepad features: File New / Open / Save / Save As / Exit,
 ' Time/Date stamp (Edit menu or F5, like Notepad's F5), About box,
-' an unsaved-changes prompt when closing, and a title bar that tracks
-' the file name and the modified state. The document is one wEditarea
-' anchored to all four window edges, so it grows with the window.
-' Layout follows the house style: GUI-first at the top, the subs and
-' functions they call after WAIT.
+' an unsaved-changes prompt when closing, and a title bar plus status
+' bar that track the file name and the modified state. The document is
+' one wEditarea anchored to all four window edges, so it grows with
+' the window. Layout follows the house style: GUI-first at the top,
+' the subs and functions they call after WAIT.
 
 ' ---------------------------------------------------------------- state
 DEFSTR docPath
+DEFSTR statusMsg
 DEFBOOL dirty
 docPath = ""
+statusMsg = "New document"
 dirty = FALSE
 
 ' ---------------------------------------------------------------- interface
 WIN "mainWindow" 640 480 "Untitled - Notepad"
 
-WCONTROL wEditarea 0 0 640 460 "txtDoc" 0
+WCONTROL wEditarea 0 0 640 440 "txtDoc" 0
 SETCONTROLPROP "txtDoc", "FONT", "Consolas,11"
 SETANCHOR "txtDoc", "LEFT", "TOP", "RIGHT", "BOTTOM"
 
@@ -34,6 +36,12 @@ ADDMENU "mainMenu", "Edit"
 ADDMENUITEM "mainMenu", "Edit", "Time/Date  (F5)", "mTimeDate"
 ADDMENU "mainMenu", "Help"
 ADDMENUITEM "mainMenu", "Help", "About Notepad", "mAbout"
+SETMENU "mainWindow", "mainMenu"
+
+' Status bar: panel 0 shows the document state, panel 1 the file path.
+STATUS.SETTEXT "mainWindow", "New document"
+STATUS.ADDPANEL "mainWindow", 240
+STATUS.SETPANELTEXT "mainWindow", 1, "no file"
 
 ' ---------------------------------------------------------------- events
 SUBID "mNew" ON CLICK
@@ -60,7 +68,8 @@ ENDSUB
 
 SUBID "txtDoc" ON CHANGE
     dirty = TRUE
-    refreshTitle()
+    statusMsg = "Modified"
+    refreshChrome()
 ENDSUB
 
 ' Closing the window (X button or File > Exit) asks about unsaved work;
@@ -78,7 +87,7 @@ WAIT
 
 ' ---------------------------------------------------------------- logic
 
-SUB refreshTitle()
+SUB refreshChrome()
     DEFSTR title
     IF docPath = "" THEN
         title = "Untitled"
@@ -89,6 +98,12 @@ SUB refreshTitle()
         title = title + " *"
     ENDIF
     SETWINCAPTION "mainWindow", title + " - Notepad"
+    STATUS.SETTEXT "mainWindow", statusMsg
+    IF docPath = "" THEN
+        STATUS.SETPANELTEXT "mainWindow", 1, "no file"
+    ELSE
+        STATUS.SETPANELTEXT "mainWindow", 1, docPath
+    ENDIF
 ENDSUB
 
 ' Shared by the X button and File > Exit: offer to save, cancel the
@@ -115,8 +130,9 @@ SUB doNew()
     IF NOT dirty THEN
         SETTEXT "txtDoc", ""
         docPath = ""
+        statusMsg = "New document"
         dirty = FALSE
-        refreshTitle()
+        refreshChrome()
     ENDIF
 ENDSUB
 
@@ -129,8 +145,9 @@ SUB doOpen()
     content = FILE.READ(path)
     SETTEXT "txtDoc", content
     docPath = path
+    statusMsg = "Opened " + FILE.NAME(path)
     dirty = FALSE
-    refreshTitle()
+    refreshChrome()
 ENDSUB
 
 SUB doSave()
@@ -139,8 +156,9 @@ SUB doSave()
         RETURN
     ENDIF
     FILE.WRITE docPath, GETTEXT("txtDoc")
+    statusMsg = "Saved " + FILE.NAME(docPath)
     dirty = FALSE
-    refreshTitle()
+    refreshChrome()
 ENDSUB
 
 SUB doSaveAs()
@@ -159,8 +177,9 @@ SUB insertTimeDate()
     DEFSTR stamp
     stamp = FORMATDATE(DATE.NOW, "%H:%M  %Y-%m-%d")
     APPENDTEXT "txtDoc", stamp + CHR$(10)
+    statusMsg = "Modified"
     dirty = TRUE
-    refreshTitle()
+    refreshChrome()
 ENDSUB
 
 SUB showAbout()

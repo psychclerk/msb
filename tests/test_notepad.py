@@ -167,3 +167,37 @@ def test_about_dialog_text(tmp_path, monkeypatch):
                                                                  args[0]))
     click(interp, "mAbout")
     assert "ABasic Notepad" in shown["text"]
+
+
+def test_menu_bar_is_attached_to_the_window(tmp_path, monkeypatch):
+    interp = build(SOURCE, tmp_path, monkeypatch)
+    menubar = interp.gui.windows["mainWindow"].widget.GetMenuBar()
+    assert menubar is not None
+    menus = [menubar.GetMenuLabel(i) for i in range(menubar.GetMenuCount())]
+    assert menus == ["File", "Edit", "Help"]
+
+
+def test_statusbar_shows_document_state(tmp_path, monkeypatch):
+    interp = build(SOURCE, tmp_path, monkeypatch)
+    status = interp.gui.controls["mainWindow.statusbar"].widget
+    assert status.GetStatusText(0) == "New document"
+    assert status.GetStatusText(1) == "no file"
+    interp.gui._cmd_settext(["txtDoc", "hello"], None)
+    interp.gui.fire("txtDoc", "CHANGE")
+    assert status.GetStatusText(0) == "Modified"
+    target = tmp_path / "note.txt"
+    fake_save(interp, monkeypatch, str(target))
+    click(interp, "mSave")
+    assert status.GetStatusText(0) == "Saved note.txt"
+    assert status.GetStatusText(1) == str(target)
+
+
+def test_statusbar_shows_opened_file(tmp_path, monkeypatch):
+    source = tmp_path / "note.txt"
+    source.write_text("content", encoding="utf-8")
+    interp = build(SOURCE, tmp_path, monkeypatch)
+    fake_open(interp, monkeypatch, str(source))
+    click(interp, "mOpen")
+    status = interp.gui.controls["mainWindow.statusbar"].widget
+    assert status.GetStatusText(0) == "Opened note.txt"
+    assert status.GetStatusText(1) == str(source)
