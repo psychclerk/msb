@@ -19,6 +19,16 @@ from .builtins import call_builtin
 from .interpreter import _NOT_HANDLED, GUI_FUNCTIONS, GUI_MODULE_PREFIXES
 from .values import AbasicDict, AbasicList, AbasicObject, type_check
 
+# Fast operator table for numeric/string operands; division is handled
+# separately (zero check). Falls back to Interpreter.binary for the rest.
+import operator as _operator
+
+_NUM_OPS = {
+    "+": _operator.add, "-": _operator.sub, "*": _operator.mul,
+    "=": _operator.eq, "<>": _operator.ne, "<": _operator.lt,
+    ">": _operator.gt, "<=": _operator.le, ">=": _operator.ge,
+}
+
 
 class RawLit:
     """Literal node evaluating to an already-computed value."""
@@ -380,12 +390,39 @@ class Runtime:
 
     # ----------------------------------------------------------- value ops
     def binop(self, op, left, right, line=0):
+        fn = _NUM_OPS.get(op)
+        if fn is not None:
+            tl = type(left)
+            if tl is int or tl is float:
+                tr = type(right)
+                if tr is int or tr is float:
+                    return fn(left, right)
+            if tl is str and type(right) is str:
+                return fn(left, right)
+        elif op == "/":
+            tl = type(left)
+            if tl is int or tl is float:
+                tr = type(right)
+                if tr is int or tr is float:
+                    if right == 0:
+                        raise RuntimeAbasicError(
+                            "DivisionByZeroException", "division by zero",
+                            line)
+                    return left / right
         return self.interp.binary(op, left, right, line)
 
     def truthy(self, value, line=0):
+        if value is True:
+            return True
+        if value is False:
+            return False
         return self.interp.truthy(value, line)
 
     def not_(self, value, line=0):
+        if value is True:
+            return False
+        if value is False:
+            return True
         return not self.interp.truthy(value, line)
 
     def aget(self, obj, index, line=0):
@@ -435,7 +472,19 @@ class Runtime:
         self.interp.store_index(obj, index, value, line)
 
     def cast(self, value, vtype, what="variable", line=0):
-        if vtype in ("FILE", "DB", "OBJECT", "DATE", "TIME", "DATETIME"):
+        if vtype == "INTEGER":
+            if type(value) is int:
+                return value
+        elif vtype == "NUMBER":
+            if type(value) is float or type(value) is int:
+                return float(value)
+        elif vtype == "STRING":
+            if type(value) is str:
+                return value
+        elif vtype == "BOOLEAN":
+            if type(value) is bool:
+                return value
+        elif vtype in ("FILE", "DB", "OBJECT", "DATE", "TIME", "DATETIME"):
             return value
         value = type_check(value, vtype, what, line)
         if vtype == "NUMBER" and isinstance(value, int) \

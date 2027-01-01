@@ -79,24 +79,34 @@ def type_check(value, vtype: str, what: str, line: int | None = None):
     if value is None:
         return value
     if vtype == TYPE_INTEGER:
+        if type(value) is int:
+            return value
         if isinstance(value, bool) or not isinstance(value, int):
             raise RuntimeAbasicError(
                 "TypeException", f"{what}: expected INTEGER, got {typeof(value)}",
                 line)
         return value
     if vtype == TYPE_NUMBER:
+        if type(value) is float:
+            return value
+        if type(value) is int:
+            return float(value)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise RuntimeAbasicError(
                 "TypeException", f"{what}: expected NUMBER, got {typeof(value)}",
                 line)
         return float(value)
     if vtype == TYPE_STRING:
+        if type(value) is str:
+            return value
         if not isinstance(value, str):
             raise RuntimeAbasicError(
                 "TypeException", f"{what}: expected STRING, got {typeof(value)}",
                 line)
         return value
     if vtype == TYPE_BOOLEAN:
+        if type(value) is bool:
+            return value
         if not isinstance(value, bool):
             raise RuntimeAbasicError(
                 "TypeException", f"{what}: expected BOOLEAN, got {typeof(value)}",

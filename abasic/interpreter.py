@@ -88,6 +88,10 @@ class ReturnSignal(Exception):
         self.value = value
 
 
+# Sentinel for "key absent" lookups that must distinguish a stored NULL.
+_MISSING = object()
+
+
 class Scope:
     __slots__ = ("vars", "types", "parent")
 
@@ -186,6 +190,8 @@ class Interpreter:
         self.global_scope = Scope()
         self._eval_cache: dict = {}
         self._exec_cache: dict = {}
+        self._method_cache: dict = {}
+        self._chain_cache: dict = {}
         self.constants: set[str] = set()
         self.functions: dict[str, ast.FunctionDecl] = {}
         self.subs: dict[str, ast.SubDecl] = {}
@@ -566,11 +572,16 @@ class Interpreter:
         if numeric_step == 0:
             raise RuntimeAbasicError("ValueException", "FOR STEP is 0",
                                     stmt.line)
+        loop_scope = Scope(scope)
+        loop_vars = loop_scope.vars
+        loop_types = loop_scope.types
         while (numeric_step > 0 and current <= stop) or \
                 (numeric_step < 0 and current >= stop):
             owner.vars[stmt.var] = current
+            loop_vars.clear()
+            loop_types.clear()
             try:
-                self.exec_block(stmt.body, Scope(scope))
+                self.exec_block(stmt.body, loop_scope)
             except BreakSignal as signal:
                 if signal.loop == "FOR":
                     break
@@ -967,8 +978,13 @@ class Interpreter:
     def _call_user_inner(self, decl, args, caller_scope, line, kind):
         local = Scope(self.global_scope)
         params = decl.params
-        positional = [a for a in args if a.name is None]
-        keyword = {a.name: a for a in args if a.name is not None}
+        keyword = None
+        for a in args:
+            if a.name is not None:
+                keyword = {x.name: x for x in args if x.name is not None}
+                break
+        positional = args if keyword is None else \
+            [a for a in args if a.name is None]
         if len(positional) > len(params):
             raise RuntimeAbasicError(
                 "ArgumentException",
@@ -977,7 +993,7 @@ class Interpreter:
         for index, param in enumerate(params):
             if index < len(positional):
                 value = self.eval(positional[index].value, caller_scope)
-            elif param.name in keyword:
+            elif keyword is not None and param.name in keyword:
                 value = self.eval(keyword[param.name].value, caller_scope)
             elif param.default is not None:
                 value = self.eval(param.default, Scope(self.global_scope))
@@ -1039,6 +1055,9 @@ class Interpreter:
 
     def class_chain(self, cls_name: str) -> list[ast.ClassDecl]:
         """Class declarations from base to derived."""
+        cached = self._chain_cache.get(cls_name)
+        if cached is not None:
+            return cached
         chain = []
         current = cls_name
         while current is not None:
@@ -1048,6 +1067,7 @@ class Interpreter:
             chain.append(decl)
             current = decl.extends
         chain.reverse()
+        self._chain_cache[cls_name] = chain
         return chain
 
     def class_decl(self, name: str):
@@ -1080,10 +1100,15 @@ class Interpreter:
 
     def class_method(self, cls_name: str, method: str, line=None):
         """Method declaration visible from cls_name (nearest in MRO)."""
+        key = (cls_name, method)
+        cached = self._method_cache.get(key)
+        if cached is not None:
+            return cached
         for decl in reversed(self.class_chain(cls_name)):
             for inner in decl.body:
                 if isinstance(inner, (ast.SubDecl, ast.FunctionDecl)) \
                         and inner.name == method:
+                    self._method_cache[key] = inner
                     return inner
         raise RuntimeAbasicError(
             "TypeException",
@@ -1091,8 +1116,13 @@ class Interpreter:
 
     def _bind_params(self, decl, args, line, local: Scope, caller_scope):
         params = decl.params
-        positional = [a for a in args if a.name is None]
-        keyword = {a.name: a for a in args if a.name is not None}
+        keyword = None
+        for a in args:
+            if a.name is not None:
+                keyword = {x.name: x for x in args if x.name is not None}
+                break
+        positional = args if keyword is None else \
+            [a for a in args if a.name is None]
         if len(positional) > len(params):
             raise RuntimeAbasicError(
                 "ArgumentException",
@@ -1101,7 +1131,7 @@ class Interpreter:
         for index, param in enumerate(params):
             if index < len(positional):
                 value = self.eval(positional[index].value, caller_scope)
-            elif param.name in keyword:
+            elif keyword is not None and param.name in keyword:
                 value = self.eval(keyword[param.name].value, caller_scope)
             elif param.default is not None:
                 value = self.eval(param.default, Scope(self.global_scope))
@@ -1415,10 +1445,12 @@ class Interpreter:
 
     def eval_NameExpr(self, node, scope):
         name = node.name
+        missing = _MISSING
         s = scope
         while s is not None:
-            if name in s.types:
-                return s.vars[name]
+            v = s.vars.get(name, missing)
+            if v is not missing:
+                return v
             s = s.parent
         if name in self.globals:
             return self.globals[name]
@@ -1450,8 +1482,48 @@ class Interpreter:
             if self.truthy(left, node.line):
                 return True
             return self.truthy(self.eval(node.right, scope), node.line)
-        left = self.eval(node.left, scope)
-        right = self.eval(node.right, scope)
+        left = node.left
+        tl = type(left)
+        if tl is ast.IntLit or tl is ast.NumLit or tl is ast.StrLit:
+            left = left.value
+            tl = type(left)
+        else:
+            left = self.eval(left, scope)
+            tl = type(left)
+        right = node.right
+        tr = type(right)
+        if tr is ast.IntLit or tr is ast.NumLit or tr is ast.StrLit:
+            right = right.value
+            tr = type(right)
+        else:
+            right = self.eval(right, scope)
+            tr = type(right)
+        if (tl is int or tl is float) and (tr is int or tr is float) \
+                or (tl is str and tr is str):
+            if op == "+":
+                return left + right
+            if op == "-":
+                return left - right
+            if op == "*":
+                return left * right
+            if op == "=":
+                return left == right
+            if op == "<":
+                return left < right
+            if op == ">":
+                return left > right
+            if op == "<=":
+                return left <= right
+            if op == ">=":
+                return left >= right
+            if op == "<>":
+                return left != right
+            if op == "/":
+                if right == 0:
+                    raise RuntimeAbasicError(
+                        "DivisionByZeroException", "division by zero",
+                        node.line)
+                return left / right
         return self.binary(op, left, right, node.line)
 
     def binary(self, op, left, right, line):
