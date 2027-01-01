@@ -940,6 +940,7 @@ SUB showFind()
     ENDIF
     findBuilt = TRUE
     WIN "findWin" 380 200 "Find / Replace"
+    SETWINRESIZABLE "findWin", FALSE
     WCONTROL wStatic 12 14 80 24 "lblFind" "findWin"
     SETTEXT "lblFind", "Find:"
     WCONTROL wEditbox 100 12 260 26 "txtFind" "findWin"
