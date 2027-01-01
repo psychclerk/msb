@@ -2,26 +2,41 @@
 ' Run: abasic notepad.bas
 '
 ' Classic Notepad features: File New / Open / Save / Save As / Exit,
-' Time/Date stamp (Edit menu or F5, like Notepad's F5), About box,
-' an unsaved-changes prompt when closing, and a title bar plus status
-' bar that track the file name and the modified state. The document is
-' one wEditarea anchored to all four window edges, so it grows with
-' the window. Layout follows the house style: GUI-first at the top,
-' the subs and functions they call after WAIT.
+' Time/Date stamp (Edit menu or F5, like Notepad's F5), Format menu with
+' Word Wrap and Font..., About box, an unsaved-changes prompt when
+' closing, a title bar that tracks the file name and modified state,
+' and a status bar with the document state, Ln/Col/Lines and the file
+' path. The document is a plain-text wCodeEditor (no syntax language),
+' anchored to all four window edges; the status bar is created before
+' the anchor so the text area's margins are measured with the final
+' client area and resizing keeps it clear of the status bar.
+' Layout follows the house style: GUI-first at the top, the subs and
+' functions they call after WAIT.
 
 ' ---------------------------------------------------------------- state
 DEFSTR docPath
 DEFSTR statusMsg
 DEFBOOL dirty
+DEFBOOL wrapOn
 docPath = ""
 statusMsg = "New document"
 dirty = FALSE
+wrapOn = FALSE
 
 ' ---------------------------------------------------------------- interface
 WIN "mainWindow" 640 480 "Untitled - Notepad"
 
-WCONTROL wEditarea 0 0 640 440 "txtDoc" 0
-SETCONTROLPROP "txtDoc", "FONT", "Consolas,11"
+' Status bar first, so SETANCHOR below measures the final client area:
+' panel 0 document state, panel 1 Ln/Col/Lines, panel 2 file path.
+STATUS.SETTEXT "mainWindow", "New document"
+STATUS.ADDPANEL "mainWindow", 190
+STATUS.ADDPANEL "mainWindow", 280
+STATUS.SETPANELTEXT "mainWindow", 2, "no file"
+
+WCONTROL wCodeEditor 0 0 640 420 "txtDoc" 0
+CODE.SETLINENUMBERS "txtDoc", TRUE
+CODE.SETWORDWRAP "txtDoc", wrapOn
+CODE.SETFONT "txtDoc", "Consolas,11"
 SETANCHOR "txtDoc", "LEFT", "TOP", "RIGHT", "BOTTOM"
 
 CREATEMENU "mainMenu"
@@ -34,14 +49,12 @@ ADDMENUSEPARATOR "mainMenu", "File"
 ADDMENUITEM "mainMenu", "File", "Exit", "mExit"
 ADDMENU "mainMenu", "Edit"
 ADDMENUITEM "mainMenu", "Edit", "Time/Date  (F5)", "mTimeDate"
+ADDMENU "mainMenu", "Format"
+ADDMENUCHECK "mainMenu", "Format", "Word Wrap", "mWrap"
+ADDMENUITEM "mainMenu", "Format", "Font...", "mFont"
 ADDMENU "mainMenu", "Help"
 ADDMENUITEM "mainMenu", "Help", "About Notepad", "mAbout"
 SETMENU "mainWindow", "mainMenu"
-
-' Status bar: panel 0 shows the document state, panel 1 the file path.
-STATUS.SETTEXT "mainWindow", "New document"
-STATUS.ADDPANEL "mainWindow", 240
-STATUS.SETPANELTEXT "mainWindow", 1, "no file"
 
 ' ---------------------------------------------------------------- events
 SUBID "mNew" ON CLICK
@@ -62,6 +75,14 @@ ENDSUB
 SUBID "mTimeDate" ON CLICK
     insertTimeDate()
 ENDSUB
+SUBID "mWrap" ON CLICK
+    wrapOn = NOT wrapOn
+    SETMENUCHECKED "mWrap", wrapOn
+    CODE.SETWORDWRAP "txtDoc", wrapOn
+ENDSUB
+SUBID "mFont" ON CLICK
+    chooseFont()
+ENDSUB
 SUBID "mAbout" ON CLICK
     showAbout()
 ENDSUB
@@ -72,8 +93,13 @@ SUBID "txtDoc" ON CHANGE
     refreshChrome()
 ENDSUB
 
+SUBID "txtDoc" ON CURSORCHANGE
+    updateCaretStatus()
+ENDSUB
+
 ' Closing the window (X button or File > Exit) asks about unsaved work;
-' the close is cancelled while the document is still dirty.
+' answering No discards the changes and exits, and the close is only
+' cancelled when a save was offered but not completed.
 SUBID "mainWindow" ON CLOSE
     tryClose()
 ENDSUB
@@ -100,18 +126,30 @@ SUB refreshChrome()
     SETWINCAPTION "mainWindow", title + " - Notepad"
     STATUS.SETTEXT "mainWindow", statusMsg
     IF docPath = "" THEN
-        STATUS.SETPANELTEXT "mainWindow", 1, "no file"
+        STATUS.SETPANELTEXT "mainWindow", 2, "no file"
     ELSE
-        STATUS.SETPANELTEXT "mainWindow", 1, docPath
+        STATUS.SETPANELTEXT "mainWindow", 2, docPath
     ENDIF
+    updateCaretStatus()
 ENDSUB
 
-' Shared by the X button and File > Exit: offer to save, cancel the
-' close while the document is still dirty.
+SUB updateCaretStatus()
+    DEFSTR loc
+    loc = "Ln " + STR$(CODE.GETLINE("txtDoc") + 1)
+    loc = loc + ", Col " + STR$(CODE.GETCOLUMN("txtDoc") + 1)
+    loc = loc + "  Lines: " + STR$(CODE.LINECOUNT("txtDoc"))
+    STATUS.SETPANELTEXT "mainWindow", 1, loc
+ENDSUB
+
+' Shared by the X button and File > Exit: offer to save; No means
+' discard the changes and exit; the close is cancelled only when a
+' save was requested but cancelled (still dirty).
 SUB tryClose()
     IF dirty THEN
         IF CONFIRM("Save changes before closing?") THEN
             doSave()
+        ELSE
+            dirty = FALSE
         ENDIF
     ENDIF
     IF dirty THEN
@@ -125,6 +163,8 @@ SUB doNew()
     IF dirty THEN
         IF CONFIRM("Save changes?") THEN
             doSave()
+        ELSE
+            dirty = FALSE
         ENDIF
     ENDIF
     IF NOT dirty THEN
@@ -171,8 +211,8 @@ SUB doSaveAs()
     doSave()
 ENDSUB
 
-' Notepad's F5 inserts at the caret; the ABasic text API has no caret
-' access, so the stamp is appended on its own line instead.
+' Notepad's F5 inserts at the caret; CODE has no insert-at-position
+' command, so the stamp is appended on its own line instead.
 SUB insertTimeDate()
     DEFSTR stamp
     stamp = FORMATDATE(DATE.NOW, "%H:%M  %Y-%m-%d")
@@ -182,6 +222,14 @@ SUB insertTimeDate()
     refreshChrome()
 ENDSUB
 
+SUB chooseFont()
+    DEFSTR spec
+    spec = FONTDIALOG.CHOOSE()
+    IF ISNULL(spec) = FALSE THEN
+        CODE.SETFONT "txtDoc", spec
+    ENDIF
+ENDSUB
+
 SUB showAbout()
-    MESSAGEBOX "ABasic Notepad\n\nA Notepad-style editor written in ABasic.\nMenus, file I/O, events, hotkeys and anchored layout.", "About Notepad"
+    MESSAGEBOX "ABasic Notepad\n\nA Notepad-style editor written in ABasic.\nMenus, file I/O, events, hotkeys, word wrap and anchored layout.", "About Notepad"
 ENDSUB
